@@ -64,6 +64,9 @@ class AppUser(db.Model):
     def __repr__(self):
         return f"<User {self.username} ({self.status})>"
 
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+
 
 # Divisi (Principal)
 class Division(db.Model):
@@ -110,6 +113,9 @@ class UserDivision(db.Model):
         back_populates="division_memberships", foreign_keys=[user_id]
     )
     division: Mapped["Division"] = relationship(back_populates="memberships")
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
 
 
 # Session (refresh token)
