@@ -25,9 +25,6 @@ class AppUser(db.Model):
     username: Mapped[str] = mapped_column(
         String(120), unique=True, nullable=False, index=True
     )
-    email: Mapped[str] = mapped_column(
-        String(120), unique=True, nullable=False, index=True
-    )
     full_name: Mapped[str] = mapped_column(String(150), nullable=False)
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
