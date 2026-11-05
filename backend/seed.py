@@ -1,87 +1,100 @@
-from shutil import unregister_unpack_format
-from sqlalchemy.dialects.postgresql.psycopg import AsyncAdapt_psycopg_cursor
+import os
+import secrets
+
 from app import create_app, db
 from app.models.user import AppUser, Division, UserDivision
-from werkzeug.security import generate_password_hash
+from app.services.password_service import hash_password
+
+ADMIN_USERNAME = "admin"
+ADMIN_EMAIL = "admin@fmcg-rekon.local"
+
+DIVISIONS = [
+    {"code": "FFI", "label": "FFI", "principal": "FFI", "sort_order": 1},
+    {"code": "FFI_HORECA", "label": "FFI Horeca", "principal": "FFI", "sort_order": 2},
+    {"code": "ULI", "label": "ULI", "principal": "ULI", "sort_order": 3},
+    {"code": "UFS", "label": "UFS", "principal": "UFS", "sort_order": 4},
+    {"code": "UNIPRO", "label": "UNIPRO", "principal": "UNIPRO", "sort_order": 5},
+    {"code": "KINO_MT", "label": "KINO MT", "principal": "KINO", "sort_order": 6},
+    {"code": "KINO_GT", "label": "KINO GT", "principal": "KINO", "sort_order": 7},
+    {"code": "KINO_PET", "label": "KINO PET", "principal": "KINO", "sort_order": 8},
+]
 
 
-def seed_database():
-    app = create_app()
-    with app.app_context():
-        print("Seeding Processing...")
+def _new_admin_password() -> str:
+    password = secrets.token_urlsafe(12)
+    print("SEED_ADMIN_PASSWORD is not set. A random admin password was created:")
+    print(f"    {password}")
+    print("Save it now: it will not be shown again.")
+    return password
 
-        divisions_data = [
-            {"code": "FFI", "label": "FFI", "principal": "FFI", "sort_order": 1},
-            {
-                "code": "FFI_HORECA",
-                "label": "FFI Horeca",
-                "principal": "FFI",
-                "sort_order": 2,
-            },
-            {"code": "ULI", "label": "ULI", "principal": "ULI", "sort_order": 3},
-            {"code": "UFS", "label": "UFS", "principal": "UFS", "sort_order": 4},
-            {
-                "code": "UNIPRO",
-                "label": "UNIPRO",
-                "principal": "UNIPRO",
-                "sort_order": 5,
-            },
-            {
-                "code": "KINO_MT",
-                "label": "KINO MT",
-                "principal": "KINO",
-                "sort_order": 6,
-            },
-            {
-                "code": "KINO_GT",
-                "label": "KINO GT",
-                "principal": "KINO",
-                "sort_order": 7,
-            },
-            {
-                "code": "KINO_PET",
-                "label": "KINO PET",
-                "principal": "KINO",
-                "sort_order": 8,
-            },
-        ]
 
-        if Division.query.count() == 0:
-            for div in divisions_data:
-                new_div = Division(**div)
-                db.session.add(new_div)
-            db.session.commit()
-            print("Success! added 8 Division")
-        else:
-            print("Division has been added")
+def seed_divisions() -> None:
+    created = 0
 
-        if AppUser.query.filter_by(username="admin").first() is None:
-            admin_user = AppUser(
-                username="admin",
-                email="admin@fmcg-rekon.local",
-                full_name="Super Administrator",
-                status="ACTIVE",
-                is_admin=True,
-                password_hash=generate_password_hash("admin123!")
+    for data in DIVISIONS:
+        if Division.query.filter_by(code=data["code"]).first() is None:
+            db.session.add(Division(**data))
+            created += 1
+
+    db.session.commit()
+    print(f"Divisions: {created} created, {len(DIVISIONS) - created} already existed.")
+
+
+def seed_admin() -> None:
+    admin = AppUser.query.filter_by(username=ADMIN_USERNAME).first()
+    password = os.environ.get("SEED_ADMIN_PASSWORD")
+
+    if admin is None:
+        admin = AppUser(
+            username=ADMIN_USERNAME,
+            email=ADMIN_EMAIL,
+            full_name="Super Administrator",
+            status="ACTIVE",
+            is_admin=True,
+            password_hash=hash_password(password or _new_admin_password()),
+            must_change_password=True,
+        )
+        db.session.add(admin)
+        db.session.commit()
+        print("Admin: created.")
+    elif password:
+        admin.password_hash = hash_password(password)
+        admin.must_change_password = True
+        db.session.commit()
+        print("Admin: password updated.")
+    else:
+        print("Admin: already exists. Set SEED_ADMIN_PASSWORD to reset its password.")
+        return
+
+    division = Division.query.filter_by(code="FFI").first()
+    if division is None:
+        return
+
+    membership = UserDivision.query.filter_by(
+        user_id=admin.id, division_id=division.id
+    ).first()
+
+    if membership is None:
+        db.session.add(
+            UserDivision(
+                user_id=admin.id,
+                division_id=division.id,
+                role="DIVISION_ADMIN",
             )
-            db.session.add(admin_user)
-            db.session.commit()
-            print("Success! Main Admin Created (admin / admin123!)")
+        )
+        db.session.commit()
+        print("Admin: linked to the FFI division.")
 
-            first_div = Division.query.filter_by(code="FFI").first()
-            if first_div:
-                admin_membership = UserDivision(
-                    user_id=admin_user.id,
-                    division_id=first_div.id,
-                    role="DIVISION_ADMIN"
-                )
-                db.session.add(admin_membership)
-                db.session.commit()
-                print("Success! linked Admin to FFI Division")
-        else:
-            print("Admin account already exist, user seeding skipped!")
 
-    print("Seeding Completed!")
+def seed_database() -> None:
+    app = create_app()
+
+    with app.app_context():
+        seed_divisions()
+        seed_admin()
+
+    print("Seeding finished.")
+
 
 if __name__ == "__main__":
     seed_database()
