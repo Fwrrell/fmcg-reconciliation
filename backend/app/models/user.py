@@ -3,10 +3,12 @@ from collections import defaultdict
 from datetime import datetime, timezone
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     DateTime,
     ForeignKey,
     Integer,
+    JSON,
     String,
     Text,
     UniqueConstraint,
@@ -150,3 +152,32 @@ class AuthSession(db.Model):
     revoked_reason: Mapped[str | None] = mapped_column(String(255))
 
     user: Mapped["AppUser"] = relationship(back_populates="sessions")
+
+# Auth Audit logs
+class AuthEvent(db.Model):
+    __tablename__ = "auth_event"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    ts: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        index=True
+    )
+
+    event_type: Mapped[str] = mapped_column(String(50), nullable=False) # LOGIN_SUCCESS, REFRESH_REUSE_DETECTED, dll.
+    outcome: Mapped[str] = mapped_column(String(20), nullable=False)    # SUCCESS, FAILURE
+
+    user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey("app_user.id"), nullable=True)
+    username_attempted: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    division_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey("division.id"), nullable=True)
+
+    ip: Mapped[str | None] = mapped_column(String(45), nullable=True)
+    user_agent: Mapped[str | None] = mapped_column(Text, nullable=True)
+    request_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+
+    detail: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+    user: Mapped["AppUser | None"] = relationship(back_populates="auth_events")
+
+    def __repr__(self):
+        return f"<AuthEvent {self.event_type} {self.outcome}>"
