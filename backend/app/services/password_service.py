@@ -1,42 +1,53 @@
-from argon2 import PasswordHasher
-from argon2.exception import VerifyMismatchError
-import os
+from argon2 import PasswordHasher, Type
+from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
-ph = PasswordHasher(
-  time_cost = 3,
-  memory_cost = 65534, # (64 Mib)
-  parallelism = 1,
-  hash_len = 32
+MIN_PASSWORD_LENGTH = 12
+MAX_PASSWORD_LENGTH = 128
+
+hasher = PasswordHasher(
+    time_cost=3,
+    memory_cost=65536,
+    parallelism=1,
+    hash_len=32,
+    type=Type.ID,
 )
 
+DUMMY_HASH = hasher.hash("dummy-password-for-timing-only")
+
+
 def hash_password(plain_password: str) -> str:
-  # encrypt password using Argon2id Algorithm
-  return ph.hash(plain_password)
+    return hasher.hash(plain_password)
 
-def verify_password(hashed_password: str, plain_password: str) -> bool:
-  # Verify Password, function that running on constant-time to prevent timing attack
-  if not hashed_password:
-    return False
 
-  try:
-    ph.verify(hashed_password, plain_password)
+def verify_password(password_hash: str | None, plain_password: str) -> bool:
+    if not password_hash:
+        return False
 
-    # param checking (memory/time)
-    if ph.check_needs_rehash(hashed_password):
-      pass
+    try:
+        hasher.verify(password_hash, plain_password)
+    except (VerifyMismatchError, VerificationError, InvalidHashError):
+        return False
 
     return True
-  except VerifyMismatchError:
-    return False
 
-def check_password_policy(plain_password: str, username: str = "", email: str = ""):
-  if len(plain_password) < 12:
-    return False, "The password must be at least 12 characters long."
 
-  if len(plain_password) > 128:
-    return False, "The password must not exceed 128 characters."
+def check_password_policy(
+    plain_password: str,
+    username: str = "",
+    email: str = "",
+) -> tuple[bool, str]:
+    if len(plain_password) < MIN_PASSWORD_LENGTH:
+        return False, f"Password minimal {MIN_PASSWORD_LENGTH} karakter."
 
-  if username and username.lower() in plain_password.lower():
-    return False, "The password must not contain the username."
+    if len(plain_password) > MAX_PASSWORD_LENGTH:
+        return False, f"Password maksimal {MAX_PASSWORD_LENGTH} karakter."
 
-  return True, "OK"
+    lowered = plain_password.lower()
+
+    if username and username.lower() in lowered:
+        return False, "Password tidak boleh mengandung username."
+
+    if email and email.lower() in lowered:
+        return False, "Password tidak boleh mengandung email."
+
+    return True, "OK"
