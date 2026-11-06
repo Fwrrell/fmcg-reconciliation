@@ -13,7 +13,7 @@ from app.services.password_service import DUMMY_HASH, verify_password
 MAX_FAILED_ATTEMPTS = 5
 LOCKOUT_MINUTES = 15
 
-GENERIC_LOGIN_ERROR = "Username atau password salah."
+GENERIC_LOGIN_ERROR = "Incorrect username or password."
 
 
 def record_auth_event(
@@ -102,8 +102,8 @@ def _register_failed_attempt(user: AppUser, ip: str, user_agent: str) -> None:
         )
         raise AuthError(
             "AUTH_ACCOUNT_LOCKED",
-            f"Akun dikunci sementara karena terlalu banyak percobaan. "
-            f"Coba lagi dalam {LOCKOUT_MINUTES} menit.",
+            f"Account temporarily locked due too many request. "
+            f"Try again in {LOCKOUT_MINUTES} minutes.",
             423,
         )
 
@@ -138,7 +138,7 @@ def _ensure_account_can_login(user: AppUser, ip: str, user_agent: str) -> None:
         minutes_left = _minutes_until(user.locked_until)
         raise AuthError(
             "AUTH_ACCOUNT_LOCKED",
-            f"Akun dikunci sementara. Coba lagi dalam {minutes_left} menit.",
+            f"Account temporarily locked. Try again in {minutes_left} minutes.",
             423,
         )
 
@@ -152,7 +152,7 @@ def _ensure_account_can_login(user: AppUser, ip: str, user_agent: str) -> None:
     )
     raise AuthError(
         "AUTH_ACCOUNT_INACTIVE",
-        "Akun Anda tidak aktif. Hubungi admin untuk mengaktifkan kembali.",
+        "Your account is inactive. Contact the admin to reactivate it.",
         403,
     )
 
@@ -199,3 +199,14 @@ def generate_access_token(
     }
 
     return jwt.encode(payload, current_app.config["SECRET_KEY"], algorithm="HS256")
+
+
+def create_access_token(user: AppUser, session_id: uuid.UUID) -> str:
+    division = resolve_active_division(user)
+
+    return generate_access_token(
+        user,
+        session_id,
+        division.code if division else None,
+        [],
+    )

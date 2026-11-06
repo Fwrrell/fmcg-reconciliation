@@ -17,7 +17,10 @@ def create_app(config_class=Config):
     app.config.from_object(config_class)
 
     CLIENT_URL = os.environ.get('CLIENT_URL')
-    CORS(app, resources={r"/api/*": {"origins": CLIENT_URL}})
+    CORS(
+        app,
+        resources={r"/api/*": {"origins": CLIENT_URL, "supports_credentials": True}},
+    )
 
     db.init_app(app)
     Migrate(app, db)
