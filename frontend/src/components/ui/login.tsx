@@ -2,16 +2,15 @@
 
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Mail, Lock, ArrowRight, AlertCircle, Boxes } from 'lucide-react';
+import { User, Lock, ArrowRight, AlertCircle, Boxes } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { motionTransitions } from '../../lib/motion-tokens';
 import { Button } from './button';
-import { Form, FormItem, FormLabel, FormControl, FormMessage, Input, Checkbox } from './form';
+import { Form, FormItem, FormLabel, FormControl, FormMessage, Input } from './form';
 
 export interface LoginFormData {
-  email: string;
+  username: string;
   password: string;
-  rememberMe: boolean;
 }
 
 export interface LoginProps {
@@ -59,17 +58,14 @@ export const Login: React.FC<LoginProps> = ({
   signUpText = "Don't have an account? Sign up",
   className,
 }) => {
-  const [email, setEmail] = useState('');
+  const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
-  const [rememberMe, setRememberMe] = useState(false);
-  const [validationErrors, setValidationErrors] = useState<{ email?: string; password?: string }>({});
+  const [validationErrors, setValidationErrors] = useState<{ identifier?: string; password?: string }>({});
 
   const validate = () => {
-    const errors: { email?: string; password?: string } = {};
-    if (!email.trim()) {
-      errors.email = 'Email is required';
-    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      errors.email = 'Please enter a valid email address';
+    const errors: { identifier?: string; password?: string } = {};
+    if (!identifier.trim()) {
+      errors.identifier = 'Email or username is required';
     }
 
     if (!password) {
@@ -86,7 +82,7 @@ export const Login: React.FC<LoginProps> = ({
     e.preventDefault();
     if (!validate()) return;
     if (onSubmit) {
-      onSubmit({ email, password, rememberMe });
+      onSubmit({ username: identifier, password });
     }
   };
 
@@ -178,21 +174,21 @@ export const Login: React.FC<LoginProps> = ({
           <FormLabel required>Username / Email</FormLabel>
           <FormControl>
             <Input
-              type="email"
-              placeholder="name@company.com"
-              autoComplete="email"
-              value={email}
+              type="text"
+              placeholder="name@company.com or username"
+              autoComplete="username"
+              value={identifier}
               onChange={(e) => {
-                setEmail(e.target.value);
-                if (validationErrors.email) {
-                  setValidationErrors((prev) => ({ ...prev, email: undefined }));
+                setIdentifier(e.target.value);
+                if (validationErrors.identifier) {
+                  setValidationErrors((prev) => ({ ...prev, identifier: undefined }));
                 }
               }}
-              leftIcon={<Mail className="w-3.5 h-3.5" />}
-              error={!!validationErrors.email}
+              leftIcon={<User className="w-3.5 h-3.5" />}
+              error={!!validationErrors.identifier}
             />
           </FormControl>
-          <FormMessage error={validationErrors.email} />
+          <FormMessage error={validationErrors.identifier} />
         </FormItem>
 
         {/* Password Field */}
@@ -228,15 +224,6 @@ export const Login: React.FC<LoginProps> = ({
           </FormControl>
           <FormMessage error={validationErrors.password} />
         </FormItem>
-
-        {/* Remember Me */}
-        <div className="pt-1">
-          <Checkbox
-            label="Remember this device"
-            checked={rememberMe}
-            onChange={(e) => setRememberMe(e.target.checked)}
-          />
-        </div>
 
         {/* Submit Button */}
         <Button

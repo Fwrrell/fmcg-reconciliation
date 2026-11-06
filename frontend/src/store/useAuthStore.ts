@@ -1,0 +1,44 @@
+import { create } from 'zustand';
+
+export interface User {
+  id: string;
+  username: string;
+  full_name: string;
+  status: string;
+}
+
+export interface Division {
+  id: string;
+  code: string;
+  label: string;
+  role: string;
+}
+
+interface AuthState {
+  token: string | null;
+  user: User | null;
+  divisions: Division[];
+  activeDivisionId: string | null;
+
+  setAuth: (token: string, user: User, divisions: Division[], activeDivisionId: string | null) => void;
+  setToken: (token: string) => void;
+  setActiveDivision: (token: string, activeDivisionId: string) => void;
+  clearAuth: () => void;
+}
+
+export const useAuthStore = create<AuthState>((set) => ({
+  token: null,
+  user: null,
+  divisions: [],
+  activeDivisionId: null,
+
+  setAuth: (token, user, divisions, activeDivisionId) =>
+    set({ token, user, divisions, activeDivisionId }),
+
+  setToken: (token) => set({ token }),
+
+  setActiveDivision: (token, activeDivisionId) => set({ token, activeDivisionId }),
+
+  clearAuth: () =>
+    set({ token: null, user: null, divisions: [], activeDivisionId: null }),
+}));

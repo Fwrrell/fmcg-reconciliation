@@ -1,8 +1,9 @@
 import { Navigate, Outlet } from 'react-router-dom';
+import { useAuthStore } from '@/store/useAuthStore';
 
 export default function ProtectedRoute() {
-  // TODO: ganti jadi zustand
-  const isAuthenticated = localStorage.getItem('token');
+  // ambil staet dari  zustand
+  const isAuthenticated = useAuthStore((state) => state.token)
 
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />
