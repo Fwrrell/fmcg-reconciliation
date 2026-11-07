@@ -1,3 +1,5 @@
+import uuid
+
 from flask import Blueprint, Response, current_app, g, jsonify, request
 
 from app import db
@@ -161,6 +163,48 @@ def refresh():
     )
 
     _set_refresh_cookie(response, issued.token)
+
+    return response
+
+
+@auth_bp.route("/switch-division", methods=["POST"])
+@require_auth
+def switch_division():
+    payload = request.get_json(silent=True)
+
+    if not isinstance(payload, dict):
+        raise ApiError("AUTH_BAD_REQUEST", "The body must be in JSON format.", 400)
+
+    try:
+        division_id = uuid.UUID(str(payload.get("division_id")))
+    except (TypeError, ValueError):
+        raise ApiError("AUTH_BAD_REQUEST", "A valid division is required.", 400)
+
+    user = g.current_user
+    membership = next(
+        (item for item in user.division_memberships if item.division_id == division_id),
+        None,
+    )
+
+    if membership is None or not membership.division.is_active:
+        raise AuthError("DIVISION_FORBIDDEN", "You do not have access to this division.", 403)
+
+    user.last_division_id = division_id
+    db.session.commit()
+
+    active_division = membership.division
+    session_id = uuid.UUID(g.token_claims["sid"])
+
+    response = jsonify(
+        {
+            "access_token": create_access_token(user, session_id),
+            "token_type": "Bearer",
+            "expires_in": current_app.config["JWT_ACCESS_TOKEN_EXPIRES"],
+            "active_division_id": str(active_division.id),
+            "active_division_code": active_division.code,
+        }
+    )
+    response.headers["Cache-Control"] = "no-store"
 
     return response
 

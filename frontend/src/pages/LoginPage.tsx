@@ -8,6 +8,7 @@ import { useAuthStore } from "@/store/useAuthStore";
 export default function LoginPage() {
   const navigate = useNavigate();
   const setAuth = useAuthStore((state) => state.setAuth);
+  const openDivisionModal = useAuthStore((state) => state.openDivisionModal);
 
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -31,9 +32,11 @@ export default function LoginPage() {
         data.active_division_id,
       );
 
-      navigate(data.divisions?.length > 1 ? "/select-division" : "/", {
-        replace: true,
-      });
+      if (data.divisions?.length > 1) {
+        openDivisionModal();
+      }
+
+      navigate("/", { replace: true });
     } catch (err) {
       if (err instanceof AxiosError && err.response) {
         setError(
