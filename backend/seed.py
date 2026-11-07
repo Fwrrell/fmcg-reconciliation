@@ -66,30 +66,39 @@ def seed_admin() -> None:
         print("Admin: already exists. Set SEED_ADMIN_PASSWORD to reset its password.")
         return
 
-    division = Division.query.filter_by(code="FFI").first()
-    if division is None:
-        return
+    # loop for apply all division
+    for div_data in DIVISIONS:
+        division = Division.query.filter_by(code=div_data["code"]).first()
+        if division is None:
+            continue;
 
-    membership = UserDivision.query.filter_by(
-        user_id=admin.id, division_id=division.id
-    ).first()
+        membership = UserDivision.query.filter_by(
+          user_id=admin.id, division_id=division.id
+        ).first()
 
-    if membership is None:
-        db.session.add(
-            UserDivision(
-                user_id=admin.id,
-                division_id=division.id,
-                role="DIVISION_ADMIN",
-            )
-        )
-        db.session.commit()
-        print("Admin: linked to the FFI division.")
+        if membership is None:
+          db.session.add(
+              UserDivision(
+                  user_id=admin.id,
+                  division_id=division.id,
+                  role="DIVISION_ADMIN"
+              )
+          )
+          db.session.commit()
+          print(f"Admin: linked to the {div_data['code']} division.")
 
 
 def seed_database() -> None:
     app = create_app()
 
     with app.app_context():
+        if os.environ.get("RESET_DB") == "true":
+            print("Resetting database: Delete all table...")
+            db.drop_all()
+            print("Recreate the table")
+            db.create_all()
+            print("Database successfully reset")
+
         seed_divisions()
         seed_admin()
 
