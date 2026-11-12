@@ -22,6 +22,7 @@ class Promo(db.Model):
     division_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("division.id"), nullable=False
     )
+
     jenis_promo: Mapped[str] = mapped_column(String(50), nullable=False)
     kode_promo: Mapped[str] = mapped_column(String(100), nullable=False)
     kode_promo_norm: Mapped[str] = mapped_column(String(100), nullable=False)
@@ -75,7 +76,8 @@ class PromoCodeAlias(db.Model):
     promo_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("promo.id", ondelete="CASCADE"), nullable=False
     )
-    source: Mapped[str] = mapped_column(String(20), nullable=False, default="MANUAL")
+
+    source: Mapped[str] = mapped_column(String(50), nullable=False)
     code: Mapped[str] = mapped_column(String(100), nullable=False)
     code_norm: Mapped[str] = mapped_column(String(100), nullable=False)
 
@@ -89,7 +91,6 @@ class PromoCodeAlias(db.Model):
             "source IN ('PRINCIPAL_ERP', 'VERMIS_BP', 'KWITANSI', 'LEGACY_LEDGER', 'MONTHLY_BUCKET')",
             name="alias_source_check",
         ),
-        CheckConstraint("source IN ('SCAN', 'BULK_SCAN', 'MANUAL', 'IMPORT')"),
     )
 
     def __init__(self, **kwargs):
@@ -120,13 +121,14 @@ class PromoEntri(db.Model):
     raw_extraction: Mapped[dict | None] = mapped_column(db.JSON, nullable=True)
     prompt_version: Mapped[str | None] = mapped_column(String(50), nullable=True)
 
+    source: Mapped[str] = mapped_column(String(50), nullable=False)
     document_id: Mapped[uuid.UUID | None] = mapped_column(db.Uuid, nullable=True)
+
     created_by: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("app_user.id"), nullable=False
     )
-    status: Mapped[str] = mapped_column(
-        String(20), nullable=False, default="DRAFT", server_default="DRAFT"
-    )
+
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="DRAFT")
 
     submitted_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
@@ -153,6 +155,10 @@ class PromoEntri(db.Model):
         CheckConstraint(
             "status IN ('DRAFT', 'SUBMITTED', 'APPROVED', 'REJECTED')",
             name="entri_status_check",
+        ),
+        CheckConstraint(
+            "source IN ('SCAN', 'BULK_SCAN', 'MANUAL', 'IMPORT')",
+            name="entri_source_check",
         ),
     )
 
