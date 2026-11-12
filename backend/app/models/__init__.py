@@ -1,3 +1,21 @@
-from app.models.user import AppUser, AuthSession, AuthEvent,  Division, UserDivision
+from app.models.audit import PromoAudit
+from app.models.document import Document
+from app.models.intake import IntakeItem, IntakeJob, RateBucket
+from app.models.promo import Promo, PromoCodeAlias, PromoEntri
+from app.models.user import AppUser, AuthEvent, AuthSession, Division, UserDivision
 
-__all__ = ["AppUser", "Division", "UserDivision", "AuthSession", "AuthEvent"]
+__all__ = [
+    "AppUser",
+    "AuthEvent",
+    "AuthSession",
+    "Division",
+    "UserDivision",
+    "Promo",
+    "PromoCodeAlias",
+    "PromoEntri",
+    "Document",
+    "IntakeJob",
+    "IntakeItem",
+    "RateBucket",
+    "PromoAudit",
+]
