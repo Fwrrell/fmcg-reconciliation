@@ -60,7 +60,9 @@ def require_auth(f):
             return jsonify(
                 {"error": {"code": "AUTH_EXPIRED", "message": "Sesi telah berakhir."}}
             ), 401
-        except Exception:
+        except (jwt.PyJWTError, KeyError, ValueError):
+            # hanya error token yang dianggap 401, error program lain dibiarkan
+            # naik supaya kelihatan saat development
             return jsonify(
                 {"error": {"code": "AUTH_ERROR", "message": "Token tidak valid."}}
             ), 401

@@ -29,12 +29,14 @@ def create_app(config_class=Config):
     Migrate(app, db)
 
     from app.routes.auth_routes import auth_bp
+    from app.routes.intake_routes import intake_bp
     from app.routes.promo_routes import promo_bp
     from app.routes.status import status_bp
 
     app.register_blueprint(status_bp, url_prefix="/api")
     app.register_blueprint(auth_bp)
     app.register_blueprint(promo_bp)
+    app.register_blueprint(intake_bp)
 
     @app.errorhandler(ApiError)
     def handle_api_error(error: ApiError):
