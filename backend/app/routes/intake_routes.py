@@ -1,4 +1,5 @@
 import os
+from datetime import datetime, timezone
 
 from flask import Blueprint, current_app, g, jsonify, request
 from sqlalchemy import func
@@ -7,7 +8,9 @@ from werkzeug.exceptions import BadRequest
 from app import db
 from app.models.document import Document
 from app.models.intake import IntakeItem, IntakeJob
+from app.parsers.values import parse_amount
 from app.services.intake_queue import process_batch, refresh_job
+from app.services.intake_service import evaluate_status
 from app.services.promo_service import PromoService
 from app.utils.security import require_auth, require_permission
 from app.utils.upload import validate_and_save_file
@@ -15,6 +18,23 @@ from app.utils.upload import validate_and_save_file
 intake_bp = Blueprint("intake", __name__, url_prefix="/api/promo/intake")
 
 MAX_ITEMS_PER_REQUEST = 3
+
+EDITABLE_DRAFT_FIELDS = {
+    "kode_promo",
+    "kriteria",
+    "nama_promo",
+    "periode_teks",
+    "periode_type",
+    "periode_month",
+    "periode_start",
+    "periode_end",
+    "tgl_dokumen",
+    "outlet_name",
+    "no_dokumen",
+    "pembayar",
+    "nominal",
+    "is_ppn_included",
+}
 
 
 def _can_access_job(job):
@@ -212,6 +232,10 @@ def get_job_progress(job_id):
         + failed
     )
 
+    items = (
+        IntakeItem.query.filter_by(job_id=job.id).order_by(IntakeItem.seq).all()
+    )
+
     return jsonify(
         {
             "id": str(job.id),
@@ -224,6 +248,18 @@ def get_job_progress(job_id):
                 "ready_for_submit_all": summary.get("EXTRACTED", 0),
                 "needs_review": summary.get("NEED_REVIEW", 0),
             },
+            "items": [
+                {
+                    "item_id": str(item.id),
+                    "seq": item.seq,
+                    "status": item.status,
+                    "document_id": str(item.document_id) if item.document_id else None,
+                    "draft": item.draft or {},
+                    "provenance": item.provenance or {},
+                    "last_error": item.last_error,
+                }
+                for item in items
+            ],
             "paused_until": job.paused_until.isoformat() if job.paused_until else None,
         }
     ), 200
@@ -276,5 +312,59 @@ def get_kurasi_item(item_id):
                     f"/api/promo/documents/{document.id}/preview" if document else None
                 ),
             },
+        }
+    ), 200
+
+
+@intake_bp.route("/items/<uuid:item_id>", methods=["PATCH"])
+@require_auth
+@require_permission("promo.create")
+def update_item(item_id):
+    """Simpan hasil kurasi manual ke draft item."""
+    item = db.session.get(IntakeItem, item_id)
+    if not item:
+        return jsonify({"error": "Item tidak ditemukan."}), 404
+
+    job = db.session.get(IntakeJob, item.job_id)
+    if job and not _can_access_job(job):
+        return jsonify({"error": "Item ini milik divisi lain."}), 403
+
+    if item.status not in ("EXTRACTED", "NEED_REVIEW"):
+        return jsonify(
+            {"error": f"Item berstatus {item.status} tidak bisa diubah."}
+        ), 400
+
+    fields = (request.get_json() or {}).get("fields") or {}
+    if not fields:
+        raise BadRequest("Kirim minimal satu field.")
+
+    draft = dict(item.draft or {})
+    provenance = dict(item.provenance or {})
+
+    for key, value in fields.items():
+        if key not in EDITABLE_DRAFT_FIELDS:
+            continue
+        if key == "nominal":
+            value = parse_amount(value)
+        draft[key] = value
+        provenance[key] = {"value": value, "source": "HUMAN", "confidence": 1.0}
+
+    status, reasons, confidence_min = evaluate_status(draft, provenance)
+
+    item.draft = draft
+    item.provenance = provenance
+    item.status = status
+    item.confidence_min = confidence_min
+    item.last_error = "; ".join(reasons) if reasons else None
+    item.updated_at = datetime.now(timezone.utc)
+    db.session.commit()
+
+    return jsonify(
+        {
+            "item_id": str(item.id),
+            "status": item.status,
+            "draft": draft,
+            "provenance": provenance,
+            "last_error": item.last_error,
         }
     ), 200

@@ -31,6 +31,32 @@ def _clean_text(value):
     return text
 
 
+def evaluate_status(draft, provenance):
+    """Tentukan status item dari isi draft. Dipakai saat scan dan saat kurasi."""
+    reasons = []
+
+    if draft.get("nominal") is None:
+        reasons.append("Nominal tidak terbaca.")
+    if not draft.get("kode_promo"):
+        reasons.append("Kode promo tidak dikenali.")
+
+    checked = [
+        entry.get("confidence", 0)
+        for key, entry in (provenance or {}).items()
+        if key in {"kode_promo", "nominal", "nama_promo"}
+        and entry.get("value") not in (None, "")
+    ]
+    confidence_min = min(checked) if checked else 0.0
+
+    if checked and confidence_min < CONFIDENCE_REVIEW_THRESHOLD:
+        reasons.append(
+            f"Keyakinan terendah {confidence_min:.2f} di bawah ambang "
+            f"{CONFIDENCE_REVIEW_THRESHOLD:.2f}."
+        )
+
+    return ("NEED_REVIEW" if reasons else "EXTRACTED"), reasons, confidence_min
+
+
 class IntakeService:
     @staticmethod
     def _mark_failed(item_id, message):
@@ -151,34 +177,11 @@ class IntakeService:
         draft["_doc"] = doc_meta
 
         is_kwitansi = ai_result.get("is_kwitansi") is True
-        reasons = []
-
-        if not is_kwitansi:
-            reasons.append("Dokumen terdeteksi bukan kwitansi.")
-        if draft.get("nominal") is None:
-            reasons.append("Nominal tidak terbaca.")
-        if not draft.get("kode_promo"):
-            reasons.append("Kode promo tidak dikenali.")
-
-        checked = [
-            entry["confidence"]
-            for key, entry in provenance.items()
-            if key in {"kode_promo", "nominal", "nama_promo", "periode_teks"}
-            and entry.get("value") not in (None, "")
-        ]
-        confidence_min = min(checked) if checked else 0.0
-        if checked and confidence_min < CONFIDENCE_REVIEW_THRESHOLD:
-            reasons.append(
-                f"Keyakinan terendah {confidence_min:.2f} di bawah ambang "
-                f"{CONFIDENCE_REVIEW_THRESHOLD:.2f}."
-            )
+        status, reasons, confidence_min = evaluate_status(draft, provenance)
 
         if not is_kwitansi:
             status = "FAILED"
-        elif reasons:
-            status = "NEED_REVIEW"
-        else:
-            status = "EXTRACTED"
+            reasons = ["Dokumen terdeteksi bukan kwitansi."] + reasons
 
         item.draft = draft
         item.provenance = provenance
@@ -188,6 +191,7 @@ class IntakeService:
         item.tokens_in = meta.get("tokens_in")
         item.tokens_out = meta.get("tokens_out")
         item.status = status
+        item.confidence_min = confidence_min
         item.last_error = "; ".join(reasons) if reasons else None
         item.updated_at = datetime.now(timezone.utc)
 
