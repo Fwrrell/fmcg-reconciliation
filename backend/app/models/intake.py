@@ -32,7 +32,7 @@ class IntakeJob(db.Model):
 
     __table_args__ = (
       CheckConstraint("kind IN ('SINGLE', 'BULK')", name='job_kind_check'),
-      CheckConstraint("status IN ('QUEUED', 'RUNNING', 'PAUSED', 'COMPLETED', 'FAILED')", name='job_status_check')
+      CheckConstraint("status IN ('QUEUED', 'RUNNING', 'PAUSED', 'COMPLETED', 'FAILED', 'CANCELLED')", name='job_status_check')
     )
 
     def __init__(self, **kwargs):

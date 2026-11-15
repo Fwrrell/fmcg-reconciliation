@@ -1,0 +1,280 @@
+import os
+
+from flask import Blueprint, current_app, g, jsonify, request
+from sqlalchemy import func
+from werkzeug.exceptions import BadRequest
+
+from app import db
+from app.models.document import Document
+from app.models.intake import IntakeItem, IntakeJob
+from app.services.intake_queue import process_batch, refresh_job
+from app.services.promo_service import PromoService
+from app.utils.security import require_auth, require_permission
+from app.utils.upload import validate_and_save_file
+
+intake_bp = Blueprint("intake", __name__, url_prefix="/api/promo/intake")
+
+MAX_ITEMS_PER_REQUEST = 3
+
+
+def _can_access_job(job):
+    return g.user.is_admin or job.division_id == g.user.last_division_id
+
+
+@intake_bp.route("/uploads", methods=["POST"])
+@require_auth
+@require_permission("promo.create")
+def upload_documents():
+    files = request.files.getlist("files[]")
+    if not files or files[0].filename == "":
+        raise BadRequest("Tidak ada file. Gunakan key 'files[]'.")
+
+    division_id = g.user.last_division_id
+    if not division_id:
+        raise BadRequest("Divisi aktif belum dipilih.")
+
+    job = IntakeJob(
+        division_id=division_id,
+        created_by=g.user.id,
+        kind="SINGLE" if len(files) == 1 else "BULK",
+        total_items=len(files),
+        status="QUEUED",
+    )
+    db.session.add(job)
+    db.session.flush()
+
+    upload_dir = os.path.join(current_app.root_path, "..", "storage", "documents")
+    os.makedirs(upload_dir, exist_ok=True)
+
+    errors = []
+
+    for index, file in enumerate(files, start=1):
+        try:
+            storage_path, file_hash, mime_type, file_size, page_count = (
+                validate_and_save_file(file, upload_dir)
+            )
+        except Exception as exc:
+            errors.append({"filename": file.filename, "error": str(exc)})
+            continue
+
+        existing_doc = Document.query.filter_by(sha256=file_hash).first()
+        if existing_doc:
+            os.remove(storage_path)
+            document = existing_doc
+            status = "SKIPPED_DUPLICATE"
+        else:
+            document = Document(
+                sha256=file_hash,
+                original_name=file.filename,
+                storage_path=storage_path,
+                mime_detected=mime_type,
+                size_bytes=file_size,
+                page_count=page_count,
+                division_id=division_id,
+                uploaded_by=g.user.id,
+            )
+            db.session.add(document)
+            db.session.flush()
+            status = "QUEUED"
+
+        db.session.add(
+            IntakeItem(
+                job_id=job.id, document_id=document.id, seq=index, status=status
+            )
+        )
+
+    db.session.commit()
+    refresh_job(job.id)
+
+    items = IntakeItem.query.filter_by(job_id=job.id).order_by(IntakeItem.seq).all()
+    return jsonify(
+        {
+            "job_id": str(job.id),
+            "status": db.session.get(IntakeJob, job.id).status,
+            "items": [
+                {
+                    "item_id": str(item.id),
+                    "document_id": str(item.document_id),
+                    "status": item.status,
+                    "error": item.last_error,
+                }
+                for item in items
+            ],
+            "rejected_files": errors,
+        }
+    ), 202
+
+
+@intake_bp.route("/jobs/<uuid:job_id>/run", methods=["POST"])
+@require_auth
+@require_permission("promo.create")
+def run_pending(job_id):
+    # jalur manual kalau worker background tidak dijalankan
+    job = db.session.get(IntakeJob, job_id)
+    if not job:
+        return jsonify({"error": "Job tidak ditemukan."}), 404
+    if not _can_access_job(job):
+        return jsonify({"error": "Job ini milik divisi lain."}), 403
+
+    process_batch(MAX_ITEMS_PER_REQUEST)
+    refresh_job(job.id)
+
+    job = db.session.get(IntakeJob, job.id)
+    return jsonify(
+        {
+            "job_id": str(job.id),
+            "status": job.status,
+            "total_items": job.total_items,
+            "done_items": job.done_items,
+            "failed_items": job.failed_items,
+        }
+    ), 200
+
+
+@intake_bp.route("/jobs/<uuid:job_id>/submit-all", methods=["POST"])
+@require_auth
+@require_permission("promo.create")
+def submit_all_job(job_id):
+    job = db.session.get(IntakeJob, job_id)
+    if not job:
+        return jsonify({"error": "Job tidak ditemukan."}), 404
+    if not _can_access_job(job):
+        return jsonify({"error": "Job ini milik divisi lain."}), 403
+
+    items = IntakeItem.query.filter_by(job_id=job.id, status="EXTRACTED").all()
+    if not items:
+        return jsonify(
+            {
+                "message": "Tidak ada item yang siap disubmit otomatis.",
+                "submitted": 0,
+                "skipped": [],
+            }
+        ), 200
+
+    submitted = 0
+    skipped = []
+
+    for item in items:
+        try:
+            with db.session.begin_nested():
+                entri = PromoService.create_entri_from_draft(
+                    item.draft or {}, job.division_id, g.user.id
+                )
+                item.status = "SUBMITTED"
+                item.promo_entri_id = entri.id
+                PromoService.log_audit(
+                    "promo_entri", entri.id, "SUBMIT", g.user.id, job.division_id
+                )
+            submitted += 1
+        except Exception as exc:
+            item.status = "NEED_REVIEW"
+            item.last_error = str(exc)
+            skipped.append({"item_id": str(item.id), "reason": str(exc)})
+
+    db.session.commit()
+    refresh_job(job.id)
+
+    return jsonify(
+        {
+            "message": "Eksekusi Submit All selesai.",
+            "submitted": submitted,
+            "skipped": skipped,
+        }
+    ), 200
+
+
+@intake_bp.route("/jobs/<uuid:job_id>", methods=["GET"])
+@require_auth
+@require_permission("promo.read")
+def get_job_progress(job_id):
+    job = db.session.get(IntakeJob, job_id)
+    if not job:
+        return jsonify({"error": "Job tidak ditemukan."}), 404
+    if not _can_access_job(job):
+        return jsonify({"error": "Job ini milik divisi lain."}), 403
+
+    rows = (
+        db.session.query(IntakeItem.status, func.count(IntakeItem.id))
+        .filter(IntakeItem.job_id == job.id)
+        .group_by(IntakeItem.status)
+        .all()
+    )
+    summary = {status: count for status, count in rows}
+
+    total = sum(summary.values())
+    failed = summary.get("FAILED", 0)
+    done = (
+        summary.get("EXTRACTED", 0)
+        + summary.get("NEED_REVIEW", 0)
+        + summary.get("SUBMITTED", 0)
+        + summary.get("SKIPPED_DUPLICATE", 0)
+        + summary.get("CANCELLED", 0)
+        + failed
+    )
+
+    return jsonify(
+        {
+            "id": str(job.id),
+            "status": job.status,
+            "progress": {
+                "total": total,
+                "done": done,
+                "failed": failed,
+                "pending": summary.get("QUEUED", 0) + summary.get("PROCESSING", 0),
+                "ready_for_submit_all": summary.get("EXTRACTED", 0),
+                "needs_review": summary.get("NEED_REVIEW", 0),
+            },
+            "paused_until": job.paused_until.isoformat() if job.paused_until else None,
+        }
+    ), 200
+
+
+@intake_bp.route("/jobs/<uuid:job_id>/cancel", methods=["POST"])
+@require_auth
+@require_permission("promo.create")
+def cancel_job(job_id):
+    job = db.session.get(IntakeJob, job_id)
+    if not job:
+        return jsonify({"error": "Job tidak ditemukan."}), 404
+    if not _can_access_job(job):
+        return jsonify({"error": "Job ini milik divisi lain."}), 403
+
+    IntakeItem.query.filter_by(job_id=job.id, status="QUEUED").update(
+        {"status": "CANCELLED"}
+    )
+    job.status = "CANCELLED"
+    db.session.commit()
+
+    return jsonify({"message": "Job berhasil dibatalkan.", "status": job.status}), 200
+
+
+@intake_bp.route("/items/<uuid:item_id>", methods=["GET"])
+@require_auth
+@require_permission("promo.read")
+def get_kurasi_item(item_id):
+    item = db.session.get(IntakeItem, item_id)
+    if not item:
+        return jsonify({"error": "Data kurasi tidak ditemukan."}), 404
+
+    job = db.session.get(IntakeJob, item.job_id)
+    if job and not _can_access_job(job):
+        return jsonify({"error": "Item ini milik divisi lain."}), 403
+
+    document = db.session.get(Document, item.document_id) if item.document_id else None
+
+    return jsonify(
+        {
+            "id": str(item.id),
+            "status": item.status,
+            "draft": item.draft or {},
+            "provenance": item.provenance or {},
+            "last_error": item.last_error,
+            "document": {
+                "id": str(document.id) if document else None,
+                "original_name": document.original_name if document else None,
+                "preview_url": (
+                    f"/api/promo/documents/{document.id}/preview" if document else None
+                ),
+            },
+        }
+    ), 200
