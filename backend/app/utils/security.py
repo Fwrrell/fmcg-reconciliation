@@ -13,10 +13,11 @@ ROLE_PERMISSIONS = {
         "promo.create",
         "promo.approve",
         "promo.master.write",
+        "promo.export",
     ],
-    "FINANCE_STAFF": ["promo.read", "promo.create"],
-    "APPROVER": ["promo.read", "promo.approve"],
-    "AUDITOR": ["promo.read"],
+    "FINANCE_STAFF": ["promo.read", "promo.create", "promo.export"],
+    "APPROVER": ["promo.read", "promo.approve", "promo.export"],
+    "AUDITOR": ["promo.read", "promo.export"],
 }
 
 

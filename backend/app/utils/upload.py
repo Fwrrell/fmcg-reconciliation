@@ -163,3 +163,24 @@ def extract_crop_images(file_path: str, mime_type: str) -> tuple[dict[str, str],
         "mime_type": mime_type,
     }
     return images, meta
+
+
+def render_preview_png(file_path: str, mime_type: str, max_edge: int = 1200) -> bytes:
+    """Halaman pertama sebagai PNG untuk pratinjau di frontend."""
+    if mime_type == "application/pdf":
+        pdf = pdfium.PdfDocument(file_path)
+        try:
+            page = pdf.get_page(0)
+            try:
+                image = _fit(page.render(scale=2.0).to_pil(), max_edge)
+            finally:
+                page.close()
+        finally:
+            pdf.close()
+    else:
+        with Image.open(file_path) as raw:
+            image = _fit(ImageOps.exif_transpose(raw), max_edge)
+
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()

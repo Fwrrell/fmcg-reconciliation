@@ -5,12 +5,17 @@ from datetime import datetime, timezone
 from flask import Blueprint, g, jsonify, request, send_file
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
+from sqlalchemy import func
 from werkzeug.exceptions import BadRequest, Forbidden, NotFound, UnprocessableEntity
 
 from app import db
+from app.models.document import Document
 from app.models.promo import Promo, PromoEntri
+from app.models.user import AppUser, Division
 from app.services.promo_service import PromoService
+from app.utils.money import calculate_dpp
 from app.utils.security import require_auth, require_permission
+from app.utils.upload import render_preview_png
 
 promo_bp = Blueprint("promo", __name__, url_prefix="/api/promo")
 
@@ -204,3 +209,250 @@ def reject_entri(entri_id):
 
     db.session.commit()
     return jsonify({"message": f"Entri ditolak. Alasan: {reason}"}), 200
+
+
+@promo_bp.route("/entri", methods=["GET"])
+@require_auth
+@require_permission("promo.read")
+def list_entri():
+    division_id_str = request.args.get("division_id")
+    status_filter = request.args.get("status")
+    source_filter = request.args.get("source")
+    keyword = (request.args.get("q") or "").strip()
+    page = max(int(request.args.get("page", 1)), 1)
+    size = min(max(int(request.args.get("size", 25)), 1), 100)
+
+    user_divisions = [m.division_id for m in g.user.division_memberships]
+    division_filter = uuid.UUID(division_id_str) if division_id_str else None
+
+    def scope(query):
+        if g.user.is_admin:
+            if division_filter:
+                return query.filter(PromoEntri.division_id == division_filter)
+            return query
+        if division_filter and division_filter in user_divisions:
+            return query.filter(PromoEntri.division_id == division_filter)
+        return query.filter(PromoEntri.division_id.in_(user_divisions))
+
+    def with_keyword(query):
+        if not keyword:
+            return query
+        like = f"%{keyword}%"
+        return query.filter(
+            Promo.kode_promo.ilike(like)
+            | Promo.nama_promo.ilike(like)
+            | PromoEntri.outlet_name.ilike(like)
+            | PromoEntri.no_dokumen.ilike(like)
+        )
+
+    base = db.session.query(PromoEntri, Promo).join(
+        Promo, PromoEntri.promo_id == Promo.id
+    )
+    base = with_keyword(scope(base))
+    if status_filter:
+        base = base.filter(PromoEntri.status == status_filter)
+    if source_filter:
+        base = base.filter(PromoEntri.source == source_filter)
+
+    total = base.count()
+    rows = (
+        base.order_by(PromoEntri.created_at.desc())
+        .offset((page - 1) * size)
+        .limit(size)
+        .all()
+    )
+
+    count_query = with_keyword(
+        scope(
+            db.session.query(PromoEntri.status, func.count(PromoEntri.id)).join(
+                Promo, PromoEntri.promo_id == Promo.id
+            )
+        )
+    ).group_by(PromoEntri.status)
+    counts = {status: count for status, count in count_query.all()}
+
+    division_labels = {d.id: d.label for d in db.session.query(Division).all()}
+    user_labels = {
+        u.id: (u.full_name or u.username)
+        for u in db.session.query(AppUser).all()
+    }
+
+    data = []
+    for entri, master in rows:
+        if master.periode_month:
+            periode = master.periode_month
+        elif master.periode_start and master.periode_end:
+            periode = f"{master.periode_start} s/d {master.periode_end}"
+        else:
+            periode = None
+
+        data.append(
+            {
+                "id": str(entri.id),
+                "kode_promo": master.kode_promo,
+                "nama_promo": master.nama_promo,
+                "jenis_promo": master.jenis_promo,
+                "periode": periode,
+                "divisi": division_labels.get(entri.division_id),
+                "outlet_name": entri.outlet_name,
+                "no_dokumen": entri.no_dokumen,
+                "tgl_dokumen": (
+                    entri.tgl_dokumen.isoformat() if entri.tgl_dokumen else None
+                ),
+                "nominal": float(entri.nominal),
+                "status": entri.status,
+                "source": entri.source,
+                "created_at": entri.created_at.isoformat(),
+                "created_by": user_labels.get(entri.created_by),
+                "reject_reason": entri.reject_reason,
+            }
+        )
+
+    return jsonify(
+        {
+            "data": data,
+            "meta": {
+                "page": page,
+                "size": size,
+                "total": total,
+                "counts": counts,
+            },
+        }
+    ), 200
+
+
+@promo_bp.route("/documents/<uuid:document_id>/preview", methods=["GET"])
+@require_auth
+@require_permission("promo.read")
+def document_preview(document_id):
+    document = db.session.get(Document, document_id)
+    if not document:
+        raise NotFound("Dokumen tidak ditemukan.")
+    if not g.user.is_admin and document.division_id != g.user.last_division_id:
+        raise Forbidden("Dokumen ini milik divisi lain.")
+
+    try:
+        image = render_preview_png(document.storage_path, document.mime_detected)
+    except Exception:
+        raise NotFound("Pratinjau dokumen tidak tersedia.")
+
+    return send_file(io.BytesIO(image), mimetype="image/png", max_age=3600)
+
+
+@promo_bp.route("/export.xlsx", methods=["GET"])
+@require_auth
+@require_permission("promo.export")
+def export_promo_excel():
+
+    division_id_str = request.args.get("division_id")
+    status_filter = request.args.get("status")
+
+    query = db.session.query(PromoEntri, Promo).join(
+        Promo, PromoEntri.promo_id == Promo.id
+    )
+
+    user_divisions = [m.division_id for m in g.user.division_memberships]
+    division_filter = uuid.UUID(division_id_str) if division_id_str else None
+
+    if g.user.is_admin:
+        if division_filter:
+            query = query.filter(PromoEntri.division_id == division_filter)
+    elif division_filter and division_filter in user_divisions:
+        query = query.filter(PromoEntri.division_id == division_filter)
+    else:
+        query = query.filter(PromoEntri.division_id.in_(user_divisions))
+
+    if status_filter:
+        query = query.filter(PromoEntri.status == status_filter)
+
+    results = query.order_by(PromoEntri.created_at.desc()).all()
+
+    division_labels = {d.id: d.label for d in db.session.query(Division).all()}
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Data Promo"
+
+    headers = [
+        "Tanggal Input",
+        "Divisi",
+        "Jenis Promo",
+        "Kode Promo",
+        "Nama Promo",
+        "Periode",
+        "Nama Outlet",
+        "No Kwitansi/Dokumen",
+        "Tanggal Kwitansi",
+        "Kriteria",
+        "Nominal (Gross)",
+        "PPN Terhitung",
+        "Nominal (DPP)",
+        "Status",
+        "Sumber Entri",
+    ]
+
+    ws.append(headers)
+
+    header_font = Font(bold=True, color="FFFFFF")
+    header_fill = PatternFill(
+        start_color="4F81BD", end_color="4F81BD", fill_type="solid"
+    )
+    for col_num, cell in enumerate(ws[1], 1):
+        cell.font = header_font
+        cell.fill = header_fill
+        ws.column_dimensions[cell.column_letter].width = 18
+
+    for entri, master in results:
+        gross = float(entri.nominal)
+        ppn_rate = float(master.ppn_rate or 11)
+        dpp = calculate_dpp(gross, bool(entri.is_ppn_included), ppn_rate)
+        ppn = (
+            round(gross - dpp, 2)
+            if entri.is_ppn_included
+            else round(gross * ppn_rate / 100, 2)
+        )
+
+        if master.periode_month:
+            periode = master.periode_month
+        elif master.periode_start and master.periode_end:
+            periode = f"{master.periode_start} s/d {master.periode_end}"
+        else:
+            periode = "-"
+
+        row = [
+            entri.created_at.strftime("%Y-%m-%d %H:%M") if entri.created_at else "",
+            division_labels.get(entri.division_id, str(entri.division_id)[:8]),
+            master.jenis_promo,
+            master.kode_promo,
+            master.nama_promo,
+            periode,
+            entri.outlet_name or "-",
+            entri.no_dokumen or "-",
+            entri.tgl_dokumen.strftime("%Y-%m-%d") if entri.tgl_dokumen else "-",
+            entri.kriteria or "-",
+            gross,
+            ppn,
+            dpp,
+            entri.status,
+            entri.source,
+        ]
+        ws.append(row)
+
+    for row in ws.iter_rows(min_row=2, min_col=11, max_col=13):
+        for cell in row:
+            cell.number_format = "#,##0.00"
+
+    ws.freeze_panes = "A2"
+
+    out = io.BytesIO()
+    wb.save(out)
+    out.seek(0)
+
+    filename = f"Export_Promo_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx"
+
+    return send_file(
+        out,
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        as_attachment=True,
+        download_name=filename,
+    )
