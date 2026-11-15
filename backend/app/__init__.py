@@ -5,6 +5,7 @@ from flask import Flask, jsonify
 from flask_cors import CORS
 from flask_migrate import Migrate
 from flask_sqlalchemy import SQLAlchemy
+from werkzeug.exceptions import HTTPException
 
 from app.config import Config
 from app.core.errors import ApiError
@@ -42,5 +43,10 @@ def create_app(config_class=Config):
     def handle_api_error(error: ApiError):
         payload = {"error": {"code": error.code, "message": error.message}}
         return jsonify(payload), error.http_status
+
+    @app.errorhandler(HTTPException)
+    def handle_http_error(error: HTTPException):
+        payload = {"error": {"code": error.name, "message": error.description}}
+        return jsonify(payload), error.code
 
     return app
