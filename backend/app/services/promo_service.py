@@ -1,14 +1,50 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from werkzeug.exceptions import Conflict, UnprocessableEntity
 
 from app import db
+from app.models.audit import PromoAudit
 from app.models.promo import Promo, PromoEntri
 from app.utils.money import calculate_dpp, normalize_promo_code
 
 
+def _to_date(value):
+    # draft menyimpan tanggal sebagai string ISO
+    if value is None or isinstance(value, date):
+        return value
+    try:
+        return date.fromisoformat(str(value))
+    except ValueError:
+        return None
+
+
 class PromoService:
+    @staticmethod
+    def log_audit(
+        entity,
+        entity_id,
+        action,
+        actor_id,
+        division_id=None,
+        field=None,
+        old_value=None,
+        new_value=None,
+    ):
+        db.session.add(
+            PromoAudit(
+                ts=datetime.now(timezone.utc),
+                entity=entity,
+                entity_id=entity_id,
+                action=action,
+                field=field,
+                old_value=None if old_value is None else str(old_value),
+                new_value=None if new_value is None else str(new_value),
+                actor_id=actor_id,
+                division_id=division_id,
+            )
+        )
+
     @staticmethod
     def create_master_promo(data: dict, user_id: uuid.UUID) -> Promo:
         """Mendaftarkan Master Promo baru (Resep) dari input manual atau scan."""
@@ -40,7 +76,6 @@ class PromoService:
         if budget_gross is not None and budget_gross > 0:
             budget_dpp = calculate_dpp(budget_gross, is_ppn, ppn_rate)
 
-        # FR-05: Penanganan Periode (MONTH vs RANGE)
         periode_type = data.get("periode_type", "MONTH")
 
         new_promo = Promo(
@@ -51,8 +86,8 @@ class PromoService:
             nama_promo=data.get("nama_promo", "-"),
             periode_type=periode_type,
             periode_month=data.get("periode_month"),
-            periode_start=data.get("periode_start"),
-            periode_end=data.get("periode_end"),
+            periode_start=_to_date(data.get("periode_start")),
+            periode_end=_to_date(data.get("periode_end")),
             budget_gross=budget_gross,
             is_ppn_included=is_ppn,
             ppn_rate=ppn_rate,
@@ -65,6 +100,67 @@ class PromoService:
         db.session.add(new_promo)
         db.session.flush()
         return new_promo
+
+    @staticmethod
+    def get_or_create_promo(data: dict, user_id: uuid.UUID) -> Promo:
+        """Ambil master promo berdasarkan kode, buat kalau belum ada."""
+        kode_norm = normalize_promo_code(data.get("kode_promo"))
+        existing = (
+            db.session.query(Promo)
+            .filter_by(division_id=data["division_id"], kode_promo_norm=kode_norm)
+            .first()
+        )
+        if existing:
+            return existing
+        return PromoService.create_master_promo(data, user_id)
+
+    @staticmethod
+    def create_entri_from_draft(draft: dict, division_id, user_id, source="SCAN"):
+        """Ubah draft hasil scan menjadi Master Promo + Entri Promo.
+
+        Melempar ValueError kalau data wajib tidak lengkap.
+        """
+        kode_promo = draft.get("kode_promo")
+        nominal = draft.get("nominal")
+
+        if not kode_promo:
+            raise ValueError("Kode promo belum ada.")
+        if not nominal or float(nominal) <= 0:
+            raise ValueError("Nominal belum valid.")
+
+        promo_data = {
+            "division_id": division_id,
+            "kode_promo": kode_promo,
+            "jenis_promo": draft.get("jenis_promo") or "OFF_INVOICE",
+            "nama_promo": draft.get("nama_promo") or "-",
+            "periode_type": draft.get("periode_type") or "MONTH",
+            "periode_month": draft.get("periode_month"),
+            "periode_start": draft.get("periode_start"),
+            "periode_end": draft.get("periode_end"),
+        }
+        promo = PromoService.get_or_create_promo(promo_data, user_id)
+
+        entri = PromoEntri(
+            promo_id=promo.id,
+            division_id=division_id,
+            outlet_name=draft.get("outlet_name"),
+            no_dokumen=draft.get("no_dokumen"),
+            tgl_dokumen=_to_date(draft.get("tgl_dokumen")),
+            periode_month=draft.get("periode_month"),
+            nominal=nominal,
+            is_ppn_included=draft.get("is_ppn_included", True),
+            kriteria=draft.get("kriteria") or "UMUM",
+            source=source,
+            status="SUBMITTED",
+            confidence_min=None,
+            provenance=draft.get("provenance") or {},
+            created_by=user_id,
+            submitted_at=datetime.now(timezone.utc),
+        )
+
+        db.session.add(entri)
+        db.session.flush()
+        return entri
 
     @staticmethod
     def search_master(division_id: uuid.UUID, query: str = "", jenis: str = ""):
