@@ -8,6 +8,7 @@ import { CurationSplitView } from "@/components/entri-promo/curation-split-view"
 import {
   fetchDocumentPreview,
   getApiErrorMessage,
+  getIntakeItem,
   getIntakeJob,
   patchIntakeItem,
   submitAllIntake,
@@ -22,9 +23,12 @@ function toDraft(item: IntakeJobItem): PromoDraft {
     id: item.item_id,
     itemId: item.item_id,
     documentId: item.document_id,
-    fileName: item.draft.no_dokumen ? `Dokumen ${item.draft.no_dokumen}` : `Dokumen ${item.seq}`,
-    fileSize: 0,
-    mimeType: "application/pdf",
+    // The job endpoint omits the original filename and file metadata; show the
+    // document number until getIntakeItem resolves the real name, and never
+    // claim a size or mime type the backend did not send.
+    fileName: item.draft.no_dokumen ? `Dokumen ${item.draft.no_dokumen}` : `Item ${item.seq}`,
+    fileSize: null,
+    mimeType: null,
     previewUrl: null,
     method: "scan",
     meta: draftMetaFromProvenance(item.provenance),
@@ -44,8 +48,11 @@ export default function CurationPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Submit feedback is not a failed load, so it must not render the retry block.
+  const [notice, setNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [attempted, setAttempted] = useState(false);
 
   const load = useCallback(async () => {
     if (!jobId) return;
@@ -65,6 +72,24 @@ export default function CurationPage() {
   }, [load]);
 
   const selected = useMemo(() => drafts.find((draft) => draft.itemId === selectedId) ?? null, [drafts, selectedId]);
+
+  // Item detail carries the original filename; the job list does not.
+  useEffect(() => {
+    if (!selected?.itemId) return;
+    let cancelled = false;
+    getIntakeItem(selected.itemId)
+      .then((detail) => {
+        const name = detail.document?.original_name;
+        if (cancelled || !name) return;
+        setDrafts((current) =>
+          current.map((draft) => (draft.itemId === selected.itemId ? { ...draft, fileName: name } : draft))
+        );
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [selected?.itemId]);
 
   useEffect(() => {
     if (!selected?.documentId || selected.previewUrl) return;
@@ -100,6 +125,8 @@ export default function CurationPage() {
 
   const handleSave = async () => {
     if (!selected) return;
+    setAttempted(true);
+    setNotice(null);
     setSaving(true);
     try {
       await patchIntakeItem(selected.itemId, draftFieldsPatch(selected));
@@ -114,9 +141,22 @@ export default function CurationPage() {
 
   const handleSubmitAll = async () => {
     if (!jobId) return;
+    setAttempted(true);
+    setNotice(null);
     setSubmitting(true);
     try {
-      await submitAllIntake(jobId);
+      const result = await submitAllIntake(jobId);
+      await load();
+      // Nothing submitted means the items still need curation; navigating away
+      // would look like success and lose the user's place.
+      if (result.submitted === 0) {
+        setNotice(
+          result.skipped.length > 0
+            ? `Belum ada entri yang disubmit: ${result.skipped[0].reason}`
+            : "Belum ada entri yang siap disubmit. Lengkapi field wajib lalu simpan tiap item.",
+        );
+        return;
+      }
       navigate("/promo/monitoring", { replace: true });
     } catch (err) {
       setError(getApiErrorMessage(err, "Gagal submit. Simpan kurasi setiap item lebih dulu."));
@@ -156,6 +196,12 @@ export default function CurationPage() {
 
       {error && <ErrorState message={error} onRetry={() => void load()} />}
 
+      {notice && (
+        <p role="status" className="mb-4 rounded-lg bg-[var(--status-review-tint)] px-3 py-2 text-xs text-[var(--status-review-text)]">
+          {notice}
+        </p>
+      )}
+
       {drafts.length > 1 && (
         <div className="mb-4 flex flex-wrap gap-2">
           {drafts.map((draft) => (
@@ -175,7 +221,13 @@ export default function CurationPage() {
       )}
 
       {selected ? (
-        <CurationSplitView draft={selected} divisionId={divisionId} isPreviewLoading={previewLoading} onChange={handleChange} />
+        <CurationSplitView
+          draft={selected}
+          divisionId={divisionId}
+          isPreviewLoading={previewLoading}
+          onChange={handleChange}
+          showErrors={attempted}
+        />
       ) : (
         <div className="rounded-xl bg-panel p-6 text-sm text-ink-11 shadow-[var(--shadow-card)]">Tidak ada item untuk dikurasi.</div>
       )}

@@ -62,6 +62,8 @@ def _serialize_user(user: AppUser) -> dict:
         "username": user.username,
         "full_name": user.full_name,
         "status": user.status,
+        # The UI gates platform-only screens on this flag; division admins must not see them.
+        "is_admin": user.is_admin,
     }
 
 

@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   CheckCircle2,
+  FileBadge,
   FileText,
   Info,
   PencilLine,
@@ -29,6 +30,11 @@ const sourceConfig: Record<
     label: "AI",
     className: "border-sky-200 bg-sky-50 text-sky-700",
     Icon: Sparkles,
+  },
+  master: {
+    label: "Master",
+    className: "border-violet-200 bg-violet-50 text-violet-700",
+    Icon: FileBadge,
   },
   manual: {
     label: "Manual",

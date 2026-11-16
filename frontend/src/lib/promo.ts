@@ -1,11 +1,13 @@
 import { PROMO_TYPES } from "@/types/promo";
 import type {
   DraftStatus,
-  MasterPromo,
+  FieldMeta,
+  IntakeDraftPayload,
   PromoDraft,
   PromoFormField,
   PromoFormValues,
-  PromoType,
+  PromoSource,
+  Provenance,
 } from "@/types/promo";
 
 export const MAX_FILE_SIZE = 20 * 1024 * 1024;
@@ -19,33 +21,19 @@ export const PROMO_TYPE_OPTIONS = PROMO_TYPES.map((type) => ({
   label: type.label,
 }));
 
-export const MASTER_PROMO_SEED: MasterPromo[] = [
-  {
-    code: "MTXX001",
-    criteria: "RAFAKSI",
-    promoType: "OFF_INVOICE",
-  },
-  {
-    code: "238754",
-    criteria: "QUANTITY",
-    promoType: "ON_INVOICE",
-  },
-  {
-    code: "PRM-2026-003",
-    criteria: "Bundling Lebaran",
-    promoType: "ON_INVOICE",
-  }
-];
-
-export function parsePromoFileName(fileName: string) {
-  const baseName = fileName.replace(/\.[a-z0-9]+$/i, "").trim();
-  const [code = "", ...criteriaParts] = baseName.split(/\s+/);
-
-  return {
-    code,
-    criteria: criteriaParts.join(" "),
-  };
-}
+export const EMPTY_PROMO_VALUES: PromoFormValues = {
+  promoCode: "",
+  criteria: "",
+  promoType: "",
+  namaPromo: "",
+  periodeMonth: "",
+  outletName: "",
+  noDokumen: "",
+  grossAmount: "",
+  useTax: false,
+  taxRate: "11",
+  notes: "",
+};
 
 export function formatFileSize(bytes: number) {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
@@ -96,7 +84,11 @@ export function parseTaxRate(value: string) {
   return Number.isFinite(rate) ? rate : 0;
 }
 
-export function computeTax(grossAmount: number, useTax: boolean, taxRate: number) {
+export function computeTax(
+  grossAmount: number,
+  useTax: boolean,
+  taxRate: number,
+) {
   const rate = useTax ? Math.min(Math.max(taxRate, 0), 100) : 0;
   const dpp = rate > 0 ? grossAmount / (1 + rate / 100) : grossAmount;
 
@@ -111,8 +103,8 @@ export function getMissingFields(values: PromoFormValues) {
   const missing: string[] = [];
 
   if (!values.promoCode.trim()) missing.push("Kode Promo");
-  if (!values.criteria.trim()) missing.push("Kriteria");
   if (!values.promoType) missing.push("Jenis Promo");
+  if (!values.namaPromo.trim()) missing.push("Nama Promo");
   if (parseNumericInput(values.grossAmount) <= 0) missing.push("Nominal");
 
   if (values.useTax) {
@@ -125,12 +117,11 @@ export function getMissingFields(values: PromoFormValues) {
 
 export function getDraftConfidence(draft: PromoDraft) {
   const fields: Array<[boolean, number | null]> = [
-    [Boolean(draft.promoCode.trim()), draft.meta.promoCode.confidence],
-    [Boolean(draft.criteria.trim()), draft.meta.criteria.confidence],
-    [Boolean(draft.promoType), draft.meta.promoType.confidence],
+    [Boolean(draft.promoCode.trim()), draft.meta.promoCode?.confidence ?? 0],
+    [Boolean(draft.namaPromo.trim()), draft.meta.namaPromo?.confidence ?? 0],
     [
       parseNumericInput(draft.grossAmount) > 0,
-      draft.meta.grossAmount.confidence,
+      draft.meta.grossAmount?.confidence ?? 0,
     ],
   ];
 
@@ -153,29 +144,8 @@ export function getDraftStatus(draft: PromoDraft): DraftStatus {
   return isDraftReady(draft) ? "ready" : "needs_review";
 }
 
-export function applyDraftPatch(
-  draft: PromoDraft,
-  patch: Partial<PromoFormValues>,
-  manualFields: PromoFormField[] = [],
-) {
-  const meta = { ...draft.meta };
-
-  manualFields.forEach((field) => {
-    meta[field] = { source: "manual", confidence: 1 };
-  });
-
-  return { ...draft, ...patch, meta };
-}
-
-export function isValidPromoType(value: string): value is PromoType {
+export function isValidPromoType(value: string): value is PromoFormValues["promoType"] {
   return PROMO_TYPES.some((type) => type.value === value);
-}
-
-export function isExistingPromoCode(code: string) {
-  const normalized = code.trim().toLowerCase();
-  return MASTER_PROMO_SEED.some(
-    (promo) => promo.code.toLowerCase() === normalized,
-  );
 }
 
 export function getMimeLabel(mimeType: string) {
@@ -204,10 +174,87 @@ export async function detectFileMime(file: File) {
   return null;
 }
 
-export async function sha256File(file: File) {
-  const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+function mapSource(source?: string): PromoSource {
+  switch (source) {
+    case "FILENAME":
+      return "file_name";
+    case "HUMAN":
+      return "manual";
+    case "MASTER":
+      return "master";
+    default:
+      return "ai";
+  }
+}
 
-  return Array.from(new Uint8Array(digest))
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("");
+function metaFrom(provenance: Provenance | undefined): FieldMeta {
+  return {
+    source: mapSource(provenance?.source),
+    confidence:
+      typeof provenance?.confidence === "number" ? provenance.confidence : null,
+  };
+}
+
+const FIELD_TO_DRAFT_KEY: Record<PromoFormField, string> = {
+  promoCode: "kode_promo",
+  criteria: "kriteria",
+  promoType: "jenis_promo",
+  namaPromo: "nama_promo",
+  periodeMonth: "periode_month",
+  outletName: "outlet_name",
+  noDokumen: "no_dokumen",
+  grossAmount: "nominal",
+};
+
+export function draftMetaFromProvenance(
+  provenance: Record<string, Provenance> | undefined,
+): Record<PromoFormField, FieldMeta> {
+  const meta = {} as Record<PromoFormField, FieldMeta>;
+
+  (Object.keys(FIELD_TO_DRAFT_KEY) as PromoFormField[]).forEach((field) => {
+    meta[field] = metaFrom(provenance?.[FIELD_TO_DRAFT_KEY[field]]);
+  });
+
+  return meta;
+}
+
+function stringValue(value: unknown) {
+  if (value === null || value === undefined) return "";
+  return String(value);
+}
+
+export function formValuesFromDraft(draft: IntakeDraftPayload): PromoFormValues {
+  const periodeMonth =
+    draft.periode_month ||
+    (draft.periode_start ? String(draft.periode_start).slice(0, 7) : "");
+
+  return {
+    promoCode: stringValue(draft.kode_promo),
+    criteria: stringValue(draft.kriteria),
+    promoType: isValidPromoType(stringValue(draft.jenis_promo))
+      ? (draft.jenis_promo as PromoFormValues["promoType"])
+      : "OFF_INVOICE",
+    namaPromo: stringValue(draft.nama_promo),
+    periodeMonth,
+    outletName: stringValue(draft.outlet_name),
+    noDokumen: stringValue(draft.no_dokumen),
+    grossAmount: draft.nominal ? String(draft.nominal) : "",
+    useTax: draft.is_ppn_included !== false,
+    taxRate: "11",
+    notes: "",
+  };
+}
+
+export function draftFieldsPatch(draft: PromoDraft) {
+  return {
+    kode_promo: draft.promoCode.trim() || null,
+    kriteria: draft.criteria.trim() || null,
+    jenis_promo: draft.promoType || null,
+    nama_promo: draft.namaPromo.trim() || null,
+    periode_month: draft.periodeMonth || null,
+    outlet_name: draft.outletName.trim() || null,
+    no_dokumen: draft.noDokumen.trim() || null,
+    nominal: parseNumericInput(draft.grossAmount),
+    is_ppn_included: draft.useTax,
+  };
 }

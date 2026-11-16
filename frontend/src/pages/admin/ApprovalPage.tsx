@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, RefreshCw, Search, X } from "lucide-react";
 import { PageHeader } from "@/components/common/PageHeader";
 import { StatusBadge } from "@/components/common/StatusBadge";
@@ -14,11 +14,23 @@ export default function ApprovalPage() {
   const [list, setList] = useState<PromoEntryList | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Action feedback must not reuse the load-error state: "minimal 10 karakter"
+  // is not a failed load and must not offer a retry.
+  const [actionError, setActionError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [keyword, setKeyword] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [rejecting, setRejecting] = useState<PromoEntryRow | null>(null);
   const [reason, setReason] = useState("");
+  const reasonRef = useRef<HTMLTextAreaElement>(null);
+
+  // The reject form sits under the table, so on a long queue the click looked
+  // like a no-op; bring it into view and focus it.
+  useEffect(() => {
+    if (!rejecting) return;
+    reasonRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    reasonRef.current?.focus();
+  }, [rejecting]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setKeyword(search.trim()), 350);
@@ -44,11 +56,12 @@ export default function ApprovalPage() {
 
   const handleApprove = async (row: PromoEntryRow) => {
     setBusyId(row.id);
+    setActionError(null);
     try {
       await approvePromoEntry(row.id);
       await load();
     } catch (err) {
-      setError(getApiErrorMessage(err, "Gagal menyetujui entri."));
+      setActionError(getApiErrorMessage(err, "Gagal menyetujui entri."));
     } finally {
       setBusyId(null);
     }
@@ -57,24 +70,29 @@ export default function ApprovalPage() {
   const handleReject = async () => {
     if (!rejecting) return;
     if (reason.trim().length < 10) {
-      setError("Alasan penolakan minimal 10 karakter.");
+      setActionError("Alasan penolakan minimal 10 karakter.");
       return;
     }
     setBusyId(rejecting.id);
+    setActionError(null);
     try {
       await rejectPromoEntry(rejecting.id, reason.trim());
       setRejecting(null);
       setReason("");
       await load();
     } catch (err) {
-      setError(getApiErrorMessage(err, "Gagal menolak entri."));
+      setActionError(getApiErrorMessage(err, "Gagal menolak entri."));
     } finally {
       setBusyId(null);
     }
   };
 
   const rows = list?.data ?? [];
-  const ownEntry = (row: PromoEntryRow) => row.created_by === user?.username;
+  // The API sends the maker as a display label (full name, else username), so a
+  // username-only check would miss own entries and let the maker click approve.
+  const ownEntry = (row: PromoEntryRow) =>
+    Boolean(row.created_by) &&
+    (row.created_by === user?.username || row.created_by === user?.full_name);
 
   return (
     <div>
@@ -106,6 +124,12 @@ export default function ApprovalPage() {
       />
 
       {error && <ErrorState message={error} onRetry={() => void load()} />}
+
+      {actionError && (
+        <p role="alert" className="mb-3 rounded-lg bg-[var(--status-rejected-tint)] px-3 py-2 text-xs text-[var(--status-rejected-text)]">
+          {actionError}
+        </p>
+      )}
 
       {loading ? (
         <div className="rounded-xl bg-panel p-6 text-sm text-ink-11 shadow-[var(--shadow-card)]">Memuat antrian…</div>
@@ -157,7 +181,7 @@ export default function ApprovalPage() {
                             onClick={() => {
                               setRejecting(row);
                               setReason("");
-                              setError(null);
+                              setActionError(null);
                             }}
                             disabled={busyId === row.id}
                             className="inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-xs text-[var(--status-rejected-text)] focus-ring disabled:opacity-60"
@@ -184,6 +208,7 @@ export default function ApprovalPage() {
           </label>
           <textarea
             id="approval-reject"
+            ref={reasonRef}
             value={reason}
             onChange={(event) => setReason(event.target.value)}
             rows={3}

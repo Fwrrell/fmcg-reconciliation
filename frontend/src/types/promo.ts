@@ -8,7 +8,7 @@ export const PROMO_TYPES = [
 
 export type PromoType = (typeof PROMO_TYPES)[number]["value"];
 
-export type PromoSource = "file_name" | "ai" | "manual";
+export type PromoSource = "file_name" | "ai" | "manual" | "master";
 
 export interface FieldMeta {
   source: PromoSource;
@@ -19,6 +19,10 @@ export interface PromoFormValues {
   promoCode: string;
   criteria: string;
   promoType: PromoType | "";
+  namaPromo: string;
+  periodeMonth: string;
+  outletName: string;
+  noDokumen: string;
   grossAmount: string;
   useTax: boolean;
   taxRate: string;
@@ -29,29 +33,99 @@ export type PromoFormField =
   | "promoCode"
   | "criteria"
   | "promoType"
+  | "namaPromo"
+  | "periodeMonth"
+  | "outletName"
+  | "noDokumen"
   | "grossAmount";
 
 export type PromoFieldErrors = Partial<
   Record<PromoFormField | "taxRate", string>
 >;
 
+export interface Provenance {
+  value: unknown;
+  source: string;
+  confidence?: number | null;
+}
+
+export interface IntakeDraftPayload {
+  kode_promo?: string | null;
+  kriteria?: string | null;
+  jenis_promo?: string | null;
+  nama_promo?: string | null;
+  periode_month?: string | null;
+  periode_start?: string | null;
+  periode_end?: string | null;
+  outlet_name?: string | null;
+  no_dokumen?: string | null;
+  nominal?: number | null;
+  is_ppn_included?: boolean | null;
+}
+
+export interface IntakeJobItem {
+  item_id: string;
+  seq: number;
+  status: string;
+  document_id: string | null;
+  draft: IntakeDraftPayload;
+  provenance?: Record<string, Provenance>;
+  last_error: string | null;
+}
+
+export interface IntakeJob {
+  id: string;
+  status: string;
+  progress: {
+    total: number;
+    done: number;
+    failed: number;
+    pending: number;
+    ready_for_submit_all: number;
+    needs_review: number;
+  };
+  items: IntakeJobItem[];
+  paused_until: string | null;
+}
+
+export interface IntakeItemDetail {
+  id: string;
+  status: string;
+  draft: IntakeDraftPayload;
+  provenance: Record<string, Provenance>;
+  last_error: string | null;
+  document: {
+    id: string | null;
+    original_name: string | null;
+    preview_url: string | null;
+  };
+}
+
+export interface MasterPromo {
+  id: string;
+  kode_promo: string;
+  nama_promo: string;
+  jenis_promo: PromoType;
+  periode_type: string;
+  budget_dpp: number | null;
+}
+
 export interface PromoDraft extends PromoFormValues {
   id: string;
+  itemId: string;
+  documentId: string | null;
   fileName: string;
-  fileSize: number;
-  mimeType: string;
-  sha256: string;
+  /** null when the backend does not report it; never guess a size. */
+  fileSize: number | null;
+  /** null when unknown; the intake job endpoint does not return the mime type. */
+  mimeType: string | null;
   previewUrl: string | null;
   method: "scan" | "bulk";
   handwrittenCode?: string;
   meta: Record<PromoFormField, FieldMeta>;
+  serverStatus: string;
   submitted: boolean;
-}
-
-export interface MasterPromo {
-  code: string;
-  criteria: string;
-  promoType: PromoType;
+  error?: string | null;
 }
 
 export interface ManualAttachment {

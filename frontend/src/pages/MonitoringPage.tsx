@@ -9,6 +9,7 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { PageHeader } from "@/components/common/PageHeader";
 import { StatusBadge } from "@/components/common/StatusBadge";
 import { formatRupiah } from "@/lib/promo";
 import {
@@ -147,15 +148,10 @@ export default function MonitoringPage() {
 
   return (
     <div>
-      <header className="border-b border-line bg-panel">
-        <div className="flex h-14 items-center justify-between px-0">
-          <div className="flex items-center gap-3">
-            <div>
-              <p className="text-sm text-ink-12">Monitoring Entri Promo</p>
-              <p className="text-xs text-ink-11">{activeDivision?.label ?? "Semua divisi"}</p>
-            </div>
-          </div>
-
+      <PageHeader
+        title="Monitoring Entri Promo"
+        description={`Entri divisi ${activeDivision?.label ?? "aktif"}. Filter, periksa, setujui, dan export.`}
+        actions={
           <Button
             variant="outline"
             size="sm"
@@ -164,10 +160,10 @@ export default function MonitoringPage() {
           >
             Export
           </Button>
-        </div>
-      </header>
+        }
+      />
 
-      <div className="py-4">
+      <div className="pb-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap gap-1.5">
             {STATUS_FILTERS.map((filter) => {
@@ -201,12 +197,13 @@ export default function MonitoringPage() {
 
           <div className="flex items-center gap-2">
             <div className="relative">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-10" />
               <input
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 placeholder="Cari kode / nama / outlet"
-                className="h-9 w-56 rounded-lg border border-slate-200 bg-white pl-8 pr-3 text-xs text-slate-700 outline-none focus:border-slate-400"
+                aria-label="Cari entri"
+                className="h-9 w-56 rounded-lg bg-ink-3 pl-8 pr-3 text-sm text-ink-12 outline-none placeholder:text-ink-10 focus:ring-2 focus:ring-[var(--focus-ring)]"
               />
             </div>
             <Button
@@ -220,31 +217,31 @@ export default function MonitoringPage() {
         </div>
 
         {error && (
-          <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+          <p role="alert" className="mt-4 rounded-lg bg-[var(--status-rejected-tint)] px-3 py-2 text-xs text-[var(--status-rejected-text)]">
             {error}
-          </div>
+          </p>
         )}
 
-        <div className="mt-4 overflow-hidden rounded-xl border border-slate-200 bg-white">
+        <div className="mt-4 overflow-hidden rounded-xl bg-panel shadow-[var(--shadow-table)]">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
+              <thead className="bg-ink-2 text-xs text-ink-10">
                 <tr>
-                  <th className="whitespace-nowrap px-3 py-2.5 font-medium">Tanggal</th>
-                  <th className="whitespace-nowrap px-3 py-2.5 font-medium">Kode Promo</th>
-                  <th className="whitespace-nowrap px-3 py-2.5 font-medium">Nama Promo</th>
-                  <th className="whitespace-nowrap px-3 py-2.5 font-medium">Jenis</th>
-                  <th className="whitespace-nowrap px-3 py-2.5 font-medium">Periode</th>
-                  <th className="whitespace-nowrap px-3 py-2.5 font-medium">Outlet</th>
-                  <th className="whitespace-nowrap px-3 py-2.5 text-right font-medium">Nominal</th>
-                  <th className="whitespace-nowrap px-3 py-2.5 font-medium">Status</th>
-                  <th className="whitespace-nowrap px-3 py-2.5 font-medium">Aksi</th>
+                  <th className="whitespace-nowrap px-3 py-2.5 font-normal">Tanggal</th>
+                  <th className="whitespace-nowrap px-3 py-2.5 font-normal">Kode promo</th>
+                  <th className="whitespace-nowrap px-3 py-2.5 font-normal">Nama promo</th>
+                  <th className="whitespace-nowrap px-3 py-2.5 font-normal">Jenis</th>
+                  <th className="whitespace-nowrap px-3 py-2.5 font-normal">Periode</th>
+                  <th className="whitespace-nowrap px-3 py-2.5 font-normal">Outlet</th>
+                  <th className="whitespace-nowrap px-3 py-2.5 text-right font-normal">Nominal</th>
+                  <th className="whitespace-nowrap px-3 py-2.5 font-normal">Status</th>
+                  <th className="whitespace-nowrap px-3 py-2.5 font-normal">Aksi</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-[var(--line)]">
                 {loading && (
                   <tr>
-                    <td colSpan={9} className="px-3 py-10 text-center text-slate-400">
+                    <td colSpan={9} className="px-3 py-10 text-center text-ink-11">
                       <Loader2 className="mx-auto h-4 w-4 animate-spin" />
                     </td>
                   </tr>
@@ -252,7 +249,7 @@ export default function MonitoringPage() {
 
                 {!loading && rows.length === 0 && (
                   <tr>
-                    <td colSpan={9} className="px-3 py-10 text-center text-slate-400">
+                    <td colSpan={9} className="px-3 py-10 text-center text-ink-11">
                       Belum ada entri untuk filter ini.
                     </td>
                   </tr>
@@ -260,28 +257,28 @@ export default function MonitoringPage() {
 
                 {!loading &&
                   rows.map((row) => (
-                    <tr key={row.id} className="hover:bg-slate-50/60">
-                      <td className="whitespace-nowrap px-3 py-2.5 text-slate-500">
+                    <tr key={row.id} className="h-10 hover:bg-ink-2">
+                      <td className="whitespace-nowrap px-3 py-2 text-ink-11">
                         {formatDate(row.created_at)}
                       </td>
-                      <td className="whitespace-nowrap px-3 py-2.5">
+                      <td className="whitespace-nowrap px-3 py-2">
                         <Link to={`/promo/entri/${row.id}`} state={{ row }} className="text-ink-12 underline-offset-4 hover:underline focus-ring">
                           {row.kode_promo}
                         </Link>
                       </td>
-                      <td className="max-w-[200px] px-3 py-2.5 text-slate-700">
+                      <td className="max-w-[200px] px-3 py-2 text-ink-11">
                         <span className="block truncate" title={row.nama_promo}>{row.nama_promo}</span>
                       </td>
-                      <td className="whitespace-nowrap px-3 py-2.5 text-slate-600">
+                      <td className="whitespace-nowrap px-3 py-2 text-ink-11">
                         {row.jenis_promo.replaceAll("_", " ")}
                       </td>
-                      <td className="whitespace-nowrap px-3 py-2.5 text-slate-600">
-                        {row.periode ?? "-"}
+                      <td className="whitespace-nowrap px-3 py-2 text-ink-11">
+                        {row.periode ?? "–"}
                       </td>
-                      <td className="max-w-[150px] px-3 py-2.5 text-slate-600">
-                        <span className="block truncate" title={row.outlet_name ?? undefined}>{row.outlet_name ?? "-"}</span>
+                      <td className="max-w-[150px] px-3 py-2 text-ink-11">
+                        <span className="block truncate" title={row.outlet_name ?? undefined}>{row.outlet_name ?? "–"}</span>
                       </td>
-                      <td className="whitespace-nowrap px-3 py-2.5 text-right font-medium text-slate-800">
+                      <td className="tabular whitespace-nowrap px-3 py-2 text-right text-ink-12">
                         {formatRupiah(row.nominal)}
                       </td>
                       <td className="whitespace-nowrap px-3 py-2">
@@ -319,7 +316,7 @@ export default function MonitoringPage() {
                               </button>
                             </>
                           ) : (
-                            <span className="text-xs text-ink-10">-</span>
+                            <span className="text-xs text-ink-10">–</span>
                           )}
                         </div>
                       </td>
@@ -329,7 +326,7 @@ export default function MonitoringPage() {
             </table>
           </div>
 
-          <div className="flex items-center justify-between border-t border-slate-100 px-3 py-2.5 text-[11px] text-slate-500">
+          <div className="flex items-center justify-between border-t border-line px-3 py-2.5 text-xs text-ink-10">
             <span>
               {meta ? `${meta.total} entri` : "—"}
               {meta && meta.total > 0
@@ -359,20 +356,31 @@ export default function MonitoringPage() {
       </div>
 
       {rejecting && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl">
-            <p className="text-sm font-semibold text-slate-900">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-[var(--backdrop)]" onClick={() => setRejecting(null)} aria-hidden="true" />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="monitoring-reject-title"
+            className="relative w-full max-w-[460px] rounded-xl bg-overlay p-5 shadow-[var(--shadow-modal)]"
+          >
+            <p id="monitoring-reject-title" className="text-base text-ink-12">
               Tolak entri {rejecting.kode_promo}
             </p>
-            <p className="mt-1 text-xs text-slate-500">
+            <p className="mt-1 text-sm text-ink-11">
               Alasan penolakan akan terlihat oleh pembuat entri.
             </p>
 
+            <label htmlFor="monitoring-reject-reason" className="mt-3 block text-xs text-ink-11">
+              Alasan penolakan (minimal 10 karakter)
+            </label>
             <textarea
+              id="monitoring-reject-reason"
+              autoFocus
               value={rejectReason}
               onChange={(event) => setRejectReason(event.target.value)}
               rows={4}
-              className="mt-3 w-full rounded-xl border border-slate-200 p-3 text-xs text-slate-700 outline-none focus:border-slate-400"
+              className="mt-1 w-full rounded-lg bg-ink-3 p-2 text-sm text-ink-12 outline-none placeholder:text-ink-10 focus:ring-2 focus:ring-[var(--focus-ring)]"
               placeholder="Contoh: nominal tidak sesuai dengan kwitansi"
             />
 
@@ -391,7 +399,7 @@ export default function MonitoringPage() {
                 onClick={() => void handleReject()}
                 disabled={busyId === rejecting.id}
               >
-                {busyId === rejecting.id ? "Menyimpan..." : "Tolak Entri"}
+                {busyId === rejecting.id ? "Menyimpan…" : "Tolak entri"}
               </Button>
             </div>
           </div>

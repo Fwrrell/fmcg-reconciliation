@@ -48,6 +48,7 @@ export default function AppShell() {
   const divisions = useAuthStore((state) => state.divisions);
   const activeDivisionId = useAuthStore((state) => state.activeDivisionId);
   const mustChangePassword = useAuthStore((state) => state.mustChangePassword);
+  const isAdmin = useAuthStore((state) => state.isAdmin);
   const openDivisionModal = useAuthStore((state) => state.openDivisionModal);
 
   const activeDivision = divisions.find((division) => division.id === activeDivisionId);
@@ -66,20 +67,20 @@ export default function AppShell() {
       { id: "tim", label: "Tim & Akses", path: "/tim", icon: <Users className="size-4" />, show: can(role, "team.read") },
       { id: "divisi-setting", label: "Pengaturan Divisi", path: "/tim/divisi", icon: <Settings className="size-4" />, show: can(role, "team.write") },
       { id: "audit-divisi", label: "Audit Divisi", path: "/audit", icon: <ShieldCheck className="size-4" />, show: can(role, "audit.read") },
-      { id: "platform-dashboard", label: "Dasbor platform", path: "/platform", icon: <LayoutDashboard className="size-4" />, show: can(role, "platform.read") },
-      { id: "pengguna", label: "Pengguna", path: "/platform/pengguna", icon: <Users className="size-4" />, show: can(role, "platform.read") },
-      { id: "divisi", label: "Divisi", path: "/platform/divisi", icon: <Building2 className="size-4" />, show: can(role, "platform.read") },
-      { id: "platform-master", label: "Master promo global", path: "/platform/master-promo", icon: <FileSpreadsheet className="size-4" />, show: can(role, "platform.read") },
-      { id: "platform-audit", label: "Audit & keamanan", path: "/platform/audit", icon: <ShieldCheck className="size-4" />, show: can(role, "platform.read") },
-      { id: "platform-sesi", label: "Sesi aktif", path: "/platform/sesi", icon: <MonitorSmartphone className="size-4" />, show: can(role, "platform.read") },
-      { id: "platform-pengaturan", label: "Pengaturan platform", path: "/platform/pengaturan", icon: <Settings className="size-4" />, show: can(role, "platform.read") },
-      { id: "platform-jobs", label: "Job & worker", path: "/platform/jobs", icon: <Cpu className="size-4" />, show: can(role, "platform.read") },
-      { id: "platform-status", label: "Status sistem", path: "/platform/status", icon: <Activity className="size-4" />, show: can(role, "platform.read") },
+      { id: "platform-dashboard", label: "Dasbor platform", path: "/platform", icon: <LayoutDashboard className="size-4" />, show: isAdmin },
+      { id: "pengguna", label: "Pengguna", path: "/platform/pengguna", icon: <Users className="size-4" />, show: isAdmin },
+      { id: "divisi", label: "Divisi", path: "/platform/divisi", icon: <Building2 className="size-4" />, show: isAdmin },
+      { id: "platform-master", label: "Master promo global", path: "/platform/master-promo", icon: <FileSpreadsheet className="size-4" />, show: isAdmin },
+      { id: "platform-audit", label: "Audit & keamanan", path: "/platform/audit", icon: <ShieldCheck className="size-4" />, show: isAdmin },
+      { id: "platform-sesi", label: "Sesi aktif", path: "/platform/sesi", icon: <MonitorSmartphone className="size-4" />, show: isAdmin },
+      { id: "platform-pengaturan", label: "Pengaturan platform", path: "/platform/pengaturan", icon: <Settings className="size-4" />, show: isAdmin },
+      { id: "platform-jobs", label: "Job & worker", path: "/platform/jobs", icon: <Cpu className="size-4" />, show: isAdmin },
+      { id: "platform-status", label: "Status sistem", path: "/platform/status", icon: <Activity className="size-4" />, show: isAdmin },
       { id: "notifikasi", label: "Notifikasi", path: "/notifikasi", icon: <Bell className="size-4" />, show: true },
       { id: "rencana", label: "Peta jalan", path: "/rencana", icon: <Map className="size-4" />, show: true },
       { id: "profil", label: "Profil", path: "/profil", icon: <User className="size-4" />, show: true },
     ],
-    [role]
+    [role, isAdmin]
   );
 
   const sections = useMemo<SidebarSection[]>(() => {

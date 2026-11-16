@@ -4,7 +4,7 @@ import GuestRoute from "@/components/GuestRoute";
 import ProtectedRoute from "@/components/ProtectedRoute";
 import AppShell from "@/app/AppShell";
 import NotificationsPage from "@/components/notifications/NotificationsPage";
-import { RequireAction, RequireDivision } from "@/app/guards";
+import { RequireAction, RequireAdmin, RequireDivision } from "@/app/guards";
 import LoginPage from "@/pages/LoginPage";
 import SelectDivisionPage from "@/pages/SelectDivisionPage";
 import DashboardPage from "@/pages/DashboardPage";
@@ -102,7 +102,7 @@ export default function AppRouter() {
                 <Route path="/audit" element={<DivisionAuditPage />} />
               </Route>
 
-              <Route element={<RequireAction action="platform.read" />}>
+              <Route element={<RequireAdmin />}>
                 <Route path="/platform" element={<PlatformDashboardPage />} />
                 <Route path="/platform/pengguna" element={<PlatformUsersPage />} />
                 <Route path="/platform/pengguna/baru" element={<PlatformUserCreatePage />} />

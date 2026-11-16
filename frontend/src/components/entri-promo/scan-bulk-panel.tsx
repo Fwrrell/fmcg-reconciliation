@@ -1,4 +1,4 @@
-import {  Files, HardDrive, Layers } from "lucide-react";
+import { Files, HardDrive, Layers, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   AnimatedFileUpload,
@@ -21,15 +21,27 @@ import { DraftStatusBadge, NoticeBanner } from "./draft-badges";
 import type {
   Notice,
   PromoDraft,
-  PromoFormField,
   PromoFormValues,
+  PromoSource,
 } from "@/types/promo";
+
+export interface JobProgress {
+  total: number;
+  done: number;
+  pending: number;
+  failed: number;
+}
 
 interface ScanBulkPanelProps {
   drafts: PromoDraft[];
   selectedId: string | null;
+  divisionId: string;
   uploaderKey: number;
   notice: Notice | null;
+  jobProgress: JobProgress | null;
+  isProcessing: boolean;
+  isSubmitting: boolean;
+  isPreviewLoading: boolean;
   onUpload: (
     file: UploadFileItem,
     onProgress: (progress: number) => void,
@@ -39,9 +51,11 @@ interface ScanBulkPanelProps {
   onDraftChange: (
     id: string,
     patch: Partial<PromoFormValues>,
-    manualFields?: PromoFormField[],
+    source?: PromoSource,
   ) => void;
   onSubmitAll: () => void;
+  onRunPending: () => void;
+  onCancel: () => void;
 }
 
 const rules = [
@@ -52,13 +66,20 @@ const rules = [
 export function ScanBulkPanel({
   drafts,
   selectedId,
+  divisionId,
   uploaderKey,
   notice,
+  jobProgress,
+  isProcessing,
+  isSubmitting,
+  isPreviewLoading,
   onUpload,
   onFileRemove,
   onSelect,
   onDraftChange,
   onSubmitAll,
+  onRunPending,
+  onCancel,
 }: ScanBulkPanelProps) {
   const selectedDraft =
     drafts.find((draft) => draft.id === selectedId) ?? drafts[0] ?? null;
@@ -67,6 +88,7 @@ export function ScanBulkPanel({
   const heldCount = drafts.filter(
     (draft) => !draft.submitted && !isDraftReady(draft),
   ).length;
+  const pendingCount = jobProgress?.pending ?? 0;
 
   return (
     <div>
@@ -108,6 +130,50 @@ export function ScanBulkPanel({
             </span>
           ))}
         </div>
+
+        {jobProgress && (
+          <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3">
+            <div className="flex items-center justify-between text-[11px] text-slate-600">
+              <span className="inline-flex items-center gap-1.5">
+                {isProcessing && (
+                  <Loader2 className="h-3 w-3 animate-spin text-slate-400" />
+                )}
+                {jobProgress.done} dari {jobProgress.total} dokumen selesai
+                {jobProgress.failed > 0 && ` · ${jobProgress.failed} gagal`}
+              </span>
+              {pendingCount > 0 && (
+                <span>{pendingCount} menunggu</span>
+              )}
+            </div>
+            <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-200">
+              <div
+                className="h-full rounded-full bg-slate-900 transition-all"
+                style={{
+                  width: `${
+                    jobProgress.total > 0
+                      ? Math.round(
+                          ((jobProgress.done + jobProgress.failed) /
+                            jobProgress.total) *
+                            100,
+                        )
+                      : 0
+                  }%`,
+                }}
+              />
+            </div>
+
+            {pendingCount > 0 && (
+              <div className="mt-2 flex items-center gap-2">
+                <Button size="sm" variant="outline" onClick={onRunPending}>
+                  Proses sekarang
+                </Button>
+                <Button size="sm" variant="ghost" onClick={onCancel}>
+                  Batalkan
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {drafts.length > 0 && (
@@ -158,7 +224,7 @@ export function ScanBulkPanel({
                   </p>
                   <div className="mt-1 flex items-center justify-between gap-2 text-[11px]">
                     <span className="truncate text-slate-500">
-                      Kode Promo: {draft.promoCode || "belum ada"}
+                      {draft.promoCode || "belum ada kode"}
                     </span>
                     <span
                       className={cn(
@@ -181,9 +247,12 @@ export function ScanBulkPanel({
               <CurationSplitView
                 key={selectedDraft.id}
                 draft={selectedDraft}
-                onChange={(patch, manualFields) =>
-                  onDraftChange(selectedDraft.id, patch, manualFields)
+                divisionId={divisionId}
+                isPreviewLoading={isPreviewLoading}
+                onChange={(patch, source) =>
+                  onDraftChange(selectedDraft.id, patch, source)
                 }
+                showErrors={isSubmitting}
               />
             </div>
           ) : (
@@ -194,7 +263,7 @@ export function ScanBulkPanel({
 
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
             <p className="text-[11px] leading-relaxed text-slate-500">
-              Submit All hanya menyimpan baris yang 100% valid.{" "}
+              Submit All hanya menyimpan baris yang lengkap.{" "}
               {heldCount > 0
                 ? `${heldCount} baris ditahan karena belum lengkap atau keyakinan di bawah ${Math.round(LOW_CONFIDENCE_THRESHOLD * 100)}%.`
                 : "Semua baris siap disimpan."}
@@ -202,10 +271,17 @@ export function ScanBulkPanel({
             <Button
               size="sm"
               variant="primary"
-              disabled={readyCount === 0}
+              disabled={readyCount === 0 || isSubmitting}
               onClick={onSubmitAll}
             >
-              Submit All ({readyCount})
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                  Menyimpan...
+                </>
+              ) : (
+                `Submit All (${readyCount})`
+              )}
             </Button>
           </div>
         </>

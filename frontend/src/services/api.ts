@@ -40,11 +40,22 @@ export function bootstrapAuth(): Promise<void> {
         const response = await api.get("/auth/me");
         const data = response.data;
 
+        // /auth/me resolves an active division for display only. Entry, job and
+        // preview endpoints scope by the division stored on the user, so a fresh
+        // session gets 403 until switch-division persists it.
+        const activeDivisionId: string | null = data.active_division_id ?? null;
+        let finalToken = token;
+        if (activeDivisionId) {
+          finalToken = await persistActiveDivision(activeDivisionId).catch(() => token);
+        }
+
         useAuthStore.getState().setAuth(
-          token,
+          finalToken,
           data.user,
           data.divisions,
-          data.active_division_id,
+          activeDivisionId,
+          data.must_change_password === true,
+          data.user?.is_admin === true,
         );
       } catch {
         useAuthStore.getState().clearAuth();
@@ -53,6 +64,13 @@ export function bootstrapAuth(): Promise<void> {
   }
 
   return bootstrapPromise;
+}
+
+export async function persistActiveDivision(divisionId: string): Promise<string> {
+  const response = await api.post("/auth/switch-division", { division_id: divisionId });
+  const token = response.data.access_token as string;
+  useAuthStore.getState().setToken(token);
+  return token;
 }
 
 export async function logout(): Promise<void> {

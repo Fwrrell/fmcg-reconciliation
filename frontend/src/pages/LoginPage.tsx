@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { Loader2 } from "lucide-react";
-import { api } from "@/services/api";
+import { api, persistActiveDivision } from "@/services/api";
 import { getApiErrorMessage } from "@/lib/errors";
 import { useAuthStore } from "@/store/useAuthStore";
 
@@ -23,7 +23,21 @@ export default function LoginPage() {
       const response = await api.post("/auth/login", { username, password });
       const data = response.data;
 
-      setAuth(data.access_token, data.user, data.divisions, data.active_division_id, data.must_change_password === true);
+      setAuth(
+        data.access_token,
+        data.user,
+        data.divisions,
+        data.active_division_id,
+        data.must_change_password === true,
+        data.user?.is_admin === true,
+      );
+
+      // Login reports the active division but only switch-division stores it;
+      // without this the first approve/reject/kurasi call is rejected as
+      // "milik divisi lain". Runs after setAuth so the call carries the token.
+      if (data.active_division_id) {
+        await persistActiveDivision(data.active_division_id).catch(() => undefined);
+      }
 
       navigate(data.divisions?.length > 1 && !data.active_division_id ? "/pilih-divisi" : "/", { replace: true });
     } catch (err) {

@@ -54,6 +54,7 @@ export default function CommandPalette() {
   const navigate = useNavigate();
   const divisions = useAuthStore((state) => state.divisions);
   const activeDivisionId = useAuthStore((state) => state.activeDivisionId);
+  const isAdmin = useAuthStore((state) => state.isAdmin);
   const openDivisionModal = useAuthStore((state) => state.openDivisionModal);
 
   const role = roleFor(divisions, activeDivisionId);
@@ -72,9 +73,9 @@ export default function CommandPalette() {
       { id: "master", label: "Master Promo", path: "/promo/master", icon: FileSpreadsheet, show: can(role, "master.read") },
       { id: "approval", label: "Antrian approval", path: "/approval", icon: ShieldCheck, show: can(role, "approval.read") },
       { id: "tim", label: "Tim & akses", path: "/tim", icon: Users, show: can(role, "team.read") },
-      { id: "pengguna", label: "Pengguna platform", path: "/platform/pengguna", icon: Users, show: can(role, "platform.read") },
-      { id: "divisi", label: "Divisi platform", path: "/platform/divisi", icon: Building2, show: can(role, "platform.read") },
-      { id: "status", label: "Status sistem", path: "/platform/status", icon: Activity, show: can(role, "platform.read") },
+      { id: "pengguna", label: "Pengguna platform", path: "/platform/pengguna", icon: Users, show: isAdmin },
+      { id: "divisi", label: "Divisi platform", path: "/platform/divisi", icon: Building2, show: isAdmin },
+      { id: "status", label: "Status sistem", path: "/platform/status", icon: Activity, show: isAdmin },
       { id: "notifikasi", label: "Notifikasi", path: "/notifikasi", icon: Bell, show: true },
       { id: "rencana", label: "Peta jalan", path: "/rencana", icon: Map, show: true },
     ];
@@ -99,7 +100,7 @@ export default function CommandPalette() {
         run: openDivisionModal,
       },
     ];
-  }, [navigate, openDivisionModal, role]);
+  }, [navigate, openDivisionModal, role, isAdmin]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

@@ -1,269 +1,501 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Files, PenLine, ScanLine } from "lucide-react";
 import { SettleModal } from "./ui/settle-modal";
 import { AnimatedTabs } from "./ui/animated-tabs";
 import { ScanSinglePanel } from "./entri-promo/scan-single-panel";
 import { ScanBulkPanel } from "./entri-promo/scan-bulk-panel";
 import { ManualEntryPanel } from "./entri-promo/manual-entry-panel";
+import { useAuthStore } from "@/store/useAuthStore";
 import { usePromoStore } from "@/store/usePromoStore";
 import {
-  applyDraftPatch,
+  MAX_FILE_SIZE,
   detectFileMime,
+  draftFieldsPatch,
+  draftMetaFromProvenance,
+  formValuesFromDraft,
   isDraftReady,
-  parsePromoFileName,
-  sha256File,
 } from "@/lib/promo";
+import {
+  cancelIntakeJob,
+  fetchDocumentPreview,
+  getApiErrorMessage,
+  getIntakeJob,
+  patchIntakeItem,
+  runIntakeJob,
+  submitAllIntake,
+  uploadPromoDocuments,
+} from "@/services/promo";
 import type { UploadFileItem } from "./ui/animated-file-upload";
 import type {
+  IntakeJob,
+  IntakeJobItem,
   Notice,
   PromoDraft,
   PromoFormField,
   PromoFormValues,
+  PromoSource,
 } from "@/types/promo";
 
 type PromoMethod = "scan" | "bulk" | "manual";
+
+const FORM_FIELDS: PromoFormField[] = [
+  "promoCode",
+  "criteria",
+  "promoType",
+  "namaPromo",
+  "periodeMonth",
+  "outletName",
+  "noDokumen",
+  "grossAmount",
+];
 
 export default function EntriPromoModal() {
   const isOpen = usePromoStore((state) => state.isEntriPromoModalOpen);
   const closeEntriPromoModal = usePromoStore(
     (state) => state.closeEntriPromoModal,
   );
+  const divisionId = useAuthStore((state) => state.activeDivisionId) ?? "";
 
   const [activeTab, setActiveTab] = useState<PromoMethod>("scan");
-  const [singleDraft, setSingleDraft] = useState<PromoDraft | null>(null);
-  const [bulkDrafts, setBulkDrafts] = useState<PromoDraft[]>([]);
-  const [selectedBulkId, setSelectedBulkId] = useState<string | null>(null);
+  const [jobId, setJobId] = useState<string | null>(null);
+  const [job, setJob] = useState<IntakeJob | null>(null);
+  const [drafts, setDrafts] = useState<PromoDraft[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [processing, setProcessing] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [previewLoading, setPreviewLoading] = useState(false);
   const [uploaderKey, setUploaderKey] = useState(0);
 
-  const hashesRef = useRef(new Map<string, string>());
-  const pendingHashesRef = useRef(new Set<string>());
-  const sessionRef = useRef(0);
+  const filesRef = useRef<File[]>([]);
+  const methodRef = useRef<"scan" | "bulk">("scan");
+  const pendingFilesRef = useRef<UploadFileItem[]>([]);
+  const flushTimerRef = useRef<number | null>(null);
+  const previewCacheRef = useRef(new Map<string, string>());
 
-  const releaseHash = (draft: PromoDraft) => {
-    if (hashesRef.current.get(draft.sha256) === draft.id) {
-      hashesRef.current.delete(draft.sha256);
-    }
+  const toDraft = (item: IntakeJobItem): PromoDraft => {
+    const file = filesRef.current[item.seq - 1];
+    const values = formValuesFromDraft(item.draft);
+
+    return {
+      ...values,
+      id: item.item_id,
+      itemId: item.item_id,
+      documentId: item.document_id,
+      fileName: file?.name ?? "Dokumen",
+      fileSize: file?.size ?? null,
+      mimeType: file?.type || null,
+      previewUrl: null,
+      method: methodRef.current,
+      meta: draftMetaFromProvenance(item.provenance),
+      serverStatus: item.status,
+      submitted: item.status === "SUBMITTED",
+      error: item.last_error,
+    };
   };
 
-  const buildDraft = async (
-    fileItem: UploadFileItem,
-    method: "scan" | "bulk",
-  ): Promise<PromoDraft> => {
-    const rawFile = fileItem.rawFile;
-    if (!rawFile) throw new Error("File tidak tersedia.");
+  const mergeServerDraft = (
+    draft: PromoDraft,
+    item: IntakeJobItem,
+  ): PromoDraft => {
+    const meta = draftMetaFromProvenance(item.provenance);
+    const merged: PromoDraft = {
+      ...draft,
+      ...formValuesFromDraft(item.draft),
+      meta,
+      useTax: draft.useTax,
+      taxRate: draft.taxRate,
+      notes: draft.notes,
+      serverStatus: item.status,
+      submitted: item.status === "SUBMITTED",
+      error: item.last_error,
+    };
 
-    const mimeType = await detectFileMime(rawFile);
-    if (!mimeType) {
-      throw new Error(
-        "Format tidak valid. Gunakan PDF, JPG, JPEG, PNG, atau WebP.",
+    FORM_FIELDS.forEach((field) => {
+      const source = draft.meta[field]?.source;
+      if (source === "manual" || source === "master") {
+        (merged as unknown as Record<string, unknown>)[field] = draft[field];
+        merged.meta[field] = draft.meta[field];
+      }
+    });
+
+    return merged;
+  };
+
+  const applyJob = (data: IntakeJob) => {
+    setDrafts((previous) =>
+      data.items.map((item) => {
+        const existing = previous.find((draft) => draft.itemId === item.item_id);
+        if (existing) {
+          return mergeServerDraft(existing, item);
+        }
+        return toDraft(item);
+      }),
+    );
+  };
+
+  useEffect(() => {
+    if (!jobId) return;
+
+    let cancelled = false;
+    let timer: number | undefined;
+
+    const tick = async () => {
+      try {
+        const data = await getIntakeJob(jobId);
+        if (cancelled) return;
+
+        setJob(data);
+        applyJob(data);
+
+        if (data.status !== "COMPLETED" && data.status !== "CANCELLED") {
+          timer = window.setTimeout(tick, 2500);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setNotice({ tone: "warning", message: getApiErrorMessage(error) });
+        }
+      }
+    };
+
+    tick();
+
+    return () => {
+      cancelled = true;
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [jobId]);
+
+  const previewTarget =
+    drafts.find((draft) => draft.id === selectedId) ?? drafts[0] ?? null;
+  const previewDocumentId = previewTarget?.documentId ?? null;
+  const previewItemId = previewTarget?.itemId ?? null;
+  const previewUrl = previewTarget?.previewUrl ?? null;
+
+  useEffect(() => {
+    if (!previewDocumentId || !previewItemId || previewUrl) return;
+
+    const cached = previewCacheRef.current.get(previewDocumentId);
+    if (cached) {
+      setDrafts((previous) =>
+        previous.map((draft) =>
+          draft.itemId === previewItemId
+            ? { ...draft, previewUrl: cached }
+            : draft,
+        ),
       );
+      return;
     }
 
-    const hash = await sha256File(rawFile);
-    if (hashesRef.current.has(hash) || pendingHashesRef.current.has(hash)) {
-      throw new Error("SKIPPED_DUPLICATE · File yang sama sudah di upload.");
+    let cancelled = false;
+    setPreviewLoading(true);
+
+    fetchDocumentPreview(previewDocumentId)
+      .then((url) => {
+        if (cancelled) return;
+        previewCacheRef.current.set(previewDocumentId, url);
+        setDrafts((previous) =>
+          previous.map((draft) =>
+            draft.itemId === previewItemId ? { ...draft, previewUrl: url } : draft,
+          ),
+        );
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setPreviewLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+      setPreviewLoading(false);
+    };
+  }, [previewDocumentId, previewItemId, previewUrl]);
+
+  const updateDraft = (
+    itemId: string,
+    patch: Partial<PromoFormValues>,
+    source: PromoSource = "manual",
+  ) => {
+    setDrafts((previous) =>
+      previous.map((draft) => {
+        if (draft.itemId !== itemId) return draft;
+
+        const meta = { ...draft.meta };
+        (Object.keys(patch) as string[]).forEach((key) => {
+          if (FORM_FIELDS.includes(key as PromoFormField)) {
+            meta[key as PromoFormField] = { source, confidence: 1 };
+          }
+        });
+
+        return { ...draft, ...patch, meta };
+      }),
+    );
+  };
+
+  const uploadSingle = async (
+    fileItem: UploadFileItem,
+    onProgress: (progress: number) => void,
+  ) => {
+    const file = fileItem.rawFile;
+    if (!file) throw new Error("File tidak tersedia.");
+    if (!divisionId) throw new Error("Pilih divisi terlebih dahulu.");
+    if (file.size > MAX_FILE_SIZE) throw new Error("Ukuran file terlalu besar.");
+
+    const mime = await detectFileMime(file);
+    if (!mime) {
+      throw new Error("Format tidak valid. Gunakan PDF, JPG, PNG, atau WebP.");
     }
 
-    pendingHashesRef.current.add(hash);
+    filesRef.current = [file];
+    methodRef.current = "scan";
+    setDrafts([]);
+    setSelectedId(null);
+    setNotice(null);
+    setProcessing(true);
 
     try {
-      const parsed = parsePromoFileName(rawFile.name);
-      const draft: PromoDraft = {
-        id: fileItem.id,
-        fileName: rawFile.name,
-        fileSize: rawFile.size,
-        mimeType,
-        sha256: hash,
-        previewUrl: URL.createObjectURL(rawFile),
-        method,
-        promoCode: parsed.code,
-        criteria: parsed.criteria,
-        promoType: "",
-        grossAmount: "",
-        useTax: false,
-        taxRate: "11",
-        notes: "",
-        meta: {
-          promoCode: {
-            source: "file_name",
-            confidence: parsed.code ? 1 : 0,
-          },
-          criteria: {
-            source: "file_name",
-            confidence: parsed.criteria ? 1 : 0,
-          },
-          promoType: { source: "ai", confidence: 0 },
-          grossAmount: { source: "ai", confidence: 0 },
-        },
-        submitted: false,
-      };
+      const upload = await uploadPromoDocuments([file], (percent) =>
+        onProgress(Math.round(percent * 0.5)),
+      );
 
-      hashesRef.current.set(hash, draft.id);
-      return draft;
+      if (upload.rejected_files.length > 0) {
+        throw new Error(upload.rejected_files[0].error);
+      }
+
+      setJobId(upload.job_id);
+
+      if (upload.items[0]?.status === "SKIPPED_DUPLICATE") {
+        setNotice({
+          tone: "warning",
+          message: "Dokumen ini sudah pernah diunggah. Tidak diproses ulang.",
+        });
+        return;
+      }
+
+      onProgress(70);
+      await runIntakeJob(upload.job_id);
+
+      const data = await getIntakeJob(upload.job_id);
+      setJob(data);
+      applyJob(data);
+      setSelectedId(data.items[0]?.item_id ?? null);
+      onProgress(100);
+    } catch (error) {
+      setNotice({ tone: "warning", message: getApiErrorMessage(error) });
+      throw error;
     } finally {
-      pendingHashesRef.current.delete(hash);
+      setProcessing(false);
     }
   };
 
-  const handleSingleUpload = async (
+  const flushBulk = async () => {
+    const queued = pendingFilesRef.current;
+    pendingFilesRef.current = [];
+    if (queued.length === 0) return;
+
+    const files = queued
+      .map((item) => item.rawFile)
+      .filter((file): file is File => Boolean(file));
+
+    filesRef.current = files;
+    methodRef.current = "bulk";
+    setNotice(null);
+
+    try {
+      const upload = await uploadPromoDocuments(files);
+      setJobId(upload.job_id);
+
+      if (upload.rejected_files.length > 0) {
+        setNotice({
+          tone: "warning",
+          message: `${upload.rejected_files.length} file ditolak: ${upload.rejected_files[0].error}`,
+        });
+      }
+    } catch (error) {
+      setNotice({ tone: "warning", message: getApiErrorMessage(error) });
+    }
+  };
+
+  const uploadBulk = async (
     fileItem: UploadFileItem,
     onProgress: (progress: number) => void,
   ) => {
-    const session = sessionRef.current;
-    onProgress(15);
-    const draft = await buildDraft(fileItem, "scan");
+    if (!fileItem.rawFile) throw new Error("File tidak tersedia.");
+    if (!divisionId) throw new Error("Pilih divisi terlebih dahulu.");
 
-    if (session !== sessionRef.current) {
-      if (draft.previewUrl) URL.revokeObjectURL(draft.previewUrl);
-      releaseHash(draft);
-      return;
-    }
-
-    onProgress(90);
-
-    setSingleDraft((current) => {
-      if (current?.previewUrl) URL.revokeObjectURL(current.previewUrl);
-      if (current) releaseHash(current);
-      return draft;
-    });
-
-    setNotice(null);
+    pendingFilesRef.current.push(fileItem);
     onProgress(100);
+
+    if (flushTimerRef.current) window.clearTimeout(flushTimerRef.current);
+    flushTimerRef.current = window.setTimeout(() => {
+      void flushBulk();
+    }, 600);
   };
 
-  const handleBulkUpload = async (
-    fileItem: UploadFileItem,
-    onProgress: (progress: number) => void,
-  ) => {
-    const session = sessionRef.current;
-    onProgress(15);
-    const draft = await buildDraft(fileItem, "bulk");
-
-    if (session !== sessionRef.current) {
-      if (draft.previewUrl) URL.revokeObjectURL(draft.previewUrl);
-      releaseHash(draft);
-      return;
-    }
-
-    onProgress(90);
-
-    setBulkDrafts((current) => [...current, draft]);
-    setSelectedBulkId((current) => current ?? draft.id);
-    setNotice(null);
-    onProgress(100);
-  };
-
-  const removeDraft = (draft: PromoDraft) => {
-    if (draft.previewUrl) URL.revokeObjectURL(draft.previewUrl);
-    releaseHash(draft);
-  };
-
-  const clearSingleDraft = () => {
-    if (!singleDraft) return;
-
-    removeDraft(singleDraft);
-    setSingleDraft(null);
-    setNotice(null);
-    setUploaderKey((key) => key + 1);
-  };
-
-  const handleFileRemove = (fileItem: UploadFileItem) => {
-    if (singleDraft?.id === fileItem.id) {
-      removeDraft(singleDraft);
-      setSingleDraft(null);
-      setNotice(null);
-      return;
-    }
-
-    const draft = bulkDrafts.find((item) => item.id === fileItem.id);
+  const submitSingle = async () => {
+    const draft = drafts.find((item) => item.method === "scan") ?? null;
     if (!draft) return;
 
-    removeDraft(draft);
-    const nextDrafts = bulkDrafts.filter((item) => item.id !== draft.id);
-    setBulkDrafts(nextDrafts);
-    setSelectedBulkId((selected) =>
-      selected === draft.id ? (nextDrafts[0]?.id ?? null) : selected,
-    );
+    if (!jobId) {
+      setNotice({
+        tone: "warning",
+        message: "Sesi upload tidak ditemukan. Unggah ulang dokumen.",
+      });
+      return;
+    }
+
+    if (!isDraftReady(draft)) {
+      setNotice({
+        tone: "warning",
+        message: "Lengkapi field wajib dan periksa nilai yang ditandai.",
+      });
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await patchIntakeItem(draft.itemId, draftFieldsPatch(draft));
+      const result = await submitAllIntake(jobId);
+      const data = await getIntakeJob(jobId);
+      applyJob(data);
+
+      const current = data.items.find((item) => item.item_id === draft.itemId);
+      if (current?.status === "SUBMITTED") {
+        setNotice({
+          tone: "success",
+          message: "Entri tersimpan dan masuk ke monitoring.",
+        });
+      } else if (result.skipped.length > 0) {
+        setNotice({
+          tone: "warning",
+          message: `Entri ditahan: ${result.skipped[0].reason}`,
+        });
+      } else {
+        setNotice({
+          tone: "warning",
+          message: "Entri belum bisa disubmit. Periksa kembali field wajib.",
+        });
+      }
+    } catch (error) {
+      setNotice({ tone: "warning", message: getApiErrorMessage(error) });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const submitAll = async () => {
+    if (!jobId) return;
+
+    const ready = drafts.filter(isDraftReady);
+    if (ready.length === 0) return;
+
+    setSubmitting(true);
+    try {
+      for (const draft of ready) {
+        await patchIntakeItem(draft.itemId, draftFieldsPatch(draft));
+      }
+
+      const result = await submitAllIntake(jobId);
+      applyJob(await getIntakeJob(jobId));
+
+      if (result.submitted === 0 && result.skipped.length === 0) {
+        setNotice({
+          tone: "warning",
+          message: "Belum ada entri yang bisa disubmit. Periksa kembali field wajib.",
+        });
+      } else {
+        setNotice({
+          tone: result.skipped.length > 0 ? "warning" : "success",
+          message:
+            result.skipped.length > 0
+              ? `${result.submitted} entri tersimpan. ${result.skipped.length} ditahan: ${result.skipped[0].reason}`
+              : `${result.submitted} entri tersimpan dan masuk ke monitoring.`,
+        });
+      }
+    } catch (error) {
+      setNotice({ tone: "warning", message: getApiErrorMessage(error) });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const runPending = async () => {
+    if (!jobId) return;
+    try {
+      await runIntakeJob(jobId);
+      const data = await getIntakeJob(jobId);
+      setJob(data);
+      applyJob(data);
+    } catch (error) {
+      setNotice({ tone: "warning", message: getApiErrorMessage(error) });
+    }
+  };
+
+  const cancelJob = async () => {
+    if (!jobId) return;
+    try {
+      await cancelIntakeJob(jobId);
+      const data = await getIntakeJob(jobId);
+      setJob(data);
+      applyJob(data);
+      setNotice({ tone: "info", message: "Job dibatalkan." });
+    } catch (error) {
+      setNotice({ tone: "warning", message: getApiErrorMessage(error) });
+    }
+  };
+
+  const resetSingle = () => {
+    setDrafts((previous) => previous.filter((draft) => draft.method !== "scan"));
+    setSelectedId(null);
     setNotice(null);
-  };
+    setUploaderKey((key) => key + 1);
 
-  const handleSingleDraftChange = (
-    patch: Partial<PromoFormValues>,
-    manualFields?: PromoFormField[],
-  ) => {
-    setSingleDraft((current) =>
-      current ? applyDraftPatch(current, patch, manualFields) : current,
-    );
-  };
-
-  const handleBulkDraftChange = (
-    id: string,
-    patch: Partial<PromoFormValues>,
-    manualFields?: PromoFormField[],
-  ) => {
-    setBulkDrafts((current) =>
-      current.map((draft) =>
-        draft.id === id ? applyDraftPatch(draft, patch, manualFields) : draft,
-      ),
-    );
-  };
-
-  const handleSubmitSingle = () => {
-    if (!singleDraft || !isDraftReady(singleDraft)) return;
-
-    setSingleDraft({ ...singleDraft, submitted: true });
-    setNotice({
-      tone: "success",
-      message: "Entri lolos validasi dan ditandai tersimpan pada sesi ini.",
-    });
-  };
-
-  const handleSubmitAll = () => {
-    const eligible = bulkDrafts.filter(isDraftReady);
-    if (eligible.length === 0) return;
-
-    const heldCount = bulkDrafts.filter(
-      (draft) => !draft.submitted && !isDraftReady(draft),
-    ).length;
-
-    setBulkDrafts((current) =>
-      current.map((draft) =>
-        isDraftReady(draft) ? { ...draft, submitted: true } : draft,
-      ),
-    );
-
-    setNotice({
-      tone: "success",
-      message:
-        heldCount > 0
-          ? `${eligible.length} entri ditandai tersimpan pada sesi ini. ${heldCount} baris ditahan karena belum lolos validasi atau keyakinan di bawah 75%.`
-          : `${eligible.length} entri ditandai tersimpan pada sesi ini.`,
-    });
+    if (drafts[0]?.previewUrl) URL.revokeObjectURL(drafts[0].previewUrl);
   };
 
   const resetAll = () => {
-    sessionRef.current += 1;
-
-    if (singleDraft?.previewUrl) URL.revokeObjectURL(singleDraft.previewUrl);
-    bulkDrafts.forEach((draft) => {
+    drafts.forEach((draft) => {
       if (draft.previewUrl) URL.revokeObjectURL(draft.previewUrl);
     });
 
-    hashesRef.current.clear();
-    pendingHashesRef.current.clear();
-    setSingleDraft(null);
-    setBulkDrafts([]);
-    setSelectedBulkId(null);
+    previewCacheRef.current.clear();
+    pendingFilesRef.current = [];
+    filesRef.current = [];
+    setJobId(null);
+    setJob(null);
+    setDrafts([]);
+    setSelectedId(null);
     setNotice(null);
     setActiveTab("scan");
     setUploaderKey((key) => key + 1);
   };
 
   const handleClose = () => {
+    const unsaved = drafts.filter(
+      (draft) => !draft.submitted && draft.serverStatus !== "SUBMITTED",
+    ).length;
+
+    if (unsaved > 0 && !window.confirm(
+      `Masih ada ${unsaved} entri yang belum disimpan. Tutup tetap?`,
+    )) {
+      return;
+    }
+
     resetAll();
     closeEntriPromoModal();
   };
+
+  const singleDraft =
+    drafts.find((draft) => draft.method === "scan") ?? null;
+  const bulkDrafts = drafts.filter((draft) => draft.method === "bulk");
+  const progress = job
+    ? {
+        total: job.progress.total,
+        done: job.progress.done,
+        pending: job.progress.pending,
+        failed: job.progress.failed,
+      }
+    : null;
 
   const tabs = [
     {
@@ -273,13 +505,19 @@ export default function EntriPromoModal() {
       content: (
         <ScanSinglePanel
           draft={singleDraft}
+          divisionId={divisionId}
           uploaderKey={uploaderKey}
           notice={notice}
-          onUpload={handleSingleUpload}
-          onFileRemove={handleFileRemove}
-          onDraftChange={handleSingleDraftChange}
-          onReset={clearSingleDraft}
-          onSubmit={handleSubmitSingle}
+          isProcessing={processing}
+          isSubmitting={submitting}
+          isPreviewLoading={previewLoading}
+          onUpload={uploadSingle}
+          onFileRemove={resetSingle}
+          onDraftChange={(patch, source) => {
+            if (singleDraft) updateDraft(singleDraft.itemId, patch, source);
+          }}
+          onReset={resetSingle}
+          onSubmit={submitSingle}
         />
       ),
     },
@@ -291,14 +529,21 @@ export default function EntriPromoModal() {
       content: (
         <ScanBulkPanel
           drafts={bulkDrafts}
-          selectedId={selectedBulkId}
+          selectedId={selectedId}
+          divisionId={divisionId}
           uploaderKey={uploaderKey}
           notice={notice}
-          onUpload={handleBulkUpload}
-          onFileRemove={handleFileRemove}
-          onSelect={setSelectedBulkId}
-          onDraftChange={handleBulkDraftChange}
-          onSubmitAll={handleSubmitAll}
+          jobProgress={progress}
+          isProcessing={Boolean(job && job.progress.pending > 0)}
+          isSubmitting={submitting}
+          isPreviewLoading={previewLoading}
+          onUpload={uploadBulk}
+          onFileRemove={() => undefined}
+          onSelect={setSelectedId}
+          onDraftChange={updateDraft}
+          onSubmitAll={submitAll}
+          onRunPending={runPending}
+          onCancel={cancelJob}
         />
       ),
     },
@@ -306,7 +551,12 @@ export default function EntriPromoModal() {
       id: "manual",
       label: "Input Manual",
       icon: <PenLine className="h-3.5 w-3.5" />,
-      content: <ManualEntryPanel />,
+      content: (
+        <ManualEntryPanel
+          divisionId={divisionId}
+          onSaved={(message) => setNotice({ tone: "success", message })}
+        />
+      ),
     },
   ];
 
@@ -315,8 +565,8 @@ export default function EntriPromoModal() {
       open={isOpen}
       onClose={handleClose}
       title="Entri Promo"
-      description="Catat klaim promosi lewat scan AI, upload massal, atau input manual. Semua hasil masuk sebagai draf."
-      size="2xl"
+      description="Catat klaim promosi lewat scan AI, upload massal, atau input manual."
+      size="xl"
       closeOnBackdrop={false}
     >
       <AnimatedTabs

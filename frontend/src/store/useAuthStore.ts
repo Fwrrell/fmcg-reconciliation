@@ -5,6 +5,7 @@ export interface User {
   username: string;
   full_name: string;
   status: string;
+  is_admin: boolean;
 }
 
 export interface Division {
@@ -21,8 +22,17 @@ interface AuthState {
   activeDivisionId: string | null;
   mustChangePassword: boolean;
   isDivisionModalOpen: boolean;
+  /** Platform superadmin flag; independent of the per-division role. */
+  isAdmin: boolean;
 
-  setAuth: (token: string, user: User, divisions: Division[], activeDivisionId: string | null, mustChangePassword?: boolean) => void;
+  setAuth: (
+    token: string,
+    user: User,
+    divisions: Division[],
+    activeDivisionId: string | null,
+    mustChangePassword?: boolean,
+    isAdmin?: boolean
+  ) => void;
   setToken: (token: string) => void;
   setActiveDivision: (token: string, activeDivisionId: string) => void;
   openDivisionModal: () => void;
@@ -37,9 +47,10 @@ export const useAuthStore = create<AuthState>((set) => ({
   activeDivisionId: null,
   mustChangePassword: false,
   isDivisionModalOpen: false,
+  isAdmin: false,
 
-  setAuth: (token, user, divisions, activeDivisionId, mustChangePassword = false) =>
-    set({ token, user, divisions, activeDivisionId, mustChangePassword }),
+  setAuth: (token, user, divisions, activeDivisionId, mustChangePassword = false, isAdmin = false) =>
+    set({ token, user, divisions, activeDivisionId, mustChangePassword, isAdmin }),
 
   setToken: (token) => set({ token }),
 
@@ -57,5 +68,6 @@ export const useAuthStore = create<AuthState>((set) => ({
       activeDivisionId: null,
       mustChangePassword: false,
       isDivisionModalOpen: false,
+      isAdmin: false,
     }),
 }));

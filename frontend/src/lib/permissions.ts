@@ -11,8 +11,7 @@ export type Action =
   | "approval.write"
   | "team.read"
   | "team.write"
-  | "audit.read"
-  | "platform.read";
+  | "audit.read";
 
 const MATRIX: Record<Role, Action[]> = {
   DIVISION_ADMIN: [
@@ -25,7 +24,6 @@ const MATRIX: Record<Role, Action[]> = {
     "team.read",
     "team.write",
     "audit.read",
-    "platform.read",
   ],
   APPROVER: ["monitoring.read", "master.read", "approval.read", "approval.write", "audit.read"],
   FINANCE_STAFF: ["entri.write", "monitoring.read", "master.read"],
@@ -44,4 +42,12 @@ export function roleFor(divisions: Division[], activeDivisionId: string | null):
 
 export function can(role: Role, action: Action): boolean {
   return MATRIX[role].includes(action);
+}
+
+/**
+ * Platform screens are not a division role: a division admin runs one division
+ * and must not reach the cross-division console. Only the is_admin flag does.
+ */
+export function canPlatform(isAdmin: boolean): boolean {
+  return isAdmin === true;
 }

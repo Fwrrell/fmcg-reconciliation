@@ -1,4 +1,5 @@
 import io
+import logging
 import uuid
 from datetime import datetime, timezone
 
@@ -19,8 +20,9 @@ from app.utils.upload import render_preview_png
 
 promo_bp = Blueprint("promo", __name__, url_prefix="/api/promo")
 
+logger = logging.getLogger(__name__)
 
-def _get_entri(entri_id):
+def _get_entri(entri_id: uuid.UUID):
     entri = db.session.get(PromoEntri, entri_id)
     if not entri:
         raise NotFound("Entri tidak ditemukan.")
@@ -334,6 +336,11 @@ def document_preview(document_id):
     try:
         image = render_preview_png(document.storage_path, document.mime_detected)
     except Exception:
+        # A missing file and a corrupt render both land here; log which one so the
+        # 404 is not the only evidence.
+        logger.warning(
+            "document preview failed for %s (%s)", document.id, document.storage_path, exc_info=True
+        )
         raise NotFound("Pratinjau dokumen tidak tersedia.")
 
     return send_file(io.BytesIO(image), mimetype="image/png", max_age=3600)

@@ -1,6 +1,6 @@
 import { Navigate, Outlet } from "react-router-dom";
 import { useAuthStore } from "@/store/useAuthStore";
-import { can, roleFor, type Action } from "@/lib/permissions";
+import { can, canPlatform, roleFor, type Action } from "@/lib/permissions";
 
 export function RequireDivision() {
   const divisions = useAuthStore((state) => state.divisions);
@@ -19,6 +19,17 @@ export function RequireAction({ action }: { action: Action }) {
   const role = roleFor(divisions, activeDivisionId);
 
   if (!can(role, action)) {
+    return <Navigate to="/403" replace />;
+  }
+
+  return <Outlet />;
+}
+
+/** Platform console: gated by the account flag, not by a division role. */
+export function RequireAdmin() {
+  const isAdmin = useAuthStore((state) => state.isAdmin);
+
+  if (!canPlatform(isAdmin)) {
     return <Navigate to="/403" replace />;
   }
 
