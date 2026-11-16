@@ -1,0 +1,6 @@
+﻿# Build output
+frontend/dist/
+
+# UI screenshots (local review only)
+frontend/docs/screenshots/
+
