@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   Check,
   Download,
@@ -299,6 +300,7 @@ export default function MonitoringPage() {
                         </span>
                       </td>
                       <td className="px-3 py-2.5">
+                        <Link to={`/promo/entri/${row.id}`} state={{ row }} className="mr-1 inline-flex h-8 items-center rounded-lg px-2.5 text-xs text-ink-11 transition-colors hover:bg-ink-3 hover:text-ink-12 focus-ring">Detail</Link>
                         {canApprove && row.status === "SUBMITTED" ? (
                           <div className="flex items-center gap-1">
                             <Button

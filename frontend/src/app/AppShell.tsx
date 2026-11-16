@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
-import { ArrowLeftRight, BarChart3, ClipboardList, FileSpreadsheet, LayoutDashboard, LogOut, ShieldCheck, Users } from "lucide-react";
+import { ArrowLeftRight, BarChart3, Building2, ClipboardList, FileSpreadsheet, LayoutDashboard, LogOut, Settings, ShieldCheck, Users } from "lucide-react";
 import { Sidebar, type SidebarSection } from "@/components/easyui/sidebar";
 import DivisionModal from "@/components/DivisionModal";
 import EntriPromoModal from "@/components/EntriPromoModal";
@@ -39,6 +39,8 @@ export default function AppShell() {
       { id: "master", label: "Master Promo", path: "/promo/master", icon: <FileSpreadsheet className="size-4" />, show: can(role, "master.read") },
       { id: "approval", label: "Antrian Approval", path: "/approval", icon: <ShieldCheck className="size-4" />, show: can(role, "approval.read") },
       { id: "tim", label: "Tim & Akses", path: "/tim", icon: <Users className="size-4" />, show: can(role, "team.read") },
+      { id: "pengguna", label: "Pengguna", path: "/platform/pengguna", icon: <Building2 className="size-4" />, show: can(role, "platform.read") },
+      { id: "divisi", label: "Divisi", path: "/platform/divisi", icon: <Settings className="size-4" />, show: can(role, "platform.read") },
     ],
     [role]
   );
