@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import {
-  ArrowLeft,
   Check,
   Download,
   Loader2,
@@ -50,7 +48,6 @@ function formatDate(value: string | null) {
 }
 
 export default function MonitoringPage() {
-  const navigate = useNavigate();
   const divisionId = useAuthStore((state) => state.activeDivisionId) ?? "";
   const divisions = useAuthStore((state) => state.divisions);
 
@@ -153,25 +150,13 @@ export default function MonitoringPage() {
   const totalPages = meta ? Math.max(1, Math.ceil(meta.total / meta.size)) : 1;
 
   return (
-    <div className="min-h-screen bg-slate-50">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
+    <div>
+      <header className="border-b border-line bg-panel">
+        <div className="flex h-14 items-center justify-between px-0">
           <div className="flex items-center gap-3">
-            <Button
-              variant="ghost"
-              size="sm"
-              leftIcon={<ArrowLeft className="h-3.5 w-3.5" />}
-              onClick={() => navigate("/")}
-            >
-              Kembali
-            </Button>
             <div>
-              <p className="text-sm font-semibold text-slate-900">
-                Monitoring Entri Promo
-              </p>
-              <p className="text-xs text-slate-500">
-                {activeDivision?.label ?? "Semua divisi"}
-              </p>
+              <p className="text-sm text-ink-12">Monitoring Entri Promo</p>
+              <p className="text-xs text-ink-11">{activeDivision?.label ?? "Semua divisi"}</p>
             </div>
           </div>
 
@@ -186,7 +171,7 @@ export default function MonitoringPage() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
+      <div className="py-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap gap-1.5">
             {STATUS_FILTERS.map((filter) => {
@@ -376,7 +361,7 @@ export default function MonitoringPage() {
             </div>
           </div>
         </div>
-      </main>
+      </div>
 
       {rejecting && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">

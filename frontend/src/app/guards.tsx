@@ -1,0 +1,32 @@
+import { Navigate, Outlet } from "react-router-dom";
+import { useAuthStore } from "@/store/useAuthStore";
+import { can, roleFor, type Action } from "@/lib/permissions";
+
+export function RequireDivision() {
+  const divisions = useAuthStore((state) => state.divisions);
+  const activeDivisionId = useAuthStore((state) => state.activeDivisionId);
+
+  if (!activeDivisionId) {
+    return <Navigate to={divisions.length > 0 ? "/pilih-divisi" : "/403"} replace />;
+  }
+
+  return <Outlet />;
+}
+
+export function RequireAction({ action }: { action: Action }) {
+  const divisions = useAuthStore((state) => state.divisions);
+  const activeDivisionId = useAuthStore((state) => state.activeDivisionId);
+  const role = roleFor(divisions, activeDivisionId);
+
+  if (!can(role, action)) {
+    return <Navigate to="/403" replace />;
+  }
+
+  return <Outlet />;
+}
+
+export function useRole() {
+  const divisions = useAuthStore((state) => state.divisions);
+  const activeDivisionId = useAuthStore((state) => state.activeDivisionId);
+  return roleFor(divisions, activeDivisionId);
+}

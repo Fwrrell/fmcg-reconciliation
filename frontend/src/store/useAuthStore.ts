@@ -19,9 +19,10 @@ interface AuthState {
   user: User | null;
   divisions: Division[];
   activeDivisionId: string | null;
+  mustChangePassword: boolean;
   isDivisionModalOpen: boolean;
 
-  setAuth: (token: string, user: User, divisions: Division[], activeDivisionId: string | null) => void;
+  setAuth: (token: string, user: User, divisions: Division[], activeDivisionId: string | null, mustChangePassword?: boolean) => void;
   setToken: (token: string) => void;
   setActiveDivision: (token: string, activeDivisionId: string) => void;
   openDivisionModal: () => void;
@@ -34,10 +35,11 @@ export const useAuthStore = create<AuthState>((set) => ({
   user: null,
   divisions: [],
   activeDivisionId: null,
+  mustChangePassword: false,
   isDivisionModalOpen: false,
 
-  setAuth: (token, user, divisions, activeDivisionId) =>
-    set({ token, user, divisions, activeDivisionId }),
+  setAuth: (token, user, divisions, activeDivisionId, mustChangePassword = false) =>
+    set({ token, user, divisions, activeDivisionId, mustChangePassword }),
 
   setToken: (token) => set({ token }),
 
@@ -53,6 +55,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       user: null,
       divisions: [],
       activeDivisionId: null,
+      mustChangePassword: false,
       isDivisionModalOpen: false,
     }),
 }));
