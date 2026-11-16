@@ -116,12 +116,12 @@ export default function ApprovalPage() {
           <table className="w-full text-left text-sm">
             <thead className="bg-ink-2 text-xs text-ink-10">
               <tr>
-                <th className="px-4 py-2.5 font-normal">Kode</th>
-                <th className="px-4 py-2.5 font-normal">Nama promo</th>
-                <th className="px-4 py-2.5 font-normal">Outlet</th>
+                <th className="whitespace-nowrap px-4 py-2.5 font-normal">Kode</th>
+                <th className="whitespace-nowrap px-4 py-2.5 font-normal">Nama promo</th>
+                <th className="whitespace-nowrap px-4 py-2.5 font-normal">Outlet</th>
                 <th className="px-4 py-2.5 text-right font-normal">Nominal</th>
-                <th className="px-4 py-2.5 font-normal">Status</th>
-                <th className="px-4 py-2.5 font-normal">Aksi</th>
+                <th className="whitespace-nowrap px-4 py-2.5 font-normal">Status</th>
+                <th className="whitespace-nowrap px-4 py-2.5 font-normal">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--line)]">
@@ -129,10 +129,12 @@ export default function ApprovalPage() {
                 const isOwn = ownEntry(row);
                 return (
                   <tr key={row.id} className="h-[44px]">
-                    <td className="px-4 py-2 text-ink-12">{row.kode_promo}</td>
-                    <td className="px-4 py-2 text-ink-11">{row.nama_promo}</td>
+                    <td className="whitespace-nowrap px-4 py-2 text-ink-12">{row.kode_promo}</td>
+                    <td className="max-w-[260px] px-4 py-2 text-ink-11">
+                    <span className="block truncate" title={row.nama_promo}>{row.nama_promo}</span>
+                  </td>
                     <td className="px-4 py-2 text-ink-11">{row.outlet_name ?? "–"}</td>
-                    <td className="tabular px-4 py-2 text-right text-ink-11">Rp {row.nominal.toLocaleString("id-ID")}</td>
+                    <td className="tabular whitespace-nowrap px-4 py-2 text-right text-ink-11">Rp {row.nominal.toLocaleString("id-ID")}</td>
                     <td className="px-4 py-2">
                       <StatusBadge status={row.status} />
                     </td>
@@ -145,7 +147,7 @@ export default function ApprovalPage() {
                             type="button"
                             onClick={() => void handleApprove(row)}
                             disabled={busyId === row.id}
-                            className="inline-flex h-8 items-center gap-1 rounded-lg bg-primary px-2.5 text-xs text-primary-foreground focus-ring disabled:opacity-60"
+                            className="inline-flex h-8 items-center gap-1 rounded-lg bg-panel px-2.5 text-xs text-ink-12 shadow-[var(--shadow-button)] transition-colors hover:bg-ink-2 focus-ring disabled:opacity-60"
                           >
                             <Check className="size-3.5" />
                             Setujui

@@ -9,6 +9,7 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { StatusBadge } from "@/components/common/StatusBadge";
 import { formatRupiah } from "@/lib/promo";
 import {
   approvePromoEntry,
@@ -30,12 +31,6 @@ const STATUS_FILTERS = [
   { value: "REJECTED", label: "Ditolak" },
 ];
 
-const STATUS_STYLE: Record<string, string> = {
-  DRAFT: "border-slate-200 bg-slate-100 text-slate-600",
-  SUBMITTED: "border-sky-200 bg-sky-50 text-sky-700",
-  APPROVED: "border-emerald-200 bg-emerald-50 text-emerald-700",
-  REJECTED: "border-rose-200 bg-rose-50 text-rose-700",
-};
 
 function formatDate(value: string | null) {
   if (!value) return "-";
@@ -189,10 +184,10 @@ export default function MonitoringPage() {
                     setPage(1);
                   }}
                   className={cn(
-                    "rounded-full border px-3 py-1.5 text-xs font-medium transition-colors",
+                    "whitespace-nowrap rounded-full px-3 py-1.5 text-xs transition-colors focus-ring",
                     status === filter.value
-                      ? "border-slate-900 bg-slate-900 text-white"
-                      : "border-slate-200 bg-white text-slate-600 hover:border-slate-300",
+                      ? "bg-ink-12 text-ink-1"
+                      : "bg-panel text-ink-11 shadow-[var(--shadow-button)] hover:text-ink-12",
                   )}
                 >
                   {filter.label}
@@ -232,18 +227,18 @@ export default function MonitoringPage() {
 
         <div className="mt-4 overflow-hidden rounded-xl border border-slate-200 bg-white">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[980px] text-left text-xs">
+            <table className="w-full text-left text-sm">
               <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
                 <tr>
-                  <th className="px-3 py-2.5 font-medium">Tanggal</th>
-                  <th className="px-3 py-2.5 font-medium">Kode Promo</th>
-                  <th className="px-3 py-2.5 font-medium">Nama Promo</th>
-                  <th className="px-3 py-2.5 font-medium">Jenis</th>
-                  <th className="px-3 py-2.5 font-medium">Periode</th>
-                  <th className="px-3 py-2.5 font-medium">Outlet</th>
-                  <th className="px-3 py-2.5 text-right font-medium">Nominal</th>
-                  <th className="px-3 py-2.5 font-medium">Status</th>
-                  <th className="px-3 py-2.5 font-medium">Aksi</th>
+                  <th className="whitespace-nowrap px-3 py-2.5 font-medium">Tanggal</th>
+                  <th className="whitespace-nowrap px-3 py-2.5 font-medium">Kode Promo</th>
+                  <th className="whitespace-nowrap px-3 py-2.5 font-medium">Nama Promo</th>
+                  <th className="whitespace-nowrap px-3 py-2.5 font-medium">Jenis</th>
+                  <th className="whitespace-nowrap px-3 py-2.5 font-medium">Periode</th>
+                  <th className="whitespace-nowrap px-3 py-2.5 font-medium">Outlet</th>
+                  <th className="whitespace-nowrap px-3 py-2.5 text-right font-medium">Nominal</th>
+                  <th className="whitespace-nowrap px-3 py-2.5 font-medium">Status</th>
+                  <th className="whitespace-nowrap px-3 py-2.5 font-medium">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -269,11 +264,13 @@ export default function MonitoringPage() {
                       <td className="whitespace-nowrap px-3 py-2.5 text-slate-500">
                         {formatDate(row.created_at)}
                       </td>
-                      <td className="whitespace-nowrap px-3 py-2.5 font-medium text-slate-800">
-                        {row.kode_promo}
+                      <td className="whitespace-nowrap px-3 py-2.5">
+                        <Link to={`/promo/entri/${row.id}`} state={{ row }} className="text-ink-12 underline-offset-4 hover:underline focus-ring">
+                          {row.kode_promo}
+                        </Link>
                       </td>
-                      <td className="max-w-[240px] truncate px-3 py-2.5 text-slate-700">
-                        {row.nama_promo}
+                      <td className="max-w-[200px] px-3 py-2.5 text-slate-700">
+                        <span className="block truncate" title={row.nama_promo}>{row.nama_promo}</span>
                       </td>
                       <td className="whitespace-nowrap px-3 py-2.5 text-slate-600">
                         {row.jenis_promo.replaceAll("_", " ")}
@@ -281,54 +278,50 @@ export default function MonitoringPage() {
                       <td className="whitespace-nowrap px-3 py-2.5 text-slate-600">
                         {row.periode ?? "-"}
                       </td>
-                      <td className="max-w-[180px] truncate px-3 py-2.5 text-slate-600">
-                        {row.outlet_name ?? "-"}
+                      <td className="max-w-[150px] px-3 py-2.5 text-slate-600">
+                        <span className="block truncate" title={row.outlet_name ?? undefined}>{row.outlet_name ?? "-"}</span>
                       </td>
                       <td className="whitespace-nowrap px-3 py-2.5 text-right font-medium text-slate-800">
                         {formatRupiah(row.nominal)}
                       </td>
-                      <td className="px-3 py-2.5">
-                        <span
-                          className={cn(
-                            "inline-flex rounded-full border px-2 py-0.5 text-[10px] font-medium",
-                            STATUS_STYLE[row.status] ??
-                              "border-slate-200 bg-slate-100 text-slate-600",
-                          )}
-                          title={row.reject_reason ?? undefined}
-                        >
-                          {row.status}
+                      <td className="whitespace-nowrap px-3 py-2">
+                        <span title={row.reject_reason ?? undefined}>
+                          <StatusBadge status={row.status} />
                         </span>
                       </td>
-                      <td className="px-3 py-2.5">
-                        <Link to={`/promo/entri/${row.id}`} state={{ row }} className="mr-1 inline-flex h-8 items-center rounded-lg px-2.5 text-xs text-ink-11 transition-colors hover:bg-ink-3 hover:text-ink-12 focus-ring">Detail</Link>
-                        {canApprove && row.status === "SUBMITTED" ? (
-                          <div className="flex items-center gap-1">
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              disabled={busyId === row.id}
-                              onClick={() => void handleApprove(row)}
-                              leftIcon={<Check className="h-3 w-3" />}
-                            >
-                              Setujui
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              disabled={busyId === row.id}
-                              onClick={() => {
-                                setRejecting(row);
-                                setRejectReason("");
-                                setError(null);
-                              }}
-                              leftIcon={<X className="h-3 w-3" />}
-                            >
-                              Tolak
-                            </Button>
-                          </div>
-                        ) : (
-                          <span className="text-slate-300">—</span>
-                        )}
+                      <td className="px-3 py-2">
+                        <div className="flex items-center justify-end gap-1 whitespace-nowrap">
+                          {canApprove && row.status === "SUBMITTED" ? (
+                            <>
+                              <button
+                                type="button"
+                                title="Setujui entri"
+                                aria-label={`Setujui ${row.kode_promo}`}
+                                disabled={busyId === row.id}
+                                onClick={() => void handleApprove(row)}
+                                className="inline-flex size-8 items-center justify-center rounded-lg text-ink-11 transition-colors hover:bg-ink-3 hover:text-[var(--status-approved-text)] focus-ring disabled:opacity-60"
+                              >
+                                <Check className="size-4" />
+                              </button>
+                              <button
+                                type="button"
+                                title="Tolak entri"
+                                aria-label={`Tolak ${row.kode_promo}`}
+                                disabled={busyId === row.id}
+                                onClick={() => {
+                                  setRejecting(row);
+                                  setRejectReason("");
+                                  setError(null);
+                                }}
+                                className="inline-flex size-8 items-center justify-center rounded-lg text-ink-11 transition-colors hover:bg-ink-3 hover:text-[var(--status-rejected-text)] focus-ring disabled:opacity-60"
+                              >
+                                <X className="size-4" />
+                              </button>
+                            </>
+                          ) : (
+                            <span className="text-xs text-ink-10">-</span>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
