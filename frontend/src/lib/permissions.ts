@@ -6,14 +6,27 @@ export type Action =
   | "entri.write"
   | "monitoring.read"
   | "master.read"
+  | "master.write"
   | "approval.read"
   | "approval.write"
   | "team.read"
+  | "team.write"
   | "audit.read"
   | "platform.read";
 
 const MATRIX: Record<Role, Action[]> = {
-  DIVISION_ADMIN: ["entri.write", "monitoring.read", "master.read", "approval.read", "approval.write", "team.read", "audit.read", "platform.read"],
+  DIVISION_ADMIN: [
+    "entri.write",
+    "monitoring.read",
+    "master.read",
+    "master.write",
+    "approval.read",
+    "approval.write",
+    "team.read",
+    "team.write",
+    "audit.read",
+    "platform.read",
+  ],
   APPROVER: ["monitoring.read", "master.read", "approval.read", "approval.write", "audit.read"],
   FINANCE_STAFF: ["entri.write", "monitoring.read", "master.read"],
   AUDITOR: ["monitoring.read", "master.read", "audit.read"],
