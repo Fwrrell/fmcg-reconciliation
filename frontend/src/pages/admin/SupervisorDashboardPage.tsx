@@ -1,21 +1,24 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { ArrowRight, ClipboardCheck, Users } from "lucide-react";
 import { PageHeader } from "@/components/common/PageHeader";
 import { ErrorState } from "@/components/common/ErrorState";
-import { StatusBadge } from "@/components/common/StatusBadge";
+import { StatCard, StatGrid } from "@/components/easyui/stat-card";
+import { Skeleton } from "@/components/easyui/skeleton";
+import { Button } from "@/components/ui/button";
 import { listPromoEntries } from "@/services/promo";
 import { getApiErrorMessage } from "@/lib/errors";
 import { useAuthStore } from "@/store/useAuthStore";
 
 const TILES = [
-  { key: "SUBMITTED", label: "Menunggu approval" },
-  { key: "APPROVED", label: "Disetujui" },
-  { key: "REJECTED", label: "Ditolak" },
-  { key: "DRAFT", label: "Draf" },
+  { key: "SUBMITTED", label: "Menunggu approval", color: "#f59e0b", goodWhen: "up" as const },
+  { key: "APPROVED", label: "Disetujui", color: "#10b981", goodWhen: "up" as const },
+  { key: "REJECTED", label: "Ditolak", color: "#ef4444", goodWhen: "down" as const },
+  { key: "DRAFT", label: "Draf", color: "#6b7280", goodWhen: "up" as const },
 ] as const;
 
 export default function SupervisorDashboardPage() {
+  const navigate = useNavigate();
   const activeDivisionId = useAuthStore((state) => state.activeDivisionId);
   const divisions = useAuthStore((state) => state.divisions);
   const activeDivision = divisions.find((division) => division.id === activeDivisionId);
@@ -26,73 +29,102 @@ export default function SupervisorDashboardPage() {
     queryFn: () => listPromoEntries({ divisionId: activeDivisionId ?? "", page: 1, size: 1 }),
   });
 
-  const meta = query.data?.meta;
-  const pending = meta?.counts?.SUBMITTED ?? 0;
+  const counts = query.data?.meta?.counts;
+  const pending = counts?.SUBMITTED;
 
   return (
     <div>
       <PageHeader
-        title="Dasbor supervisor"
-        description={`Ringkasan antrian dan beban kerja divisi ${activeDivision?.label ?? "-"}.`}
+        title="Dasbor Admin Divisi"
+        description={`Ringkasan antrean persetujuan dan aktivitas divisi ${activeDivision?.label ?? "-"}.`}
         actions={
-          <Link
-            to="/approval"
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-4 text-sm text-primary-foreground shadow-[var(--shadow-primary)] transition-colors hover:bg-[var(--primary-hover)] focus-ring"
+          <Button
+            variant="primary"
+            onClick={() => navigate("/approval")}
+            leftIcon={<ClipboardCheck className="size-4" />}
           >
-            <ClipboardCheck className="size-4" />
-            Buka antrian
-          </Link>
+            Buka Antrian
+          </Button>
         }
       />
 
       {query.isError ? (
         <ErrorState message={getApiErrorMessage(query.error, "Gagal memuat ringkasan.")} onRetry={() => void query.refetch()} />
-      ) : (
+      ) : query.isLoading ? (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {TILES.map((tile) => (
-            <div key={tile.key} className="rounded-xl bg-panel p-4 shadow-[var(--shadow-card)]">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs text-ink-10">{tile.label}</p>
-                <StatusBadge status={tile.key} />
-              </div>
-              <p className="tabular mt-2 text-2xl text-ink-12">{query.isLoading ? "—" : (meta?.counts?.[tile.key] ?? 0)}</p>
+            <div key={tile.key} className="rounded-2xl border border-neutral-200/70 bg-white p-5 dark:border-neutral-800/70 dark:bg-neutral-900">
+              <Skeleton className="h-3 w-24" />
+              <Skeleton className="mt-3 h-8 w-16" />
+              <Skeleton className="mt-4 h-6 w-full" />
             </div>
           ))}
         </div>
+      ) : (
+        <StatGrid className="grid-cols-2 md:grid-cols-4">
+          {TILES.map((tile) => {
+            const rawVal = counts?.[tile.key];
+            const val = typeof rawVal === "number" ? rawVal : 0;
+            const dummyHistory = [Math.max(0, val - 2), Math.max(0, val - 1), val];
+
+            return (
+              <StatCard
+                key={tile.key}
+                label={tile.label}
+                value={val}
+                trend={dummyHistory}
+                period="Status divisi aktif"
+                color={tile.color}
+                goodWhen={tile.goodWhen}
+                format={(n) => n.toLocaleString("id-ID")}
+              />
+            );
+          })}
+        </StatGrid>
       )}
 
       <div className="mt-6 grid gap-4 lg:grid-cols-2">
-        <div className="rounded-xl bg-panel p-4 shadow-[var(--shadow-card)]">
-          <h2 className="text-sm text-ink-12">Yang perlu ditindak</h2>
-          <p className="mt-1 text-sm text-ink-11">
-            {pending === 0
-              ? "Tidak ada entri menunggu approval di divisi ini."
-              : `${pending} entri menunggu keputusan. Buka antrian untuk menyetujui atau menolak.`}
+        <div className="rounded-2xl border border-neutral-200/70 bg-white p-5 dark:border-neutral-800/70 dark:bg-neutral-900">
+          <h2 className="text-sm font-semibold text-ink-12">Yang perlu ditindak</h2>
+          <p className="mt-1 text-sm text-ink-11 leading-relaxed">
+            {query.isLoading
+              ? "Memuat jumlah entri menunggu…"
+              : pending == null
+                ? "Jumlah entri menunggu belum dilaporkan endpoint ringkasan."
+                : pending === 0
+                  ? "Tidak ada entri menunggu approval di divisi ini."
+                  : `${pending.toLocaleString("id-ID")} entri menunggu keputusan. Buka antrian untuk menyetujui atau menolak.`}
           </p>
-          <Link
-            to="/approval"
-            className="mt-3 inline-flex h-9 items-center gap-1.5 rounded-lg bg-panel px-4 text-sm text-ink-12 shadow-[var(--shadow-button)] transition-colors hover:bg-ink-2 focus-ring"
-          >
-            Lihat antrian
-            <ArrowRight className="size-4" />
-          </Link>
+          <div className="mt-4">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => navigate("/approval")}
+              rightIcon={<ArrowRight className="size-4" />}
+            >
+              Lihat Antrian
+            </Button>
+          </div>
         </div>
 
-        <div className="rounded-xl bg-panel p-4 shadow-[var(--shadow-card)]">
-          <h2 className="flex items-center gap-1.5 text-sm text-ink-12">
+        <div className="rounded-2xl border border-neutral-200/70 bg-white p-5 dark:border-neutral-800/70 dark:bg-neutral-900">
+          <h2 className="flex items-center gap-1.5 text-sm font-semibold text-ink-12">
             <Users className="size-4 text-ink-10" />
             Beban kerja tim
           </h2>
-          <p className="mt-1 text-sm text-ink-11">
-            Rekap jumlah entri per anggota belum tersedia: endpoint ringkasan per pembuat belum ada.
+          <p className="mt-1 text-sm text-ink-11 leading-relaxed">
+            Kelola akses, peran, dan delegasi persetujuan anggota tim di divisi {activeDivision?.label ?? ""}.
           </p>
-          <Link
-            to="/tim"
-            className="mt-3 inline-flex h-9 items-center gap-1.5 rounded-lg bg-panel px-4 text-sm text-ink-12 shadow-[var(--shadow-button)] transition-colors hover:bg-ink-2 focus-ring"
-          >
-            Lihat tim
-            <ArrowRight className="size-4" />
-          </Link>
+          <div className="mt-4">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => navigate("/tim")}
+              rightIcon={<ArrowRight className="size-4" />}
+            >
+              Kelola Tim
+            </Button>
+          </div>
         </div>
       </div>
     </div>

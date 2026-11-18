@@ -1,51 +1,100 @@
-import { Plus } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { Pencil, RefreshCw } from "lucide-react";
 import { PageHeader } from "@/components/common/PageHeader";
-import { EmptyState } from "@/components/common/EmptyState";
+import { listAllDivisions, type DivisionItem } from "@/services/admin";
+import {
+  BTN_SECONDARY,
+  PlatformTable,
+  type PlatformColumn,
+} from "./platform-ui";
 
-const COLUMNS = ["Kode", "Label", "Principal", "Status"];
+const COLUMNS: PlatformColumn<DivisionItem>[] = [
+  { key: "code", header: "Kode", cell: (row) => <span className="font-mono text-xs font-semibold">{row.code}</span> },
+  { key: "label", header: "Nama Divisi", cell: (row) => row.label },
+  { key: "principal", header: "Principal", cell: (row) => row.principal || "–" },
+  { key: "sort_order", header: "Urutan", numeric: true, cell: (row) => row.sort_order },
+  {
+    key: "status",
+    header: "Status",
+    cell: (row) => (
+      <span
+        className={`inline-flex rounded px-2 py-0.5 text-xs font-medium ${
+          row.is_active
+            ? "bg-[var(--status-approved-tint)] text-[var(--status-approved-text)]"
+            : "bg-ink-3 text-ink-10"
+        }`}
+      >
+        {row.is_active ? "Aktif" : "Non-aktif"}
+      </span>
+    ),
+  },
+  {
+    key: "actions",
+    header: "Aksi",
+    cell: (row) => (
+      <Link
+        to={`/platform/divisi/${row.id}`}
+        className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-ink-11 hover:bg-ink-3 hover:text-ink-12"
+      >
+        <Pencil className="size-3" />
+        Edit
+      </Link>
+    ),
+  },
+];
 
-/** E5 division management list. UI-only: no `/divisions` endpoint, no fabricated rows. */
 export default function PlatformDivisionsPage() {
+  const [divisions, setDivisions] = useState<DivisionItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await listAllDivisions();
+      setDivisions(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Gagal memuat divisi.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData]);
+
   return (
     <div>
       <PageHeader
         title="Divisi"
-        description="Daftar divisi platform, status aktif, dan principal."
+        description="Daftar seluruh divisi operasional PT Pintu Tiga Raharja beserta principal pendukungnya."
         actions={
           <button
             type="button"
-            disabled
-            title="Menunggu API backend"
-            aria-label="Buat divisi (menunggu API backend)"
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-4 text-sm text-primary-foreground shadow-[var(--shadow-primary)] disabled:opacity-60"
+            onClick={() => void loadData()}
+            className={BTN_SECONDARY}
+            title="Muat ulang"
           >
-            <Plus className="size-4" aria-hidden="true" />
-            Buat divisi
+            <RefreshCw className="size-4" aria-hidden="true" />
+            Muat ulang
           </button>
         }
       />
 
-      <div className="overflow-hidden rounded-xl bg-panel shadow-[var(--shadow-table)]">
-        <table className="w-full text-left text-sm">
-          <thead className="bg-ink-2 text-xs text-ink-10">
-            <tr>
-              {COLUMNS.map((column) => (
-                <th key={column} className="whitespace-nowrap px-4 py-2.5 font-normal">
-                  {column}
-                </th>
-              ))}
-            </tr>
-          </thead>
-        </table>
-        <EmptyState
-          title="Belum ada data divisi"
-          description="Endpoint daftar divisi (/divisions) belum tersedia. Divisi yang menjadi keanggotaan akun Anda tetap terlihat di pemilih divisi."
-        />
-      </div>
-
-      <p className="mt-3 text-xs text-ink-10">
-        Menunggu API backend: GET /divisions, POST /divisions, GET/PATCH /divisions/&#123;id&#125;.
-      </p>
+      <PlatformTable
+        columns={COLUMNS}
+        rowKey={(row) => row.id}
+        state={
+          loading
+            ? { kind: "loading" }
+            : error
+            ? { kind: "error", message: error, onRetry: () => void loadData() }
+            : { kind: "ready", rows: divisions }
+        }
+      />
     </div>
   );
 }
