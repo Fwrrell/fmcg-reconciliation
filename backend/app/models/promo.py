@@ -37,6 +37,7 @@ class Promo(db.Model):
     is_ppn_included: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     ppn_rate: Mapped[float] = mapped_column(Numeric(5, 2), default=11.0, nullable=False)
     budget_dpp: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
+    budget_soft: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
 
     is_claimable: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     status: Mapped[str] = mapped_column(String(20), default="DRAFT", nullable=False)

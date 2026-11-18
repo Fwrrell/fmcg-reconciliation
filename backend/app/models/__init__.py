@@ -1,5 +1,6 @@
 from app.models.audit import PromoAudit
 from app.models.document import Document
+from app.models.import_model import ImportBatch, ImportRow
 from app.models.intake import IntakeItem, IntakeJob, RateBucket
 from app.models.promo import Promo, PromoCodeAlias, PromoEntri
 from app.models.user import (
@@ -28,4 +29,6 @@ __all__ = [
     "IntakeItem",
     "RateBucket",
     "PromoAudit",
+    "ImportBatch",
+    "ImportRow",
 ]
