@@ -1,3 +1,4 @@
+import hashlib
 import uuid
 
 from flask import Blueprint, Response, current_app, g, jsonify, request
@@ -5,12 +6,13 @@ from flask import Blueprint, Response, current_app, g, jsonify, request
 from app import db
 from app.core.errors import ApiError, AuthError
 from app.core.security import require_auth
-from app.models.user import AppUser, Division
+from app.models.user import AppUser, AuthSession, Division, PasswordToken, utcnow
 from app.services.auth_service import (
     authenticate_user,
     create_access_token,
     resolve_active_division,
 )
+from app.services.password_service import check_password_policy, hash_password, verify_password
 from app.services.session_service import (
     create_session,
     revoke_session,
@@ -237,3 +239,185 @@ def me():
             "must_change_password": user.must_change_password,
         }
     )
+
+
+@auth_bp.route("/password", methods=["POST"])
+@require_auth
+def change_password():
+    payload = request.get_json(silent=True) or {}
+    current_password = payload.get("current_password")
+    new_password = payload.get("new_password")
+
+    if not current_password or not new_password:
+        raise ApiError("AUTH_BAD_REQUEST", "Current password and new password are required.", 400)
+
+    user = g.current_user
+    valid, err_msg = check_password_policy(new_password, user.username, user.email)
+    if not valid:
+        raise ApiError("PASSWORD_POLICY", err_msg, 422)
+
+    if not verify_password(user.password_hash, current_password):
+        raise AuthError("AUTH_INVALID_CREDENTIALS", "Current password is incorrect.", 401)
+
+    user.password_hash = hash_password(new_password)
+    user.must_change_password = False
+    user.token_version += 1
+    db.session.commit()
+
+    return jsonify({"message": "Password updated successfully."}), 200
+
+
+@auth_bp.route("/logout-all", methods=["POST"])
+@require_auth
+def logout_all():
+    user = g.current_user
+    AuthSession.query.filter_by(user_id=user.id, revoked_at=None).update(
+        {"revoked_at": utcnow(), "revoked_reason": "LOGOUT_ALL"}
+    )
+    user.token_version += 1
+    db.session.commit()
+
+    response = jsonify({"message": "Berhasil logout dari semua perangkat."})
+    _clear_refresh_cookie(response)
+    return response, 200
+
+
+@auth_bp.route("/invite/<string:token>", methods=["GET"])
+def get_invite_info(token):
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    tok = PasswordToken.query.filter_by(token_hash=token_hash).first()
+    if not tok:
+        raise ApiError("TOKEN_NOT_FOUND", "Link aktivasi atau reset password tidak valid.", 404)
+    if tok.used_at is not None:
+        raise ApiError("TOKEN_USED", "Link aktivasi atau reset password ini sudah pernah digunakan.", 410)
+    if tok.expires_at < utcnow():
+        raise ApiError("TOKEN_EXPIRED", "Link aktivasi atau reset password sudah kedaluwarsa.", 410)
+
+    user = db.session.get(AppUser, tok.user_id)
+    if not user:
+        raise ApiError("USER_NOT_FOUND", "Pengguna tidak ditemukan.", 404)
+
+    return jsonify({
+        "kind": tok.kind,
+        "email": user.email,
+        "full_name": user.full_name,
+        "username": user.username,
+    }), 200
+
+
+@auth_bp.route("/invite/accept", methods=["POST"])
+def accept_invite():
+    payload = request.get_json(silent=True) or {}
+    token = payload.get("token")
+    password = payload.get("password")
+
+    if not token or not password:
+        raise ApiError("AUTH_BAD_REQUEST", "Token dan password wajib diisi.", 400)
+
+    token_hash = hashlib.sha256(str(token).encode()).hexdigest()
+    tok = PasswordToken.query.filter_by(token_hash=token_hash).first()
+    if not tok:
+        raise ApiError("TOKEN_NOT_FOUND", "Link aktivasi atau reset password tidak valid.", 404)
+    if tok.used_at is not None:
+        raise ApiError("TOKEN_USED", "Link aktivasi atau reset password ini sudah pernah digunakan.", 410)
+    if tok.expires_at < utcnow():
+        raise ApiError("TOKEN_EXPIRED", "Link aktivasi atau reset password sudah kedaluwarsa.", 410)
+
+    user = db.session.get(AppUser, tok.user_id)
+    if not user:
+        raise ApiError("USER_NOT_FOUND", "Pengguna tidak ditemukan.", 404)
+
+    valid, msg = check_password_policy(password, user.username, user.email)
+    if not valid:
+        raise ApiError("PASSWORD_POLICY", msg, 422)
+
+    user.password_hash = hash_password(password)
+    user.status = "ACTIVE"
+    user.must_change_password = False
+    user.token_version += 1
+    tok.used_at = utcnow()
+
+    # Invalidate other pending tokens for this user
+    PasswordToken.query.filter(
+        PasswordToken.user_id == user.id,
+        PasswordToken.id != tok.id,
+        PasswordToken.used_at.is_(None),
+    ).update({"used_at": utcnow()})
+
+    # Revoke old sessions if this was a reset
+    if tok.kind == "RESET":
+        AuthSession.query.filter_by(user_id=user.id, revoked_at=None).update(
+            {"revoked_at": utcnow(), "revoked_reason": "PASSWORD_RESET_COMPLETED"}
+        )
+
+    db.session.commit()
+
+    issued = create_session(user.id, _client_ip(), _user_agent())
+    active_division = resolve_active_division(user)
+
+    response = jsonify(
+        {
+            "message": "Akun berhasil diaktifkan." if tok.kind == "INVITE" else "Password berhasil diperbarui.",
+            "access_token": create_access_token(user, issued.session.id),
+            "token_type": "Bearer",
+            "expires_in": current_app.config["JWT_ACCESS_TOKEN_EXPIRES"],
+            "user": _serialize_user(user),
+            "divisions": _serialize_divisions(user),
+            "active_division_id": str(active_division.id) if active_division else None,
+            "active_division_code": active_division.code if active_division else None,
+            "must_change_password": user.must_change_password,
+        }
+    )
+    _set_refresh_cookie(response, issued.token)
+    return response, 200
+
+
+@auth_bp.route("/sessions", methods=["GET"])
+@require_auth
+def list_sessions():
+    user = g.current_user
+    # Admin can view all platform sessions if requested
+    query = AuthSession.query
+    if not user.is_admin or request.args.get("scope") != "platform":
+        query = query.filter_by(user_id=user.id)
+
+    sessions = query.order_by(AuthSession.created_at.desc()).limit(100).all()
+    user_map = {u.id: (u.full_name or u.username) for u in AppUser.query.all()}
+
+    return jsonify(
+        {
+            "data": [
+                {
+                    "id": str(s.id),
+                    "user_id": str(s.user_id),
+                    "user_name": user_map.get(s.user_id, "-"),
+                    "ip": s.ip or "-",
+                    "user_agent": s.user_agent or "-",
+                    "created_at": s.created_at.isoformat() if s.created_at else None,
+                    "last_used_at": s.last_used_at.isoformat() if s.last_used_at else None,
+                    "is_active": s.revoked_at is None and s.expires_at > utcnow(),
+                    "revoked_at": s.revoked_at.isoformat() if s.revoked_at else None,
+                }
+                for s in sessions
+            ]
+        }
+    ), 200
+
+
+@auth_bp.route("/sessions/<uuid:session_id>", methods=["DELETE"])
+@require_auth
+def revoke_session_by_id(session_id):
+    user = g.current_user
+    sess = db.session.get(AuthSession, session_id)
+    if not sess:
+        raise ApiError("NOT_FOUND", "Session not found.", 404)
+
+    if not user.is_admin and sess.user_id != user.id:
+        raise AuthError("FORBIDDEN", "Cannot revoke session belonging to another user.", 403)
+
+    sess.revoked_at = utcnow()
+    sess.revoked_reason = "MANUAL_REVOCATION"
+    db.session.commit()
+
+    return "", 204
+

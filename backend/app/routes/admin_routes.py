@@ -1,0 +1,577 @@
+import hashlib
+import secrets
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from flask import Blueprint, g, jsonify, request
+from sqlalchemy import func, or_
+from werkzeug.exceptions import BadRequest, Conflict, Forbidden, NotFound
+
+from app import db
+from app.core.errors import ApiError
+from app.core.security import require_auth, require_permission, require_platform_admin
+from app.models.user import (
+    AppUser,
+    AuthEvent,
+    AuthSession,
+    Division,
+    PasswordToken,
+    UserDivision,
+    utcnow,
+)
+from app.services.password_service import check_password_policy, hash_password
+
+admin_bp = Blueprint("admin", __name__, url_prefix="/api/admin")
+divisions_bp = Blueprint("divisions", __name__, url_prefix="/api/divisions")
+
+
+def _serialize_user_admin(user: AppUser) -> dict:
+    divisions = []
+    for m in sorted(
+        user.division_memberships,
+        key=lambda x: x.division.sort_order if x.division else 0,
+    ):
+        if m.division:
+            divisions.append(
+                {
+                    "id": str(m.division.id),
+                    "code": m.division.code,
+                    "label": m.division.label,
+                    "principal": m.division.principal,
+                    "role": m.role,
+                }
+            )
+
+    return {
+        "id": str(user.id),
+        "username": user.username,
+        "email": user.email,
+        "full_name": user.full_name or user.username,
+        "status": user.status,
+        "is_admin": user.is_admin,
+        "must_change_password": user.must_change_password,
+        "failed_login_count": user.failed_login_count,
+        "locked_until": user.locked_until.isoformat() if user.locked_until else None,
+        "last_division_id": str(user.last_division_id)
+        if user.last_division_id
+        else None,
+        "created_at": user.created_at.isoformat()
+        if hasattr(user, "created_at") and user.created_at
+        else None,
+        "divisions": divisions,
+    }
+
+
+@admin_bp.route("/users", methods=["GET"])
+@require_auth
+@require_permission("team.read")
+def list_users():
+    division_id_str = request.args.get("division_id")
+    status_filter = request.args.get("status")
+    keyword = (request.args.get("q") or "").strip().lower()
+    page = max(int(request.args.get("page", 1)), 1)
+    size = min(max(int(request.args.get("size", 25)), 1), 100)
+
+    query = AppUser.query
+
+    # Division scope filter
+    if division_id_str:
+        try:
+            div_uuid = uuid.UUID(division_id_str)
+            query = query.join(UserDivision, UserDivision.user_id == AppUser.id).filter(
+                UserDivision.division_id == div_uuid
+            )
+        except ValueError:
+            raise BadRequest("Format division_id tidak valid.")
+    elif not g.user.is_admin:
+        # Regular division supervisors only see users in their assigned divisions
+        user_div_ids = [m.division_id for m in g.user.division_memberships]
+        query = (
+            query.join(UserDivision, UserDivision.user_id == AppUser.id)
+            .filter(UserDivision.division_id.in_(user_div_ids))
+            .distinct()
+        )
+
+    if status_filter:
+        query = query.filter(AppUser.status == status_filter)
+
+    if keyword:
+        like = f"%{keyword}%"
+        query = query.filter(
+            or_(
+                func.lower(AppUser.username).ilike(like),
+                func.lower(AppUser.email).ilike(like),
+                func.lower(AppUser.full_name).ilike(like),
+            )
+        )
+
+    total = query.count()
+    users = (
+        query.order_by(AppUser.username.asc())
+        .offset((page - 1) * size)
+        .limit(size)
+        .all()
+    )
+
+    return jsonify(
+        {
+            "data": [_serialize_user_admin(u) for u in users],
+            "meta": {
+                "page": page,
+                "size": size,
+                "total": total,
+            },
+        }
+    ), 200
+
+
+@admin_bp.route("/users", methods=["POST"])
+@require_auth
+@require_permission("team.write")
+def create_user():
+    payload = request.get_json() or {}
+    email = (payload.get("email") or "").strip().lower()
+    full_name = (payload.get("full_name") or "").strip()
+    username = (payload.get("username") or "").strip().lower()
+    if not username and email:
+        username = email.split("@")[0]
+    is_admin = bool(payload.get("is_admin", False))
+    role_input = (payload.get("role") or "").strip().upper()
+    if role_input == "SUPERADMIN":
+        is_admin = True
+
+    if not email:
+        raise BadRequest("Email wajib diisi.")
+    if not full_name:
+        raise BadRequest("Nama lengkap wajib diisi.")
+    if not username:
+        raise BadRequest("Username wajib diisi.")
+
+    # Platform admin role can only be assigned by an existing platform admin
+    if is_admin and not g.user.is_admin:
+        raise Forbidden("Hanya platform superadmin yang dapat membuat user admin.")
+
+    # Check uniqueness
+    existing_user = AppUser.query.filter(
+        or_(
+            func.lower(AppUser.username) == username, func.lower(AppUser.email) == email
+        )
+    ).first()
+    if existing_user:
+        raise Conflict("Username atau email sudah terdaftar.")
+
+    # Invitation flow: user status INVITED, password_hash is NULL until accepted
+    new_user = AppUser(
+        username=username,
+        email=email,
+        full_name=full_name,
+        password_hash=None,
+        status="INVITED",
+        is_admin=is_admin,
+        must_change_password=False,
+    )
+    db.session.add(new_user)
+    db.session.flush()
+
+    # Generate 72-hour one-time activation token
+    raw_token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
+    expires_at = utcnow() + timedelta(hours=72)
+
+    token_record = PasswordToken(
+        user_id=new_user.id,
+        kind="INVITE",
+        token_hash=token_hash,
+        expires_at=expires_at,
+        created_by=g.user.id,
+    )
+    db.session.add(token_record)
+
+    # Assign initial division(s)
+    division_id_str = payload.get("division_id")
+    role = payload.get("role") or ("SUPERADMIN" if is_admin else "STAFF")
+
+    if division_id_str:
+        try:
+            div_id = uuid.UUID(division_id_str)
+            db.session.add(
+                UserDivision(
+                    user_id=new_user.id,
+                    division_id=div_id,
+                    role=role,
+                    granted_by=g.user.id,
+                )
+            )
+            new_user.last_division_id = div_id
+        except ValueError:
+            pass
+
+    # Support multiple divisions array: [{"division_id": "...", "role": "..."}]
+    divisions_payload = payload.get("divisions") or []
+    for item in divisions_payload:
+        div_uuid_str = item.get("division_id")
+        div_role = item.get("role", "FINANCE_STAFF")
+        if div_uuid_str:
+            try:
+                div_id = uuid.UUID(div_uuid_str)
+                # Avoid duplicate assignment
+                if not UserDivision.query.filter_by(
+                    user_id=new_user.id, division_id=div_id
+                ).first():
+                    db.session.add(
+                        UserDivision(
+                            user_id=new_user.id,
+                            division_id=div_id,
+                            role=div_role,
+                            granted_by=g.user.id,
+                        )
+                    )
+            except ValueError:
+                pass
+
+    # Record audit event
+    db.session.add(
+        AuthEvent(
+            user_id=g.user.id,
+            event_type="USER_INVITED",
+            outcome="SUCCESS",
+            ip=request.remote_addr or "",
+            user_agent=request.headers.get("User-Agent", ""),
+            detail={"created_username": username, "target_user_id": str(new_user.id)},
+        )
+    )
+
+    db.session.commit()
+
+    return jsonify(
+        {
+            "message": "Undangan pengguna berhasil dibuat.",
+            "invite_token": raw_token,
+            "invite_url": f"/aktivasi?token={raw_token}",
+            "data": _serialize_user_admin(new_user),
+        }
+    ), 201
+
+
+@admin_bp.route("/users/<uuid:user_id>", methods=["GET"])
+@require_auth
+@require_permission("team.read")
+def get_user_detail(user_id):
+    user = db.session.get(AppUser, user_id)
+    if not user:
+        raise NotFound("Pengguna tidak ditemukan.")
+
+    return jsonify({"data": _serialize_user_admin(user)}), 200
+
+
+@admin_bp.route("/users/<uuid:user_id>", methods=["PATCH"])
+@require_auth
+@require_permission("team.write")
+def update_user(user_id):
+    user = db.session.get(AppUser, user_id)
+    if not user:
+        raise NotFound("Pengguna tidak ditemukan.")
+
+    payload = request.get_json() or {}
+
+    if "full_name" in payload:
+        user.full_name = payload["full_name"].strip()
+    if "email" in payload:
+        user.email = payload["email"].strip().lower()
+    if "status" in payload:
+        new_status = payload["status"]
+        old_status = user.status
+        user.status = new_status
+        # If suspended or locked, invalidate tokens and revoke all active sessions immediately
+        if new_status in ("SUSPENDED", "LOCKED") or (
+            old_status != new_status and new_status != "ACTIVE"
+        ):
+            user.token_version += 1
+            AuthSession.query.filter_by(user_id=user.id, revoked_at=None).update(
+                {
+                    "revoked_at": utcnow(),
+                    "revoked_reason": f"STATUS_CHANGED_TO_{new_status}",
+                }
+            )
+    if "is_admin" in payload and g.user.is_admin:
+        user.is_admin = bool(payload["is_admin"])
+
+    # Password reset by admin (uses policy check)
+    new_password = payload.get("password")
+    if new_password:
+        if user.is_admin:
+            raise Forbidden("Kata sandi akun Superadmin (owner/developer) tidak dapat diubah oleh admin.")
+        valid, msg = check_password_policy(new_password, user.username, user.email)
+        if not valid:
+            raise BadRequest(msg)
+        user.password_hash = hash_password(new_password)
+        user.must_change_password = True
+        user.token_version += 1
+        AuthSession.query.filter_by(user_id=user.id, revoked_at=None).update(
+            {"revoked_at": utcnow(), "revoked_reason": "PASSWORD_RESET_BY_ADMIN"}
+        )
+
+    # Update division memberships if provided
+    if "divisions" in payload and isinstance(payload["divisions"], list):
+        # Remove existing and replace with new set
+        UserDivision.query.filter_by(user_id=user.id).delete()
+        for item in payload["divisions"]:
+            try:
+                div_id = uuid.UUID(item.get("division_id"))
+                div_role = item.get("role", "STAFF")
+                db.session.add(
+                    UserDivision(
+                        user_id=user.id,
+                        division_id=div_id,
+                        role=div_role,
+                        granted_by=g.user.id,
+                    )
+                )
+            except (ValueError, TypeError):
+                continue
+
+    db.session.commit()
+
+    return jsonify(
+        {
+            "message": "Pengguna berhasil diperbarui.",
+            "data": _serialize_user_admin(user),
+        }
+    ), 200
+
+
+@admin_bp.route("/users/<uuid:user_id>/unlock", methods=["POST"])
+@require_auth
+@require_permission("team.write")
+def unlock_user(user_id):
+    user = db.session.get(AppUser, user_id)
+    if not user:
+        raise NotFound("Pengguna tidak ditemukan.")
+
+    user.status = "ACTIVE"
+    user.failed_login_count = 0
+    user.locked_until = None
+    db.session.commit()
+
+    return jsonify({"message": f"Akun {user.username} berhasil dibuka."}), 200
+
+
+@admin_bp.route("/users/<uuid:user_id>/reset-password", methods=["POST"])
+@require_auth
+@require_permission("team.write")
+def reset_user_password(user_id):
+    user = db.session.get(AppUser, user_id)
+    if not user:
+        raise NotFound("Pengguna tidak ditemukan.")
+
+    if user.is_admin:
+        raise Forbidden("Kata sandi akun Superadmin (owner/developer) tidak dapat di-reset oleh admin.")
+
+    user.token_version += 1
+    AuthSession.query.filter_by(user_id=user.id, revoked_at=None).update(
+        {"revoked_at": utcnow(), "revoked_reason": "PASSWORD_RESET_REQUESTED"}
+    )
+
+    raw_token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
+    expires_at = utcnow() + timedelta(minutes=30)
+
+    token_record = PasswordToken(
+        user_id=user.id,
+        kind="RESET",
+        token_hash=token_hash,
+        expires_at=expires_at,
+        created_by=g.user.id,
+    )
+    db.session.add(token_record)
+
+    db.session.add(
+        AuthEvent(
+            user_id=g.user.id,
+            event_type="PASSWORD_RESET_LINK_GENERATED",
+            outcome="SUCCESS",
+            ip=request.remote_addr or "",
+            user_agent=request.headers.get("User-Agent", ""),
+            detail={"target_username": user.username, "target_user_id": str(user.id)},
+        )
+    )
+
+    db.session.commit()
+
+    return jsonify(
+        {
+            "message": "Link reset password berhasil dibuat.",
+            "reset_token": raw_token,
+            "reset_url": f"/aktivasi?token={raw_token}",
+        }
+    ), 200
+
+
+# ============================================================================
+# Audit Logs Endpoints
+# ============================================================================
+
+
+@admin_bp.route("/audit-events", methods=["GET"])
+@require_auth
+@require_permission("audit.read")
+def list_audit_events():
+    page = max(int(request.args.get("page", 1)), 1)
+    size = min(max(int(request.args.get("size", 25)), 1), 100)
+    event_type = request.args.get("event_type")
+
+    query = AuthEvent.query
+    if event_type:
+        query = query.filter(AuthEvent.event_type == event_type)
+
+    total = query.count()
+    events = (
+        query.order_by(AuthEvent.ts.desc()).offset((page - 1) * size).limit(size).all()
+    )
+
+    user_map = {u.id: (u.full_name or u.username) for u in AppUser.query.all()}
+
+    data = [
+        {
+            "id": e.id,
+            "ts": e.ts.isoformat() if e.ts else None,
+            "event_type": e.event_type,
+            "outcome": e.outcome,
+            "actor": user_map.get(e.user_id, e.username_attempted or "-"),
+            "ip": e.ip or "-",
+            "user_agent": e.user_agent or "-",
+            "detail": e.detail or {},
+        }
+        for e in events
+    ]
+
+    return jsonify(
+        {
+            "data": data,
+            "meta": {
+                "page": page,
+                "size": size,
+                "total": total,
+            },
+        }
+    ), 200
+
+
+# ============================================================================
+# Global Divisions Endpoints
+# ============================================================================
+
+
+@divisions_bp.route("", methods=["GET"])
+@require_auth
+def list_all_divisions():
+    divisions = Division.query.order_by(Division.sort_order.asc()).all()
+    return jsonify(
+        {
+            "data": [
+                {
+                    "id": str(d.id),
+                    "code": d.code,
+                    "label": d.label,
+                    "principal": d.principal,
+                    "sort_order": d.sort_order,
+                    "is_active": d.is_active,
+                }
+                for d in divisions
+            ]
+        }
+    ), 200
+
+
+@divisions_bp.route("", methods=["POST"])
+@require_auth
+@require_platform_admin
+def create_division():
+    payload = request.get_json() or {}
+    code = (payload.get("code") or "").strip().upper()
+    label = (payload.get("label") or "").strip()
+    principal = (payload.get("principal") or "").strip()
+    sort_order = int(payload.get("sort_order", 99))
+
+    if not code or not label:
+        raise BadRequest("Kode dan label divisi wajib diisi.")
+
+    if Division.query.filter_by(code=code).first():
+        raise Conflict(f"Divisi dengan kode {code} sudah ada.")
+
+    div = Division(
+        code=code,
+        label=label,
+        principal=principal or code,
+        sort_order=sort_order,
+        is_active=True,
+    )
+    db.session.add(div)
+    db.session.commit()
+
+    return jsonify(
+        {
+            "message": "Divisi berhasil dibuat.",
+            "data": {
+                "id": str(div.id),
+                "code": div.code,
+                "label": div.label,
+                "principal": div.principal,
+            },
+        }
+    ), 201
+
+
+@divisions_bp.route("/<uuid:division_id>", methods=["GET"])
+@require_auth
+def get_division(division_id):
+    division = db.session.get(Division, division_id)
+    if not division:
+        raise NotFound("Divisi tidak ditemukan.")
+    return jsonify(
+        {
+            "data": {
+                "id": str(division.id),
+                "code": division.code,
+                "label": division.label,
+                "principal": division.principal,
+                "sort_order": division.sort_order,
+                "is_active": division.is_active,
+            }
+        }
+    ), 200
+
+
+@divisions_bp.route("/<uuid:division_id>", methods=["PATCH"])
+@require_auth
+@require_platform_admin
+def update_division(division_id):
+    division = db.session.get(Division, division_id)
+    if not division:
+        raise NotFound("Divisi tidak ditemukan.")
+
+    payload = request.get_json() or {}
+    if "label" in payload:
+        division.label = payload["label"].strip()
+    if "principal" in payload:
+        division.principal = payload["principal"].strip()
+    if "sort_order" in payload:
+        division.sort_order = int(payload["sort_order"])
+    if "is_active" in payload:
+        division.is_active = bool(payload["is_active"])
+
+    db.session.commit()
+
+    return jsonify(
+        {
+            "message": "Divisi berhasil diperbarui.",
+            "data": {
+                "id": str(division.id),
+                "code": division.code,
+                "label": division.label,
+                "principal": division.principal,
+                "sort_order": division.sort_order,
+                "is_active": division.is_active,
+            },
+        }
+    ), 200

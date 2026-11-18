@@ -29,6 +29,7 @@ def create_app(config_class=Config):
     db.init_app(app)
     Migrate(app, db)
 
+    from app.routes.admin_routes import admin_bp, divisions_bp
     from app.routes.auth_routes import auth_bp
     from app.routes.intake_routes import intake_bp
     from app.routes.promo_routes import promo_bp
@@ -36,6 +37,8 @@ def create_app(config_class=Config):
 
     app.register_blueprint(status_bp, url_prefix="/api")
     app.register_blueprint(auth_bp)
+    app.register_blueprint(admin_bp)
+    app.register_blueprint(divisions_bp)
     app.register_blueprint(promo_bp)
     app.register_blueprint(intake_bp)
 

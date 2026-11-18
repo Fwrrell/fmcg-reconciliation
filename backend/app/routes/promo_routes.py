@@ -6,10 +6,11 @@ from datetime import datetime, timezone
 from flask import Blueprint, g, jsonify, request, send_file
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from werkzeug.exceptions import BadRequest, Forbidden, NotFound, UnprocessableEntity
 
 from app import db
+from app.models.audit import PromoAudit
 from app.models.document import Document
 from app.models.promo import Promo, PromoEntri
 from app.models.user import AppUser, Division
@@ -103,7 +104,7 @@ def submit_manual_entry():
         is_ppn_included=payload.get("is_ppn_included", True),
         kriteria=payload.get("kriteria", "UMUM"),
         source="MANUAL",
-        status=payload.get("status", "DRAFT"),
+        status="DRAFT",
         created_by=g.user.id,
         provenance={"source": "HUMAN", "note": "Input manual tanpa scan"},
     )
@@ -232,9 +233,26 @@ def list_entri():
             if division_filter:
                 return query.filter(PromoEntri.division_id == division_filter)
             return query
-        if division_filter and division_filter in user_divisions:
-            return query.filter(PromoEntri.division_id == division_filter)
-        return query.filter(PromoEntri.division_id.in_(user_divisions))
+
+        if division_filter:
+            if division_filter not in user_divisions:
+                raise Forbidden("Anda tidak punya akses ke divisi ini.")
+            q = query.filter(PromoEntri.division_id == division_filter)
+        else:
+            active_div = g.user.last_division_id or (user_divisions[0] if user_divisions else None)
+            if active_div and active_div in user_divisions:
+                q = query.filter(PromoEntri.division_id == active_div)
+            else:
+                q = query.filter(PromoEntri.division_id.in_(user_divisions))
+
+        # Maker-checker privacy: Non-admin only sees their own DRAFT entries;
+        # submitted, approved, and rejected entries remain visible to the entire division
+        return q.filter(
+            or_(
+                PromoEntri.status != "DRAFT",
+                PromoEntri.created_by == g.user.id
+            )
+        )
 
     def with_keyword(query):
         if not keyword:
@@ -323,6 +341,88 @@ def list_entri():
     ), 200
 
 
+@promo_bp.route("/entri/<uuid:entri_id>", methods=["GET"])
+@require_auth
+@require_permission("promo.read")
+def get_entri_detail(entri_id):
+    entri = _get_entri(entri_id)
+    master = db.session.get(Promo, entri.promo_id)
+
+    if master.periode_month:
+        periode = master.periode_month
+    elif master.periode_start and master.periode_end:
+        periode = f"{master.periode_start} s/d {master.periode_end}"
+    else:
+        periode = None
+
+    document = None
+    if entri.document_id:
+        doc = db.session.get(Document, entri.document_id)
+        if doc is not None:
+            document = {
+                "id": str(doc.id),
+                "original_name": doc.original_name,
+                "mime_detected": doc.mime_detected,
+                "size_bytes": doc.size_bytes,
+                "page_count": doc.page_count,
+            }
+
+    actor_labels = {
+        u.id: (u.full_name or u.username) for u in db.session.query(AppUser).all()
+    }
+
+    audits = (
+        db.session.query(PromoAudit)
+        .filter(PromoAudit.entity == "promo_entri", PromoAudit.entity_id == entri.id)
+        .order_by(PromoAudit.ts.asc())
+        .all()
+    )
+    audit_trail = [
+        {
+            "ts": row.ts.isoformat(),
+            "action": row.action,
+            "field": row.field,
+            "old_value": row.old_value,
+            "new_value": row.new_value,
+            "actor": actor_labels.get(row.actor_id),
+        }
+        for row in audits
+    ]
+
+    return jsonify(
+        {
+            "data": {
+                "id": str(entri.id),
+                "kode_promo": master.kode_promo,
+                "nama_promo": master.nama_promo,
+                "jenis_promo": master.jenis_promo,
+                "periode": periode,
+                "outlet_name": entri.outlet_name,
+                "no_dokumen": entri.no_dokumen,
+                "tgl_dokumen": entri.tgl_dokumen.isoformat() if entri.tgl_dokumen else None,
+                "nominal": float(entri.nominal),
+                "kriteria": entri.kriteria,
+                "status": entri.status,
+                "source": entri.source,
+                "confidence_min": (
+                    float(entri.confidence_min) if entri.confidence_min is not None else None
+                ),
+                "provenance": entri.provenance or {},
+                "created_at": entri.created_at.isoformat(),
+                "created_by": actor_labels.get(entri.created_by),
+                "submitted_at": (
+                    entri.submitted_at.isoformat() if entri.submitted_at else None
+                ),
+                "approved_at": entri.approved_at.isoformat() if entri.approved_at else None,
+                "approved_by": actor_labels.get(entri.approved_by),
+                "reject_reason": entri.reject_reason,
+                "document": document,
+                "audit_trail": audit_trail,
+            }
+        }
+    ), 200
+
+
 @promo_bp.route("/documents/<uuid:document_id>/preview", methods=["GET"])
 @require_auth
 @require_permission("promo.read")
@@ -364,10 +464,16 @@ def export_promo_excel():
     if g.user.is_admin:
         if division_filter:
             query = query.filter(PromoEntri.division_id == division_filter)
-    elif division_filter and division_filter in user_divisions:
+    elif division_filter:
+        if division_filter not in user_divisions:
+            raise Forbidden("Anda tidak punya akses ke divisi ini.")
         query = query.filter(PromoEntri.division_id == division_filter)
     else:
-        query = query.filter(PromoEntri.division_id.in_(user_divisions))
+        active_div = g.user.last_division_id or (user_divisions[0] if user_divisions else None)
+        if active_div and active_div in user_divisions:
+            query = query.filter(PromoEntri.division_id == active_div)
+        else:
+            query = query.filter(PromoEntri.division_id.in_(user_divisions))
 
     if status_filter:
         query = query.filter(PromoEntri.status == status_filter)
