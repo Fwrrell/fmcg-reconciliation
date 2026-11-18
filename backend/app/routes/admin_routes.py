@@ -10,6 +10,7 @@ from werkzeug.exceptions import BadRequest, Conflict, Forbidden, NotFound
 from app import db
 from app.core.errors import ApiError
 from app.core.security import require_auth, require_permission, require_platform_admin
+from app.models.audit import PromoAudit
 from app.models.user import (
     AppUser,
     AuthEvent,
@@ -452,6 +453,71 @@ def list_audit_events():
                 "page": page,
                 "size": size,
                 "total": total,
+            },
+        }
+    ), 200
+
+
+@admin_bp.route("/audit-events/promo", methods=["GET"])
+@require_auth
+@require_permission("audit.read")
+def list_promo_audit_events():
+    page = max(int(request.args.get("page", 1)), 1)
+    size = min(max(int(request.args.get("size", 25)), 1), 100)
+    entity = request.args.get("entity")
+    action = request.args.get("action")
+    division_id_str = request.args.get("division_id")
+
+    query = PromoAudit.query
+    if entity:
+        query = query.filter(PromoAudit.entity == entity)
+    if action:
+        query = query.filter(PromoAudit.action == action)
+    if division_id_str:
+        try:
+            div_id = uuid.UUID(division_id_str)
+            query = query.filter(PromoAudit.division_id == div_id)
+        except ValueError:
+            pass
+    elif not g.user.is_admin and g.user.last_division_id:
+        query = query.filter(PromoAudit.division_id == g.user.last_division_id)
+
+    total = query.count()
+    events = (
+        query.order_by(PromoAudit.ts.desc())
+        .offset((page - 1) * size)
+        .limit(size)
+        .all()
+    )
+
+    user_map = {u.id: (u.full_name or u.username) for u in AppUser.query.all()}
+    div_map = {d.id: d.code for d in Division.query.all()}
+
+    data = [
+        {
+            "id": e.id,
+            "ts": e.ts.isoformat() if e.ts else None,
+            "entity": e.entity,
+            "entity_id": str(e.entity_id),
+            "action": e.action,
+            "field": e.field,
+            "old_value": e.old_value,
+            "new_value": e.new_value,
+            "actor": user_map.get(e.actor_id, "-") if e.actor_id else "-",
+            "division": div_map.get(e.division_id, "-") if e.division_id else "-",
+            "detail": e.detail or {},
+        }
+        for e in events
+    ]
+
+    return jsonify(
+        {
+            "data": data,
+            "meta": {
+                "page": page,
+                "size": size,
+                "total": total,
+                "total_pages": (total + size - 1) // size if total > 0 else 1,
             },
         }
     ), 200

@@ -15,7 +15,7 @@ from app.models.document import Document
 from app.models.promo import Promo, PromoEntri
 from app.models.user import AppUser, Division
 from app.services.promo_service import PromoService
-from app.utils.money import calculate_dpp
+from app.utils.money import calculate_dpp, normalize_promo_code
 from app.utils.security import require_auth, require_permission
 from app.utils.upload import render_preview_png
 
@@ -30,6 +30,17 @@ def _get_entri(entri_id: uuid.UUID):
     if not g.user.is_admin and entri.division_id != g.user.last_division_id:
         raise Forbidden("Entri ini milik divisi lain.")
     return entri
+
+
+def _to_date(val):
+    if not val:
+        return None
+    if isinstance(val, datetime):
+        return val
+    try:
+        return datetime.fromisoformat(str(val))
+    except Exception:
+        return None
 
 
 @promo_bp.route("/master", methods=["GET"])
@@ -47,8 +58,26 @@ def search_master():
 
     query = request.args.get("q", "")
     jenis = request.args.get("jenis", "")
+    page = max(1, int(request.args.get("page", 1)))
+    size = min(100, max(1, int(request.args.get("size", 50))))
 
-    results = PromoService.search_master(division_id, query, jenis)
+    stmt = db.session.query(Promo).filter_by(division_id=division_id)
+    if jenis:
+        stmt = stmt.filter_by(jenis_promo=jenis)
+    if query:
+        q_norm = normalize_promo_code(query)
+        stmt = stmt.filter(
+            (Promo.kode_promo_norm.ilike(f"%{q_norm}%"))
+            | (Promo.nama_promo.ilike(f"%{query}%"))
+        )
+
+    total = stmt.count()
+    results = (
+        stmt.order_by(Promo.created_at.desc())
+        .offset((page - 1) * size)
+        .limit(size)
+        .all()
+    )
 
     data = [
         {
@@ -57,12 +86,112 @@ def search_master():
             "nama_promo": p.nama_promo,
             "jenis_promo": p.jenis_promo,
             "periode_type": p.periode_type,
+            "periode_month": p.periode_month,
             "budget_dpp": float(p.budget_dpp) if p.budget_dpp else None,
+            "budget_gross": float(p.budget_gross) if p.budget_gross else None,
+            "is_claimable": p.is_claimable,
+            "status": p.status,
+            "created_at": p.created_at.isoformat() if p.created_at else None,
         }
         for p in results
     ]
 
-    return jsonify({"data": data}), 200
+    total_pages = (total + size - 1) // size if total > 0 else 1
+
+    return jsonify({
+        "data": data,
+        "meta": {
+            "total": total,
+            "page": page,
+            "size": size,
+            "total_pages": total_pages,
+        }
+    }), 200
+
+
+@promo_bp.route("/master", methods=["POST"])
+@require_auth
+@require_permission("promo.create")
+def create_master():
+    payload = request.get_json() or {}
+    division_id_str = payload.get("division_id")
+    if not division_id_str:
+        raise BadRequest("Parameter division_id wajib diisi.")
+
+    try:
+        division_id = uuid.UUID(division_id_str)
+    except ValueError:
+        raise BadRequest("Format division_id tidak valid.")
+
+    if not g.user.is_admin and division_id != g.user.last_division_id:
+        raise Forbidden("Anda tidak memiliki akses ke divisi ini.")
+
+    payload["division_id"] = division_id
+    new_promo = PromoService.create_master_promo(payload, g.user.id)
+    PromoService.log_audit("promo", new_promo.id, "CREATE", g.user.id, division_id)
+    db.session.commit()
+
+    return jsonify({
+        "message": "Master promo berhasil dibuat.",
+        "data": {
+            "id": str(new_promo.id),
+            "kode_promo": new_promo.kode_promo,
+            "nama_promo": new_promo.nama_promo,
+            "jenis_promo": new_promo.jenis_promo,
+            "periode_type": new_promo.periode_type,
+            "budget_dpp": float(new_promo.budget_dpp) if new_promo.budget_dpp else None,
+        }
+    }), 201
+
+
+@promo_bp.route("/master/<uuid:promo_id>", methods=["PATCH"])
+@require_auth
+@require_permission("promo.create")
+def update_master(promo_id):
+    promo = db.session.get(Promo, promo_id)
+    if not promo:
+        raise NotFound("Master promo tidak ditemukan.")
+
+    if not g.user.is_admin and promo.division_id != g.user.last_division_id:
+        raise Forbidden("Anda tidak memiliki akses ke divisi promo ini.")
+
+    payload = request.get_json() or {}
+    if "nama_promo" in payload:
+        promo.nama_promo = payload["nama_promo"].strip() or "-"
+    if "jenis_promo" in payload:
+        promo.jenis_promo = payload["jenis_promo"]
+    if "periode_type" in payload:
+        promo.periode_type = payload["periode_type"]
+    if "periode_month" in payload:
+        promo.periode_month = payload["periode_month"]
+    if "periode_start" in payload:
+        promo.periode_start = _to_date(payload["periode_start"])
+    if "periode_end" in payload:
+        promo.periode_end = _to_date(payload["periode_end"])
+    if "is_claimable" in payload:
+        promo.is_claimable = bool(payload["is_claimable"])
+    if "budget_gross" in payload:
+        bg = payload["budget_gross"]
+        promo.budget_gross = float(bg) if bg is not None else None
+        if promo.budget_gross and promo.budget_gross > 0:
+            promo.budget_dpp = calculate_dpp(
+                promo.budget_gross, promo.is_ppn_included, float(promo.ppn_rate or 11)
+            )
+
+    PromoService.log_audit("promo", promo.id, "UPDATE", g.user.id, promo.division_id)
+    promo.updated_at = datetime.now(timezone.utc)
+    db.session.commit()
+
+    return jsonify({
+        "message": "Master promo berhasil diperbarui.",
+        "data": {
+            "id": str(promo.id),
+            "kode_promo": promo.kode_promo,
+            "nama_promo": promo.nama_promo,
+            "jenis_promo": promo.jenis_promo,
+            "budget_dpp": float(promo.budget_dpp) if promo.budget_dpp else None,
+        }
+    }), 200
 
 
 @promo_bp.route("/entri/manual", methods=["POST"])
@@ -93,18 +222,23 @@ def submit_manual_entry():
     if not nominal or float(nominal) <= 0:
         raise UnprocessableEntity("Nominal kwitansi tidak boleh 0.")
 
+    submit_now = bool(payload.get("submit_now") or payload.get("status") == "SUBMITTED")
+    initial_status = "SUBMITTED" if submit_now else "DRAFT"
+    submitted_at = datetime.now(timezone.utc) if submit_now else None
+
     new_entri = PromoEntri(
         promo_id=promo_id,
         division_id=division_id,
         outlet_name=payload.get("outlet_name"),
         no_dokumen=payload.get("no_dokumen"),
-        tgl_dokumen=payload.get("tgl_dokumen"),
+        tgl_dokumen=_to_date(payload.get("tgl_dokumen")),
         periode_month=payload.get("periode_month"),
         nominal=nominal,
         is_ppn_included=payload.get("is_ppn_included", True),
         kriteria=payload.get("kriteria", "UMUM"),
         source="MANUAL",
-        status="DRAFT",
+        status=initial_status,
+        submitted_at=submitted_at,
         created_by=g.user.id,
         provenance={"source": "HUMAN", "note": "Input manual tanpa scan"},
     )
@@ -114,14 +248,68 @@ def submit_manual_entry():
     PromoService.log_audit(
         "promo_entri", new_entri.id, "CREATE", g.user.id, division_id
     )
+    if submit_now:
+        PromoService.log_audit(
+            "promo_entri", new_entri.id, "SUBMIT", g.user.id, division_id
+        )
     db.session.commit()
 
     return jsonify(
         {
-            "message": "Entri manual berhasil disimpan.",
-            "data": {"entri_id": str(new_entri.id), "promo_id": str(promo_id)},
+            "message": "Entri manual berhasil diajukan." if submit_now else "Entri manual berhasil disimpan sebagai draf.",
+            "data": {"entri_id": str(new_entri.id), "promo_id": str(promo_id), "status": initial_status},
         }
     ), 201
+
+
+@promo_bp.route("/entri/<uuid:entri_id>", methods=["PATCH"])
+@require_auth
+@require_permission("promo.create")
+def update_entri(entri_id):
+    entri = _get_entri(entri_id)
+    if entri.created_by != g.user.id and not g.user.is_admin:
+        raise Forbidden("Hanya pembuat entri atau admin yang dapat mengubah entri ini.")
+
+    if entri.status not in ["DRAFT", "REJECTED"]:
+        raise BadRequest(f"Entri berstatus {entri.status} tidak dapat diubah.")
+
+    payload = request.get_json() or {}
+
+    if "nominal" in payload:
+        nom = payload["nominal"]
+        if nom is not None and float(nom) > 0:
+            entri.nominal = float(nom)
+        else:
+            raise UnprocessableEntity("Nominal harus lebih dari 0.")
+
+    if "outlet_name" in payload:
+        entri.outlet_name = payload["outlet_name"]
+    if "no_dokumen" in payload:
+        entri.no_dokumen = payload["no_dokumen"]
+    if "tgl_dokumen" in payload:
+        entri.tgl_dokumen = _to_date(payload["tgl_dokumen"]) if payload["tgl_dokumen"] else None
+    if "periode_month" in payload:
+        entri.periode_month = payload["periode_month"]
+    if "is_ppn_included" in payload:
+        entri.is_ppn_included = bool(payload["is_ppn_included"])
+    if "kriteria" in payload:
+        entri.kriteria = payload["kriteria"]
+
+    submit_now = bool(payload.get("submit_now") or payload.get("status") == "SUBMITTED")
+    if submit_now:
+        entri.status = "SUBMITTED"
+        entri.submitted_at = datetime.now(timezone.utc)
+        PromoService.log_audit("promo_entri", entri.id, "SUBMIT", g.user.id, entri.division_id)
+    else:
+        PromoService.log_audit("promo_entri", entri.id, "UPDATE", g.user.id, entri.division_id)
+
+    entri.updated_at = datetime.now(timezone.utc)
+    db.session.commit()
+
+    return jsonify({
+        "message": "Entri berhasil diajukan ulang." if submit_now else "Entri berhasil diperbarui.",
+        "data": {"id": str(entri.id), "status": entri.status}
+    }), 200
 
 
 @promo_bp.route("/entri/<uuid:entri_id>/submit", methods=["POST"])
@@ -401,6 +589,7 @@ def get_entri_detail(entri_id):
                 "no_dokumen": entri.no_dokumen,
                 "tgl_dokumen": entri.tgl_dokumen.isoformat() if entri.tgl_dokumen else None,
                 "nominal": float(entri.nominal),
+                "is_ppn_included": entri.is_ppn_included,
                 "kriteria": entri.kriteria,
                 "status": entri.status,
                 "source": entri.source,
@@ -410,6 +599,7 @@ def get_entri_detail(entri_id):
                 "provenance": entri.provenance or {},
                 "created_at": entri.created_at.isoformat(),
                 "created_by": actor_labels.get(entri.created_by),
+                "created_by_id": str(entri.created_by) if entri.created_by else None,
                 "submitted_at": (
                     entri.submitted_at.isoformat() if entri.submitted_at else None
                 ),
