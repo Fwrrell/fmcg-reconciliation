@@ -69,14 +69,14 @@ export const SettleModal: React.FC<SettleModalProps> = ({
     <AnimatePresence>
       {open && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 overflow-y-auto"
           aria-labelledby={title ? titleId : undefined}
           role="dialog"
           aria-modal="true"
         >
           {/* Backdrop fades in softly */}
           <motion.div
-            className="absolute inset-0 bg-black/50 backdrop-blur-md"
+            className="fixed inset-0 bg-black/50 backdrop-blur-md"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -94,53 +94,55 @@ export const SettleModal: React.FC<SettleModalProps> = ({
             }}
             exit={{ opacity: 0, scale: 0.96, y: 4 }}
             transition={{
-              duration: 0.42,
+              duration: 0.35,
               ease: [0.16, 1, 0.3, 1],
             }}
             className={cn(
-              'relative w-full rounded-2xl border border-[var(--border)] bg-[var(--surface)] text-[var(--text-primary)] p-6 sm:p-8 focus:outline-none',
+              'relative z-10 w-full max-h-[88vh] flex flex-col rounded-2xl border border-[var(--border)] bg-[var(--surface)] text-[var(--text-primary)] focus:outline-none my-auto overflow-hidden shadow-2xl',
               sizeMap[size],
               className
             )}
           >
-            {!hideCloseButton && (
-              <button
-                type="button"
-                aria-label="Close"
-                onClick={onClose}
-                className="absolute top-3.5 right-3.5 p-1.5 rounded-md text-[var(--text-subtle)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-raised)] transition-colors focus-ring cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
+            {/* Header (pinned at top) */}
+            {(title || description || !hideCloseButton) && (
+              <div className="shrink-0 px-6 pt-5 pb-4 border-b border-[var(--border)]/80 relative pr-12">
+                {title && (
+                  <h2
+                    id={titleId}
+                    className="text-base sm:text-lg font-semibold tracking-tight text-[var(--text-primary)]"
+                  >
+                    {title}
+                  </h2>
+                )}
+                {description && (
+                  <p className="text-xs sm:text-sm text-[var(--text-secondary)] mt-1 leading-relaxed">
+                    {description}
+                  </p>
+                )}
+                {!hideCloseButton && (
+                  <button
+                    type="button"
+                    aria-label="Close"
+                    onClick={onClose}
+                    className="absolute top-4 right-4 p-1.5 rounded-lg text-[var(--text-subtle)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-raised)] transition-colors focus-ring cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
             )}
 
-            {/* Inner content does its own tiny scale/settle — a layer deeper than the panel */}
-            <motion.div
-              initial={{ opacity: 0, scale: 0.98, y: 4 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.99, y: 2 }}
-              transition={{
-                duration: 0.4,
-                ease: [0.16, 1, 0.3, 1],
-                delay: 0.05,
-              }}
-            >
-              {title && (
-                <h2
-                  id={titleId}
-                  className="text-lg sm:text-xl font-semibold tracking-tight text-[var(--text-primary)] pr-8"
-                >
-                  {title}
-                </h2>
-              )}
-              {description && (
-                <p className="text-sm text-[var(--text-secondary)] mt-1.5 leading-relaxed">{description}</p>
-              )}
+            {/* Scrollable Body */}
+            <div className="flex-1 overflow-y-auto min-h-0 px-6 py-4 overscroll-contain">
+              {children}
+            </div>
 
-              {children && <div className="mt-5">{children}</div>}
-
-              {footer && <div className="mt-6 flex justify-end gap-2">{footer}</div>}
-            </motion.div>
+            {/* Footer (pinned at bottom) */}
+            {footer && (
+              <div className="shrink-0 px-6 py-3.5 border-t border-[var(--border)]/80 bg-[var(--surface-raised)]/30 flex justify-end items-center gap-2">
+                {footer}
+              </div>
+            )}
           </motion.div>
         </div>
       )}

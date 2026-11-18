@@ -1,25 +1,27 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { Check, Copy, KeyRound, Pencil, RefreshCw, Search, UserPlus, X } from "lucide-react";
+import { Link } from "react-router-dom";
+import { Check, Copy, KeyRound, Pencil, RefreshCw, Search, UserPlus } from "lucide-react";
 import { PageHeader } from "@/components/common/PageHeader";
 import { StatusBadge } from "@/components/common/StatusBadge";
 import { EmptyState } from "@/components/common/EmptyState";
 import { DataTable, type DataTableColumn } from "@/components/easyui/data-table";
 import { Skeleton } from "@/components/easyui/skeleton";
+import { SettleModal } from "@/components/easyui/settle-modal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/form";
 import { CreateUserModal } from "@/components/users/CreateUserModal";
+import { EditUserModal } from "@/components/users/EditUserModal";
 import { ROLE_LABEL } from "@/lib/permissions";
 import { listUsers, resetUserPassword, type PlatformUser, type ResetPasswordResponse } from "@/services/admin";
 
 export default function PlatformUsersPage() {
-  const navigate = useNavigate();
   const [users, setUsers] = useState<PlatformUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [keyword, setKeyword] = useState("");
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [editingUser, setEditingUser] = useState<PlatformUser | null>(null);
 
   // Reset password modal state
   const [resetData, setResetData] = useState<{ user: PlatformUser; result: ResetPasswordResponse } | null>(null);
@@ -156,31 +158,40 @@ export default function PlatformUsersPage() {
               size="sm"
               onClick={(e) => {
                 e.stopPropagation();
-                navigate(`/platform/pengguna/${r.id}`);
+                setEditingUser(r);
               }}
               leftIcon={<Pencil className="size-3 text-neutral-500" />}
             >
               Edit
             </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              title="Reset Password Pengguna"
-              disabled={resetBusy}
-              onClick={(e) => {
-                e.stopPropagation();
-                void handleTriggerReset(r);
-              }}
-              leftIcon={<KeyRound className="size-3 text-neutral-500" />}
-            >
-              Reset
-            </Button>
+            {r.is_admin ? (
+              <span
+                className="text-[11px] font-medium text-neutral-400 px-2 py-1"
+                title="Akun Superadmin (owner/developer) tidak dapat di-reset oleh admin."
+              >
+                Superadmin
+              </span>
+            ) : (
+              <Button
+                variant="ghost"
+                size="sm"
+                title="Reset Password Pengguna"
+                disabled={resetBusy}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void handleTriggerReset(r);
+                }}
+                leftIcon={<KeyRound className="size-3 text-neutral-500" />}
+              >
+                Reset
+              </Button>
+            )}
           </div>
         ),
-        width: "150px",
+        width: "160px",
       },
     ],
-    [navigate, resetBusy]
+    [resetBusy]
   );
 
   return (
@@ -257,30 +268,23 @@ export default function PlatformUsersPage() {
 
       {/* Reset Password Modal */}
       {resetData && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs"
+        <SettleModal
+          open={Boolean(resetData)}
+          onClose={() => setResetData(null)}
+          size="sm"
+          title="Tautan Reset Kata Sandi Dibuat"
+          description={`Seluruh sesi aktif untuk ${resetData.user.full_name} telah dicabut. Tautan ini berlaku selama 30 menit.`}
+          footer={
+            <Button variant="ghost" size="sm" onClick={() => setResetData(null)}>
+              Tutup
+            </Button>
+          }
         >
-          <div className="relative w-full max-w-md rounded-2xl bg-white p-6 border border-neutral-200 dark:border-neutral-800 dark:bg-neutral-900">
-            <div className="flex items-center justify-between pb-3 border-b border-neutral-100 dark:border-neutral-800">
-              <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-                Tautan Reset Kata Sandi Dibuat
-              </h3>
-              <button
-                type="button"
-                onClick={() => setResetData(null)}
-                className="text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200"
-              >
-                <X className="size-4" />
-              </button>
-            </div>
-            <p className="mt-3 text-xs text-neutral-600 dark:text-neutral-400 leading-relaxed">
-              Seluruh sesi aktif untuk <strong className="text-neutral-900 dark:text-neutral-100">{resetData.user.full_name}</strong> telah dicabut.
-              Tautan berikut berlaku selama <strong>30 menit</strong>. Salin dan kirimkan tautan ini kepada pengguna untuk
-              mengatur kata sandi baru secara mandiri:
+          <div className="space-y-3 pt-1">
+            <p className="text-xs text-neutral-600 dark:text-neutral-400 leading-relaxed">
+              Salin dan kirimkan tautan ini kepada pengguna untuk mengatur kata sandi baru secara mandiri:
             </p>
-            <div className="mt-3 flex items-center gap-2">
+            <div className="flex items-center gap-2">
               <input
                 type="text"
                 readOnly
@@ -297,23 +301,22 @@ export default function PlatformUsersPage() {
                 {resetCopied ? "Tersalin" : "Salin"}
               </Button>
             </div>
-            <div className="mt-5 flex justify-end">
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setResetData(null)}
-              >
-                Tutup
-              </Button>
-            </div>
           </div>
-        </div>
+        </SettleModal>
       )}
 
       {/* Create User Modal */}
       <CreateUserModal
         open={isCreateModalOpen}
         onClose={() => setIsCreateModalOpen(false)}
+        onSuccess={() => void loadData()}
+      />
+
+      {/* Edit User Modal */}
+      <EditUserModal
+        open={Boolean(editingUser)}
+        user={editingUser}
+        onClose={() => setEditingUser(null)}
         onSuccess={() => void loadData()}
       />
     </div>

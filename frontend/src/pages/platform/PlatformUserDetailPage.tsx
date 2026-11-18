@@ -235,15 +235,17 @@ export default function PlatformUserDetailPage() {
               <UserCog className="size-4" />
               {user?.status === "ACTIVE" ? "Tangguhkan (Suspend)" : "Aktifkan Akun"}
             </button>
-            <button
-              type="button"
-              onClick={() => void handleTriggerResetPassword()}
-              disabled={busy}
-              className={BTN_SECONDARY}
-            >
-              <KeyRound className="size-4" />
-              Reset Kata Sandi
-            </button>
+            {!user?.is_admin && (
+              <button
+                type="button"
+                onClick={() => void handleTriggerResetPassword()}
+                disabled={busy}
+                className={BTN_SECONDARY}
+              >
+                <KeyRound className="size-4" />
+                Reset Kata Sandi
+              </button>
+            )}
           </div>
         }
       />

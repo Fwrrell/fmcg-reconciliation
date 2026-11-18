@@ -5,6 +5,7 @@ import { createUser, listAllDivisions, type DivisionItem } from "@/services/admi
 import { useAuthStore } from "@/store/useAuthStore";
 import { ROLE_OPTIONS } from "@/lib/permissions";
 import { Button } from "@/components/ui/button";
+import { DivisionRolePicker, type DivisionAssignment } from "./DivisionRolePicker";
 
 export interface CreateUserModalProps {
   open: boolean;
@@ -27,7 +28,7 @@ export function CreateUserModal({
   const [username, setUsername] = useState("");
   const [usernameManual, setUsernameManual] = useState(false);
   const [role, setRole] = useState<"STAFF" | "ADMIN" | "SUPERADMIN">("STAFF");
-  const [selectedDivisionIds, setSelectedDivisionIds] = useState<string[]>([]);
+  const [assignments, setAssignments] = useState<DivisionAssignment[]>([]);
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -45,17 +46,24 @@ export function CreateUserModal({
       .then((res) => {
         if (active && res && res.length > 0) {
           setDivisions(res);
-          if (selectedDivisionIds.length === 0) {
-            setSelectedDivisionIds(defaultDivisionId ? [defaultDivisionId] : [res[0].id]);
+          if (assignments.length === 0) {
+            const initialId = defaultDivisionId || res[0].id;
+            setAssignments([{ division_id: initialId, role: "STAFF" }]);
           }
         }
       })
       .catch(() => {
         if (active && authDivisions.length > 0) {
-          const mapped = authDivisions.map((d) => ({ ...d, principal: d.code, sort_order: 1, is_active: true }));
+          const mapped = authDivisions.map((d) => ({
+            ...d,
+            principal: d.code,
+            sort_order: 1,
+            is_active: true,
+          }));
           setDivisions(mapped);
-          if (selectedDivisionIds.length === 0) {
-            setSelectedDivisionIds(defaultDivisionId ? [defaultDivisionId] : [authDivisions[0].id]);
+          if (assignments.length === 0) {
+            const initialId = defaultDivisionId || authDivisions[0].id;
+            setAssignments([{ division_id: initialId, role: "STAFF" }]);
           }
         }
       });
@@ -63,7 +71,7 @@ export function CreateUserModal({
     return () => {
       active = false;
     };
-  }, [open, defaultDivisionId, authDivisions, selectedDivisionIds.length]);
+  }, [open, defaultDivisionId, authDivisions, assignments.length]);
 
   const handleEmailChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = e.target.value;
@@ -83,27 +91,13 @@ export function CreateUserModal({
     }
   };
 
-  const toggleDivision = (id: string) => {
-    setSelectedDivisionIds((prev) =>
-      prev.includes(id) ? prev.filter((d) => d !== id) : [...prev, id]
-    );
-  };
-
-  const selectAllDivisions = () => {
-    if (selectedDivisionIds.length === divisions.length) {
-      setSelectedDivisionIds([]);
-    } else {
-      setSelectedDivisionIds(divisions.map((d) => d.id));
-    }
-  };
-
   const resetForm = () => {
     setFullName("");
     setEmail("");
     setUsername("");
     setUsernameManual(false);
     setRole("STAFF");
-    setSelectedDivisionIds(defaultDivisionId ? [defaultDivisionId] : []);
+    setAssignments(defaultDivisionId ? [{ division_id: defaultDivisionId, role: "STAFF" }] : []);
     setError(null);
     setInviteUrl(null);
     setCreatedName("");
@@ -118,8 +112,8 @@ export function CreateUserModal({
     onClose();
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     if (!fullName.trim()) {
       setError("Nama lengkap wajib diisi.");
       return;
@@ -132,7 +126,7 @@ export function CreateUserModal({
       setError("Username login wajib diisi.");
       return;
     }
-    if (role !== "SUPERADMIN" && selectedDivisionIds.length === 0) {
+    if (role !== "SUPERADMIN" && assignments.length === 0) {
       setError("Pilih minimal satu divisi penempatan.");
       return;
     }
@@ -147,10 +141,10 @@ export function CreateUserModal({
         email: email.trim(),
         username: username.trim(),
         role,
-        division_id: isSuper ? undefined : selectedDivisionIds[0],
+        division_id: isSuper ? undefined : assignments[0]?.division_id,
         divisions: isSuper
           ? undefined
-          : selectedDivisionIds.map((divId) => ({ division_id: divId, role })),
+          : assignments.map((a) => ({ division_id: a.division_id, role: a.role })),
         is_admin: isSuper,
       });
 
@@ -177,7 +171,7 @@ export function CreateUserModal({
       setCopied(true);
       setTimeout(() => setCopied(false), 2500);
     } catch {
-      // clipboard fallback
+      // fallback
     }
   };
 
@@ -192,11 +186,66 @@ export function CreateUserModal({
           ? "Akun pengguna telah dibuat dengan status INVITED. Salin tautan aktivasi mandiri di bawah."
           : "Lengkapi data pengguna. Kata sandi akan dibuat mandiri oleh pengguna melalui tautan undangan 72 jam."
       }
+      footer={
+        inviteUrl ? (
+          <div className="flex w-full items-center justify-between">
+            <a
+              href={inviteUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 text-xs text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-200"
+            >
+              <ExternalLink className="size-3" />
+              Buka Aktivasi
+            </a>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              onClick={() => {
+                onSuccess?.();
+                resetForm();
+                onClose();
+              }}
+            >
+              Selesai
+            </Button>
+          </div>
+        ) : (
+          <div className="flex w-full items-center justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={submitting}
+              onClick={handleClose}
+            >
+              Batal
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              disabled={submitting}
+              onClick={() => void handleSubmit()}
+              leftIcon={
+                submitting ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <UserPlus className="size-3.5" />
+                )
+              }
+            >
+              {submitting ? "Menyimpan..." : "Buat Pengguna"}
+            </Button>
+          </div>
+        )
+      }
     >
       {inviteUrl ? (
         <div className="space-y-4 pt-1">
           <div className="flex items-center gap-3 text-emerald-600 dark:text-emerald-400">
-            <CheckCircle2 className="size-6" />
+            <CheckCircle2 className="size-6 shrink-0" />
             <span className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
               Pengguna Berhasil Ditambahkan
             </span>
@@ -230,41 +279,13 @@ export function CreateUserModal({
               </Button>
             </div>
           </div>
-
-          <div className="mt-5 flex items-center justify-between border-t border-neutral-100 dark:border-neutral-800 pt-4">
-            <a
-              href={inviteUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 text-xs text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-200"
-            >
-              <ExternalLink className="size-3" />
-              Buka Halaman Aktivasi
-            </a>
-            <div className="flex items-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  onSuccess?.();
-                  resetForm();
-                }}
-                leftIcon={<UserPlus className="size-3.5" />}
-              >
-                Tambah Lain
-              </Button>
-              <Button variant="primary" size="sm" onClick={handleClose}>
-                Selesai
-              </Button>
-            </div>
-          </div>
         </div>
       ) : (
-        <form onSubmit={handleSubmit} className="space-y-3.5 pt-1">
+        <form onSubmit={handleSubmit} className="space-y-4 pt-1">
           {error && (
             <div
               role="alert"
-              className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300"
+              className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
             >
               {error}
             </div>
@@ -272,69 +293,74 @@ export function CreateUserModal({
 
           {/* 1. Nama Lengkap */}
           <div>
-            <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">
-              Nama Lengkap *
+            <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300 mb-1.5">
+              Nama Lengkap <span className="text-red-500">*</span>
             </label>
             <input
               type="text"
+              required
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
               placeholder="contoh: Rahmat Hidayat"
-              required
-              autoComplete="name"
-              className="h-9 w-full rounded-lg border border-neutral-300 bg-white px-3 text-xs text-neutral-900 outline-none focus:border-primary focus:ring-1 focus:ring-primary dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+              className="h-9 w-full rounded-lg border border-neutral-200 bg-white px-3 text-xs text-neutral-900 outline-none transition-colors placeholder:text-neutral-400 focus:border-neutral-900 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:border-neutral-100"
             />
           </div>
 
           {/* 2. Email */}
           <div>
-            <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">
-              Email *
+            <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300 mb-1.5">
+              Email <span className="text-red-500">*</span>
             </label>
             <input
               type="email"
+              required
               value={email}
               onChange={handleEmailChange}
               placeholder="rahmat@perusahaan.co.id"
-              required
-              autoComplete="email"
-              className="h-9 w-full rounded-lg border border-neutral-300 bg-white px-3 text-xs text-neutral-900 outline-none focus:border-primary focus:ring-1 focus:ring-primary dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+              className="h-9 w-full rounded-lg border border-neutral-200 bg-white px-3 text-xs text-neutral-900 outline-none transition-colors placeholder:text-neutral-400 focus:border-neutral-900 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:border-neutral-100"
             />
           </div>
 
-          {/* 3. Username (Generated dari Email, Tetap Editable) */}
+          {/* 3. Username Login (Auto Generated) */}
           <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300">
-                Username Login *
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                Username Login <span className="text-red-500">*</span>
               </label>
-              <span className="text-[11px] text-neutral-400">
-                {usernameManual ? "Disesuaikan manual" : "Otomatis dari email"}
-              </span>
+              {!usernameManual && username && (
+                <span className="text-[11px] text-neutral-400">Otomatis dari email</span>
+              )}
             </div>
             <input
               type="text"
+              required
               value={username}
               onChange={handleUsernameChange}
               placeholder="rahmat.hidayat"
-              required
-              autoComplete="username"
-              className="h-9 w-full rounded-lg border border-neutral-300 bg-white px-3 font-mono text-xs text-neutral-900 outline-none focus:border-primary focus:ring-1 focus:ring-primary dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+              className="h-9 w-full rounded-lg border border-neutral-200 bg-white px-3 font-mono text-xs text-neutral-900 outline-none transition-colors placeholder:text-neutral-400 focus:border-neutral-900 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:border-neutral-100"
             />
-            <p className="mt-1 text-[11px] text-neutral-400">
+            <p className="mt-1 text-[11px] text-neutral-400 leading-normal">
               Digunakan saat login. Diisi otomatis dari awalan email namun tetap dapat diubah.
             </p>
           </div>
 
-          {/* 4. Peran (Strictly 3 options: Staff, Admin, Superadmin) */}
+          {/* 4. Peran (Role Default) */}
           <div>
-            <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1">
-              Peran (Role) *
+            <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300 mb-1.5">
+              Peran Utama <span className="text-red-500">*</span>
             </label>
             <select
               value={role}
-              onChange={(e) => setRole(e.target.value as "STAFF" | "ADMIN" | "SUPERADMIN")}
-              className="h-9 w-full rounded-lg border border-neutral-300 bg-white px-3 text-xs text-neutral-900 outline-none focus:border-primary focus:ring-1 focus:ring-primary dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+              onChange={(e) => {
+                const nextRole = e.target.value as "STAFF" | "ADMIN" | "SUPERADMIN";
+                setRole(nextRole);
+                if (nextRole !== "SUPERADMIN") {
+                  setAssignments((prev) =>
+                    prev.map((a) => ({ ...a, role: nextRole }))
+                  );
+                }
+              }}
+              className="h-9 w-full rounded-lg border border-neutral-200 bg-white px-3 text-xs text-neutral-900 outline-none transition-colors focus:border-neutral-900 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:border-neutral-100"
             >
               {ROLE_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -342,81 +368,28 @@ export function CreateUserModal({
                 </option>
               ))}
             </select>
-            <p className="mt-1 text-[11px] text-neutral-400">
+            <p className="mt-1 text-[11px] text-neutral-400 leading-normal">
               {role === "STAFF" && "Staff: dapat membuat entri promo dan melihat laporan divisi."}
-              {role === "ADMIN" && "Admin: persetujuan entri promo (approver) dan kelola tim divisi."}
-              {role === "SUPERADMIN" && "Superadmin: akses platform penuh seluruh divisi dan konfigurasi sistem."}
+              {role === "ADMIN" && "Admin: dapat menyetujui klaim, mengelola anggota tim, dan konfigurasi divisi."}
+              {role === "SUPERADMIN" && "Superadmin: pemilik/pengembang platform dengan akses penuh lintas divisi."}
             </p>
           </div>
 
-          {/* 5. Divisi Penempatan (Multi-selection checklist) */}
-          {role !== "SUPERADMIN" ? (
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="block text-xs font-medium text-neutral-700 dark:text-neutral-300">
-                  Divisi Penempatan * ({selectedDivisionIds.length} dipilih)
-                </label>
-                <button
-                  type="button"
-                  onClick={selectAllDivisions}
-                  className="text-[11px] font-medium text-primary hover:underline"
-                >
-                  {selectedDivisionIds.length === divisions.length ? "Batal Pilih Semua" : "Pilih Semua"}
-                </button>
-              </div>
-
-              <div className="max-h-44 overflow-y-auto rounded-lg border border-neutral-200 bg-neutral-50/50 p-2 space-y-1 dark:border-neutral-800 dark:bg-neutral-950/40">
-                {divisions.map((d) => {
-                  const isChecked = selectedDivisionIds.includes(d.id);
-                  return (
-                    <label
-                      key={d.id}
-                      className={`flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-xs transition-colors cursor-pointer select-none ${
-                        isChecked
-                          ? "bg-white text-neutral-900 border border-neutral-200/80 shadow-xs dark:bg-neutral-900 dark:text-neutral-100 dark:border-neutral-700"
-                          : "text-neutral-600 hover:bg-neutral-100/60 dark:text-neutral-400 dark:hover:bg-neutral-800/40"
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={isChecked}
-                        onChange={() => toggleDivision(d.id)}
-                        className="size-4 rounded border-neutral-300 text-primary focus:ring-primary dark:border-neutral-700"
-                      />
-                      <span className="font-medium">{d.label}</span>
-                      <span className="font-mono text-[11px] text-neutral-400">({d.code})</span>
-                    </label>
-                  );
-                })}
-              </div>
-              <p className="mt-1 text-[11px] text-neutral-400">
-                Pilih satu atau beberapa divisi di mana pengguna ini akan ditugaskan.
-              </p>
+          {/* 5. Divisi Penempatan (Searchable Component) */}
+          {role === "SUPERADMIN" ? (
+            <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-xs text-neutral-600 dark:border-neutral-800 dark:bg-neutral-900/50 dark:text-neutral-400">
+              <span className="font-semibold text-neutral-900 dark:text-neutral-100">Akses Global:</span> Pengguna Superadmin otomatis memiliki akses ke semua divisi operasional.
             </div>
           ) : (
-            <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-900/50">
-              <p className="text-xs font-medium text-neutral-800 dark:text-neutral-200">
-                Akses Platform Superadmin
-              </p>
-              <p className="mt-0.5 text-[11px] text-neutral-500">
-                Superadmin secara otomatis memiliki hak akses penuh ke seluruh divisi dan konfigurasi sistem.
-              </p>
+            <div className="border-t border-neutral-100 pt-3 dark:border-neutral-800/80">
+              <DivisionRolePicker
+                divisions={divisions}
+                assignments={assignments}
+                onChange={setAssignments}
+                defaultRole={role}
+              />
             </div>
           )}
-
-          <div className="mt-5 flex items-center justify-end gap-2 border-t border-neutral-100 dark:border-neutral-800 pt-4">
-            <Button type="button" variant="ghost" onClick={handleClose}>
-              Batal
-            </Button>
-            <Button
-              type="submit"
-              variant="primary"
-              disabled={submitting}
-              leftIcon={submitting ? <Loader2 className="size-4 animate-spin" /> : <UserPlus className="size-4" />}
-            >
-              {submitting ? "Memproses…" : "Buat Pengguna"}
-            </Button>
-          </div>
         </form>
       )}
     </SettleModal>
