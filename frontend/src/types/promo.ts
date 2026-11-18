@@ -115,7 +115,11 @@ export interface MasterPromo {
   nama_promo: string;
   jenis_promo: PromoType;
   periode_type: string;
+  periode_month?: string | null;
+  periode_start?: string | null;
+  periode_end?: string | null;
   budget_dpp: number | null;
+  budget_soft?: number | null;
 }
 
 export interface PromoDraft extends PromoFormValues {

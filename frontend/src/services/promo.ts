@@ -120,6 +120,8 @@ export interface ManualEntryPayload {
   no_dokumen?: string | null;
   kriteria?: string | null;
   is_ppn_included?: boolean;
+  tgl_dokumen?: string | null;
+  submit_now?: boolean;
 }
 
 export async function createManualEntry(
@@ -231,6 +233,8 @@ export interface PromoEntryAuditRow {
 }
 
 export interface PromoEntryDetail extends PromoEntryRow {
+  is_ppn_included?: boolean;
+  created_by_id?: string | null;
   kriteria: string | null;
   confidence_min: number | null;
   provenance: Record<string, unknown>;
@@ -250,4 +254,204 @@ export interface PromoEntryDetail extends PromoEntryRow {
 export async function getPromoEntryDetail(entriId: string): Promise<PromoEntryDetail> {
   const response = await api.get(`/promo/entri/${entriId}`);
   return response.data.data as PromoEntryDetail;
+}
+
+export async function submitPromoEntry(entriId: string): Promise<void> {
+  await api.post(`/promo/entri/${entriId}/submit`);
+}
+
+export async function updatePromoEntry(
+  entriId: string,
+  payload: {
+    nominal?: number;
+    outlet_name?: string | null;
+    no_dokumen?: string | null;
+    tgl_dokumen?: string | null;
+    periode_month?: string | null;
+    is_ppn_included?: boolean;
+    kriteria?: string | null;
+    submit_now?: boolean;
+  },
+): Promise<{ id: string; status: string }> {
+  const response = await api.patch(`/promo/entri/${entriId}`, payload);
+  return response.data.data;
+}
+
+export interface MasterPromoPayload {
+  division_id: string;
+  kode_promo: string;
+  nama_promo: string;
+  jenis_promo: string;
+  periode_type?: string;
+  periode_month?: string | null;
+  periode_start?: string | null;
+  periode_end?: string | null;
+  budget_gross?: number | null;
+  budget_dpp?: number | null;
+  budget_soft?: number | null;
+  is_ppn_included?: boolean;
+}
+
+export async function createMasterPromo(
+  payload: MasterPromoPayload,
+): Promise<MasterPromo> {
+  const response = await api.post("/promo/master", payload);
+  return response.data.data as MasterPromo;
+}
+
+export async function updateMasterPromo(
+  id: string,
+  payload: Partial<MasterPromoPayload>,
+): Promise<MasterPromo> {
+  const response = await api.patch(`/promo/master/${id}`, payload);
+  return response.data.data as MasterPromo;
+}
+
+export interface PromoAuditItem {
+  id: number;
+  ts: string;
+  entity: string;
+  entity_id: string;
+  action: string;
+  field: string | null;
+  old_value: string | null;
+  new_value: string | null;
+  actor: string;
+  division: string;
+  detail: Record<string, unknown>;
+}
+
+export type PromoAuditRow = PromoAuditItem;
+
+export async function getPromoAuditEvents(params?: {
+  page?: number;
+  size?: number;
+  entity?: string;
+  action?: string;
+  division_id?: string;
+}): Promise<{
+  data: PromoAuditItem[];
+  meta: { page: number; size: number; total: number; total_pages: number };
+}> {
+  const response = await api.get("/admin/audit-events/promo", { params });
+  return response.data;
+}
+
+// ============================================================================
+// Shared Import Engine Services
+// ============================================================================
+
+export interface ImportBatchItem {
+  id: string;
+  file_type: string;
+  filename: string;
+  status: string;
+  total_rows: number;
+  created_at: string;
+  posted_at: string | null;
+  summary: Record<string, unknown> | null;
+}
+
+export type ImportBatchRow = ImportBatchItem;
+
+export interface ImportBatchDetail extends ImportBatchItem {
+  division_id: string;
+  file_hash: string;
+  valid_rows: number;
+  warning_rows: number;
+  error_rows: number;
+}
+
+export interface ImportRowItem {
+  id: string;
+  row_index: number;
+  raw_data: Record<string, unknown>;
+  parsed_data: Record<string, unknown>;
+  validation_status: "VALID" | "WARNING" | "ERROR" | "IGNORED";
+  validation_message: string | null;
+  is_ignored: boolean;
+  resolved_promo_id: string | null;
+}
+
+export type ImportItemRow = ImportRowItem;
+
+export async function uploadImportFile(
+  fileOrDivisionId: File | string,
+  profileOrFile: string | File,
+  divisionIdOrProfile?: string,
+): Promise<{ batch_id: string; file_type: string; filename: string; total_rows: number }> {
+  let file: File;
+  let divisionId: string;
+  let fileType: string | undefined;
+
+  if (fileOrDivisionId instanceof File) {
+    file = fileOrDivisionId;
+    fileType = typeof profileOrFile === "string" ? profileOrFile : undefined;
+    divisionId = divisionIdOrProfile || "";
+  } else {
+    divisionId = fileOrDivisionId;
+    file = profileOrFile as File;
+    fileType = divisionIdOrProfile;
+  }
+
+  const form = new FormData();
+  form.append("file", file);
+  form.append("division_id", divisionId);
+  if (fileType) form.append("file_type", fileType);
+
+  const response = await api.post("/imports", form);
+  return response.data.data;
+}
+
+export async function listImportBatches(
+  divisionId: string,
+): Promise<ImportBatchItem[]> {
+  const response = await api.get("/imports", {
+    params: { division_id: divisionId },
+  });
+  return response.data.data as ImportBatchItem[];
+}
+
+export async function getImportBatch(
+  batchId: string,
+): Promise<ImportBatchDetail> {
+  const response = await api.get(`/imports/${batchId}`);
+  return response.data.data as ImportBatchDetail;
+}
+
+export async function listImportBatchRows(
+  batchId: string,
+  page = 1,
+  size = 50,
+): Promise<{
+  data: ImportRowItem[];
+  meta: { page: number; size: number; total: number; total_pages: number };
+}> {
+  const response = await api.get(`/imports/${batchId}/rows`, {
+    params: { page, size },
+  });
+  return response.data;
+}
+
+export async function updateImportRow(
+  batchId: string,
+  rowId: string,
+  payload: { is_ignored?: boolean; parsed_data?: Record<string, unknown> },
+): Promise<{ id: string; is_ignored: boolean; validation_status: string }> {
+  const response = await api.patch(`/imports/${batchId}/rows/${rowId}`, payload);
+  return response.data.data;
+}
+
+export async function postImportBatch(
+  batchId: string,
+): Promise<{ batch_id: string; status: string; created_promos: number; created_entries: number }> {
+  const response = await api.post(`/imports/${batchId}/post`);
+  return response.data.data;
+}
+
+export async function cancelImportBatch(
+  batchId: string,
+): Promise<{ batch_id: string; status: string }> {
+  const response = await api.post(`/imports/${batchId}/cancel`);
+  return response.data.data;
 }

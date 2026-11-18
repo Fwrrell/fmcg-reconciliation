@@ -54,7 +54,7 @@ export function ManualEntryPanel({ divisionId, onSaved }: ManualEntryPanelProps)
     setNotice(null);
   };
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (submitNow = false) => {
     setAttempted(true);
     setNotice(null);
 
@@ -86,14 +86,18 @@ export function ManualEntryPanel({ divisionId, onSaved }: ManualEntryPanelProps)
         no_dokumen: values.noDokumen.trim() || null,
         kriteria: values.criteria.trim() || null,
         is_ppn_included: values.useTax,
+        submit_now: submitNow,
       });
 
       setSubmitted(true);
+      const msg = submitNow
+        ? "Entri manual berhasil diajukan ke antrean approval validator."
+        : "Entri manual berhasil disimpan sebagai draf.";
       setNotice({
         tone: "success",
-        message: "Entri manual tersimpan dan masuk ke monitoring.",
+        message: msg,
       });
-      onSaved("Entri manual tersimpan dan masuk ke monitoring.");
+      onSaved(msg);
     } catch (error) {
       setNotice({ tone: "warning", message: getApiErrorMessage(error) });
     } finally {
@@ -178,10 +182,20 @@ export function ManualEntryPanel({ divisionId, onSaved }: ManualEntryPanelProps)
                   Reset
                 </Button>
                 <Button
-                  type="submit"
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={submitting}
+                  onClick={() => void handleSubmit(false)}
+                >
+                  Simpan Draf
+                </Button>
+                <Button
+                  type="button"
                   size="sm"
                   variant="primary"
                   disabled={submitting}
+                  onClick={() => void handleSubmit(true)}
                   leftIcon={
                     submitting ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -190,7 +204,7 @@ export function ManualEntryPanel({ divisionId, onSaved }: ManualEntryPanelProps)
                     )
                   }
                 >
-                  {submitting ? "Menyimpan…" : "Simpan Entri"}
+                  {submitting ? "Memproses…" : "Ajukan Sekarang"}
                 </Button>
               </>
             )}
