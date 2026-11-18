@@ -40,6 +40,36 @@ interface ScanSinglePanelProps {
   onSubmit: () => void;
 }
 
+/** Same silhouette as the loaded form, so the panel does not jump when it lands. */
+function ScanningSkeleton() {
+  return (
+    <div
+      className="grid gap-4 lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)]"
+      role="status"
+      aria-live="polite"
+    >
+      <div className="rounded-xl bg-ink-2 p-3">
+        <div className="h-4 w-40 animate-pulse rounded-sm bg-ink-4" />
+        <div className="mt-3 h-90 animate-pulse rounded-lg bg-ink-3" />
+      </div>
+      <div className="rounded-xl border border-line bg-panel p-4">
+        <p className="flex items-center gap-2 text-xs text-ink-11">
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          Membaca dokumen, biasanya 3–10 detik.
+        </p>
+        <div className="mt-4 space-y-3">
+          {[0, 1, 2, 3].map((row) => (
+            <div key={row} className="space-y-1.5">
+              <div className="h-3 w-24 animate-pulse rounded-sm bg-ink-3" />
+              <div className="h-11 animate-pulse rounded-lg bg-ink-2" />
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function ScanSinglePanel({
   draft,
   divisionId,
@@ -59,27 +89,20 @@ export function ScanSinglePanel({
       <div>
         <NoticeBanner notice={notice} />
 
-        <div className="mb-4 flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-white">
-            <ScanLine className="h-5 w-5" />
+        <div className="mb-4 flex items-center gap-3 rounded-xl border border-line bg-panel p-4">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-ink-12 text-ink-1">
+            <ScanLine className="h-4 w-4" />
           </div>
           <div>
-            <p className="text-sm font-semibold text-slate-900">
-              Scan AI · satu dokumen
+            <p className="text-sm text-ink-12">Scan AI · satu dokumen</p>
+            <p className="mt-0.5 text-xs text-ink-11">
+              Hasil scan masuk sebagai draf, bukan langsung ke tabel utama.
             </p>
           </div>
         </div>
 
         {isProcessing ? (
-          <div className="flex flex-col items-center gap-3 rounded-2xl border border-slate-200 bg-white p-10 text-center">
-            <Loader2 className="h-5 w-5 animate-spin text-slate-400" />
-            <p className="text-sm font-medium text-slate-700">
-              Menganalisis dokumen...
-            </p>
-            <p className="text-xs text-slate-500">
-              Biasanya 3–10 detik. Anda boleh menunggu di halaman ini.
-            </p>
-          </div>
+          <ScanningSkeleton />
         ) : (
           <AnimatedFileUpload
             key={uploaderKey}
@@ -95,14 +118,12 @@ export function ScanSinglePanel({
         )}
 
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          <div className="rounded-xl border border-slate-200 bg-white p-3.5">
-            <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500">
-              Format nama file
-            </p>
-            <p className="mt-1.5 font-mono text-xs text-slate-700">
+          <div className="rounded-xl border border-line bg-panel p-3.5">
+            <p className="text-[11px] text-ink-10">Format nama file</p>
+            <p className="mt-1.5 font-mono text-xs text-ink-12">
               &lt;kode&gt; &lt;kriteria&gt;.pdf
             </p>
-            <p className="mt-1 text-[11px] text-slate-500">
+            <p className="mt-1 text-[11px] text-ink-10">
               Contoh: MT20826207 RAFAKSI.pdf
             </p>
           </div>
@@ -119,18 +140,16 @@ export function ScanSinglePanel({
     <div>
       <NoticeBanner notice={notice} />
 
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Button
-            variant="ghost"
-            size="sm"
-            leftIcon={<ArrowLeft className="h-3.5 w-3.5" />}
-            onClick={onReset}
-            disabled={isSubmitting}
-          >
-            Ganti dokumen
-          </Button>
-        </div>
+      <div className="mb-3">
+        <Button
+          variant="ghost"
+          size="sm"
+          leftIcon={<ArrowLeft className="h-3.5 w-3.5" />}
+          onClick={onReset}
+          disabled={isSubmitting}
+        >
+          Ganti dokumen
+        </Button>
       </div>
 
       <CurationSplitView
@@ -141,29 +160,14 @@ export function ScanSinglePanel({
         showErrors={isSubmitting}
       />
 
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
-        <div className="min-w-0">
-          <p className="text-[11px] leading-relaxed text-slate-500">
-            {draft.submitted
-              ? "Entri sudah tersimpan dan masuk ke monitoring."
-              : ready
-                ? "Semua field wajib terisi. Entri siap disimpan."
-                : `Field belum lengkap: ${missingFields.join(", ") || "periksa keyakinan field"}.`}
-          </p>
-          {notice && (
-            <p
-              className={
-                notice.tone === "success"
-                  ? "mt-1 text-[11px] font-medium text-emerald-700"
-                  : notice.tone === "warning"
-                    ? "mt-1 text-[11px] font-medium text-amber-700"
-                    : "mt-1 text-[11px] font-medium text-sky-700"
-              }
-            >
-              {notice.message}
-            </p>
-          )}
-        </div>
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-panel px-4 py-3">
+        <p className="min-w-0 text-[11px] leading-relaxed text-ink-11">
+          {draft.submitted
+            ? "Entri sudah tersimpan dan masuk ke monitoring."
+            : ready
+              ? "Semua field wajib terisi. Entri siap disimpan."
+              : `Field belum lengkap: ${missingFields.join(", ") || "periksa keyakinan field"}.`}
+        </p>
         <Button
           size="sm"
           variant="primary"
@@ -173,7 +177,7 @@ export function ScanSinglePanel({
           {isSubmitting ? (
             <>
               <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-              Menyimpan...
+              Menyimpan…
             </>
           ) : draft.submitted ? (
             "Tersimpan"

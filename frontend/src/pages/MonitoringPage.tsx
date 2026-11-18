@@ -1,16 +1,14 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import {
-  Check,
-  Download,
-  Loader2,
-  RefreshCw,
-  Search,
-  X,
-} from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Check, Download, RefreshCw, Search, X } from "lucide-react";
 import { PageHeader } from "@/components/common/PageHeader";
 import { StatusBadge } from "@/components/common/StatusBadge";
+import { DataTable, type DataTableColumn } from "@/components/easyui/data-table";
+import { SettleModal } from "@/components/easyui/settle-modal";
+import { Skeleton } from "@/components/easyui/skeleton";
+import { Button } from "@/components/ui/button";
+import { AnimatedTabs, type TabItem } from "@/components/ui/animated-tabs";
+import { FormLabel, Input, Textarea } from "@/components/ui/form";
 import { formatRupiah } from "@/lib/promo";
 import {
   approvePromoEntry,
@@ -22,7 +20,6 @@ import {
   type PromoEntryRow,
 } from "@/services/promo";
 import { useAuthStore } from "@/store/useAuthStore";
-import { cn } from "@/lib/utils";
 
 const STATUS_FILTERS = [
   { value: "", label: "Semua" },
@@ -31,7 +28,6 @@ const STATUS_FILTERS = [
   { value: "DRAFT", label: "Draf" },
   { value: "REJECTED", label: "Ditolak" },
 ];
-
 
 function formatDate(value: string | null) {
   if (!value) return "-";
@@ -59,9 +55,7 @@ export default function MonitoringPage() {
   const [rejecting, setRejecting] = useState<PromoEntryRow | null>(null);
   const [rejectReason, setRejectReason] = useState("");
 
-  const activeDivision = divisions.find(
-    (division) => division.id === divisionId,
-  );
+  const activeDivision = divisions.find((division) => division.id === divisionId);
   const canApprove =
     activeDivision?.role === "APPROVER" ||
     activeDivision?.role === "DIVISION_ADMIN";
@@ -146,265 +140,320 @@ export default function MonitoringPage() {
   const meta = list?.meta;
   const totalPages = meta ? Math.max(1, Math.ceil(meta.total / meta.size)) : 1;
 
+  const tabItems: TabItem[] = useMemo(
+    () =>
+      STATUS_FILTERS.map((f) => ({
+        id: f.value,
+        label: f.label,
+        badge: f.value === "" ? meta?.total : meta?.counts?.[f.value],
+      })),
+    [meta]
+  );
+
+  const columns = useMemo<DataTableColumn<PromoEntryRow>[]>(
+    () => [
+      {
+        key: "created_at",
+        header: "Tanggal",
+        accessor: (r) => r.created_at,
+        cell: (r) => <span className="text-neutral-500">{formatDate(r.created_at)}</span>,
+        width: "115px",
+      },
+      {
+        key: "kode_promo",
+        header: "Kode Promo",
+        accessor: (r) => r.kode_promo,
+        primary: true,
+        cell: (r) => (
+          <Link
+            to={`/promo/entri/${r.id}`}
+            state={{ row: r }}
+            className="font-medium text-neutral-900 underline-offset-4 hover:underline dark:text-neutral-100"
+          >
+            {r.kode_promo}
+          </Link>
+        ),
+        width: "140px",
+      },
+      {
+        key: "nama_promo",
+        header: "Nama Promo",
+        accessor: (r) => r.nama_promo,
+        cell: (r) => (
+          <span className="block truncate font-medium text-neutral-900 dark:text-neutral-100" title={r.nama_promo}>
+            {r.nama_promo}
+          </span>
+        ),
+        width: "minmax(220px, 1.8fr)",
+      },
+      {
+        key: "jenis_promo",
+        header: "Jenis",
+        accessor: (r) => r.jenis_promo,
+        cell: (r) => (
+          <span className="capitalize text-neutral-600 dark:text-neutral-400">
+            {r.jenis_promo.toLowerCase().replaceAll("_", " ")}
+          </span>
+        ),
+        width: "120px",
+      },
+      {
+        key: "periode",
+        header: "Periode",
+        accessor: (r) => r.periode ?? "-",
+        cell: (r) => (
+          <span className="text-neutral-600 dark:text-neutral-400">
+            {r.periode ?? "–"}
+          </span>
+        ),
+        width: "110px",
+      },
+      {
+        key: "outlet_name",
+        header: "Outlet",
+        accessor: (r) => r.outlet_name ?? "-",
+        cell: (r) => (
+          <span className="block truncate max-w-[140px]" title={r.outlet_name ?? undefined}>
+            {r.outlet_name ?? "–"}
+          </span>
+        ),
+        width: "140px",
+      },
+      {
+        key: "nominal",
+        header: "Nominal",
+        align: "right",
+        accessor: (r) => r.nominal,
+        cell: (r) => (
+          <span className="tabular font-medium text-neutral-900 dark:text-neutral-100">
+            {formatRupiah(r.nominal)}
+          </span>
+        ),
+        width: "130px",
+      },
+      {
+        key: "status",
+        header: "Status",
+        accessor: (r) => r.status,
+        cell: (r) => (
+          <span title={r.reject_reason ?? undefined}>
+            <StatusBadge status={r.status} />
+          </span>
+        ),
+        width: "125px",
+      },
+      {
+        key: "actions",
+        header: "Aksi",
+        align: "right",
+        sortable: false,
+        cell: (r) => {
+          if (!canApprove || r.status !== "SUBMITTED") {
+            return <span className="text-xs text-neutral-400">–</span>;
+          }
+          return (
+            <div className="flex items-center justify-end gap-1">
+              <Button
+                variant="outline"
+                size="icon"
+                title="Setujui entri"
+                aria-label={`Setujui ${r.kode_promo}`}
+                disabled={busyId === r.id}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void handleApprove(r);
+                }}
+                className="h-7 w-7 text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700 dark:hover:bg-emerald-950/40"
+              >
+                <Check className="size-3.5" />
+              </Button>
+              <Button
+                variant="destructive"
+                size="icon"
+                title="Tolak entri"
+                aria-label={`Tolak ${r.kode_promo}`}
+                disabled={busyId === r.id}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setRejecting(r);
+                  setRejectReason("");
+                  setError(null);
+                }}
+                className="h-7 w-7"
+              >
+                <X className="size-3.5" />
+              </Button>
+            </div>
+          );
+        },
+        width: "90px",
+      },
+    ],
+    [canApprove, busyId, handleApprove]
+  );
+
   return (
     <div>
       <PageHeader
         title="Monitoring Entri Promo"
         description={`Entri divisi ${activeDivision?.label ?? "aktif"}. Filter, periksa, setujui, dan export.`}
         actions={
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleExport}
-            leftIcon={<Download className="h-3.5 w-3.5" />}
-          >
-            Export
-          </Button>
-        }
-      />
-
-      <div className="pb-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap gap-1.5">
-            {STATUS_FILTERS.map((filter) => {
-              const count = filter.value
-                ? meta?.counts?.[filter.value] ?? 0
-                : meta?.total;
-
-              return (
-                <button
-                  key={filter.value || "all"}
-                  type="button"
-                  onClick={() => {
-                    setStatus(filter.value);
-                    setPage(1);
-                  }}
-                  className={cn(
-                    "whitespace-nowrap rounded-full px-3 py-1.5 text-xs transition-colors focus-ring",
-                    status === filter.value
-                      ? "bg-ink-12 text-ink-1"
-                      : "bg-panel text-ink-11 shadow-[var(--shadow-button)] hover:text-ink-12",
-                  )}
-                >
-                  {filter.label}
-                  {typeof count === "number" && (
-                    <span className="ml-1.5 opacity-70">{count}</span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
           <div className="flex items-center gap-2">
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-10" />
-              <input
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder="Cari kode / nama / outlet"
-                aria-label="Cari entri"
-                className="h-9 w-56 rounded-lg bg-ink-3 pl-8 pr-3 text-sm text-ink-12 outline-none placeholder:text-ink-10 focus:ring-2 focus:ring-[var(--focus-ring)]"
-              />
-            </div>
             <Button
               variant="outline"
               size="sm"
               onClick={() => void load()}
               leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
-              aria-label="Muat ulang"
+            >
+              Muat Ulang
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={handleExport}
+              leftIcon={<Download className="h-3.5 w-3.5" />}
+            >
+              Export
+            </Button>
+          </div>
+        }
+      />
+
+      <div className="space-y-4 pb-6">
+        {/* Status Tabs and Search */}
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <AnimatedTabs
+            tabs={tabItems}
+            activeTab={status}
+            onChange={(tabId) => {
+              setStatus(tabId);
+              setPage(1);
+            }}
+            variant="pill"
+            renderContent={false}
+          />
+
+          <div className="w-72">
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Cari kode / nama / outlet…"
+              leftIcon={<Search className="h-4 w-4 text-neutral-400" />}
             />
           </div>
         </div>
 
         {error && (
-          <p role="alert" className="mt-4 rounded-lg bg-[var(--status-rejected-tint)] px-3 py-2 text-xs text-[var(--status-rejected-text)]">
-            {error}
-          </p>
+          <div
+            role="alert"
+            className="flex items-center justify-between rounded-xl bg-red-50 p-3 text-xs text-red-700 border border-red-200 dark:bg-red-950/30 dark:border-red-900/50 dark:text-red-300"
+          >
+            <span>{error}</span>
+            <Button variant="link" size="sm" onClick={() => void load()} className="text-red-700 dark:text-red-300">
+              Coba lagi
+            </Button>
+          </div>
         )}
 
-        <div className="mt-4 overflow-hidden rounded-xl bg-panel shadow-[var(--shadow-table)]">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-ink-2 text-xs text-ink-10">
-                <tr>
-                  <th className="whitespace-nowrap px-3 py-2.5 font-normal">Tanggal</th>
-                  <th className="whitespace-nowrap px-3 py-2.5 font-normal">Kode promo</th>
-                  <th className="whitespace-nowrap px-3 py-2.5 font-normal">Nama promo</th>
-                  <th className="whitespace-nowrap px-3 py-2.5 font-normal">Jenis</th>
-                  <th className="whitespace-nowrap px-3 py-2.5 font-normal">Periode</th>
-                  <th className="whitespace-nowrap px-3 py-2.5 font-normal">Outlet</th>
-                  <th className="whitespace-nowrap px-3 py-2.5 text-right font-normal">Nominal</th>
-                  <th className="whitespace-nowrap px-3 py-2.5 font-normal">Status</th>
-                  <th className="whitespace-nowrap px-3 py-2.5 font-normal">Aksi</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--line)]">
-                {loading && (
-                  <tr>
-                    <td colSpan={9} className="px-3 py-10 text-center text-ink-11">
-                      <Loader2 className="mx-auto h-4 w-4 animate-spin" />
-                    </td>
-                  </tr>
-                )}
-
-                {!loading && rows.length === 0 && (
-                  <tr>
-                    <td colSpan={9} className="px-3 py-10 text-center text-ink-11">
-                      Belum ada entri untuk filter ini.
-                    </td>
-                  </tr>
-                )}
-
-                {!loading &&
-                  rows.map((row) => (
-                    <tr key={row.id} className="h-10 hover:bg-ink-2">
-                      <td className="whitespace-nowrap px-3 py-2 text-ink-11">
-                        {formatDate(row.created_at)}
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2">
-                        <Link to={`/promo/entri/${row.id}`} state={{ row }} className="text-ink-12 underline-offset-4 hover:underline focus-ring">
-                          {row.kode_promo}
-                        </Link>
-                      </td>
-                      <td className="max-w-[200px] px-3 py-2 text-ink-11">
-                        <span className="block truncate" title={row.nama_promo}>{row.nama_promo}</span>
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2 text-ink-11">
-                        {row.jenis_promo.replaceAll("_", " ")}
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2 text-ink-11">
-                        {row.periode ?? "–"}
-                      </td>
-                      <td className="max-w-[150px] px-3 py-2 text-ink-11">
-                        <span className="block truncate" title={row.outlet_name ?? undefined}>{row.outlet_name ?? "–"}</span>
-                      </td>
-                      <td className="tabular whitespace-nowrap px-3 py-2 text-right text-ink-12">
-                        {formatRupiah(row.nominal)}
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2">
-                        <span title={row.reject_reason ?? undefined}>
-                          <StatusBadge status={row.status} />
-                        </span>
-                      </td>
-                      <td className="px-3 py-2">
-                        <div className="flex items-center justify-end gap-1 whitespace-nowrap">
-                          {canApprove && row.status === "SUBMITTED" ? (
-                            <>
-                              <button
-                                type="button"
-                                title="Setujui entri"
-                                aria-label={`Setujui ${row.kode_promo}`}
-                                disabled={busyId === row.id}
-                                onClick={() => void handleApprove(row)}
-                                className="inline-flex size-8 items-center justify-center rounded-lg text-ink-11 transition-colors hover:bg-ink-3 hover:text-[var(--status-approved-text)] focus-ring disabled:opacity-60"
-                              >
-                                <Check className="size-4" />
-                              </button>
-                              <button
-                                type="button"
-                                title="Tolak entri"
-                                aria-label={`Tolak ${row.kode_promo}`}
-                                disabled={busyId === row.id}
-                                onClick={() => {
-                                  setRejecting(row);
-                                  setRejectReason("");
-                                  setError(null);
-                                }}
-                                className="inline-flex size-8 items-center justify-center rounded-lg text-ink-11 transition-colors hover:bg-ink-3 hover:text-[var(--status-rejected-text)] focus-ring disabled:opacity-60"
-                              >
-                                <X className="size-4" />
-                              </button>
-                            </>
-                          ) : (
-                            <span className="text-xs text-ink-10">–</span>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
+        {/* Data Table */}
+        {loading ? (
+          <div className="rounded-2xl border border-neutral-200/70 bg-white p-6 dark:border-neutral-800/70 dark:bg-neutral-900">
+            <Skeleton className="h-10 w-full mb-4" />
+            <Skeleton className="h-12 w-full mb-2" />
+            <Skeleton className="h-12 w-full mb-2" />
+            <Skeleton className="h-12 w-full mb-2" />
+            <Skeleton className="h-12 w-full" />
           </div>
-
-          <div className="flex items-center justify-between border-t border-line px-3 py-2.5 text-xs text-ink-10">
-            <span>
-              {meta ? `${meta.total} entri` : "—"}
-              {meta && meta.total > 0
-                ? ` · halaman ${meta.page} dari ${totalPages}`
-                : ""}
-            </span>
-            <div className="flex items-center gap-2">
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={page <= 1 || loading}
-                onClick={() => setPage((current) => Math.max(1, current - 1))}
-              >
-                Sebelumnya
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={page >= totalPages || loading}
-                onClick={() => setPage((current) => current + 1)}
-              >
-                Berikutnya
-              </Button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {rejecting && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-[var(--backdrop)]" onClick={() => setRejecting(null)} aria-hidden="true" />
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="monitoring-reject-title"
-            className="relative w-full max-w-[460px] rounded-xl bg-overlay p-5 shadow-[var(--shadow-modal)]"
-          >
-            <p id="monitoring-reject-title" className="text-base text-ink-12">
-              Tolak entri {rejecting.kode_promo}
-            </p>
-            <p className="mt-1 text-sm text-ink-11">
-              Alasan penolakan akan terlihat oleh pembuat entri.
-            </p>
-
-            <label htmlFor="monitoring-reject-reason" className="mt-3 block text-xs text-ink-11">
-              Alasan penolakan (minimal 10 karakter)
-            </label>
-            <textarea
-              id="monitoring-reject-reason"
-              autoFocus
-              value={rejectReason}
-              onChange={(event) => setRejectReason(event.target.value)}
-              rows={4}
-              className="mt-1 w-full rounded-lg bg-ink-3 p-2 text-sm text-ink-12 outline-none placeholder:text-ink-10 focus:ring-2 focus:ring-[var(--focus-ring)]"
-              placeholder="Contoh: nominal tidak sesuai dengan kwitansi"
+        ) : (
+          <div className="rounded-2xl border border-neutral-200/70 bg-white overflow-hidden dark:border-neutral-800/70 dark:bg-neutral-900">
+            <DataTable
+              rows={rows}
+              columns={columns}
+              selectable={false}
+              searchable={false}
+              pageSize={Infinity}
+              minWidth="1050px"
+              emptyState={
+                <div className="py-12 text-center">
+                  <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+                    Tidak ada entri yang cocok
+                  </p>
+                  <p className="mt-1 text-xs text-neutral-500">
+                    {keyword || status
+                      ? "Ubah kata kunci atau pilih tab filter lain."
+                      : "Belum ada entri promo yang disubmit."}
+                  </p>
+                </div>
+              }
             />
 
-            <div className="mt-4 flex justify-end gap-2">
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setRejecting(null)}
-                disabled={busyId === rejecting.id}
-              >
-                Batal
-              </Button>
-              <Button
-                size="sm"
-                variant="primary"
-                onClick={() => void handleReject()}
-                disabled={busyId === rejecting.id}
-              >
-                {busyId === rejecting.id ? "Menyimpan…" : "Tolak entri"}
-              </Button>
+            {/* Pagination footer */}
+            <div className="flex items-center justify-between border-t border-neutral-200/70 px-4 py-3 text-xs text-neutral-500 dark:border-neutral-800/70">
+              <span>
+                {meta ? `${meta.total} entri total` : "—"}
+                {meta && meta.total > 0 ? ` · Halaman ${meta.page} dari ${totalPages}` : ""}
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={page <= 1 || loading}
+                  onClick={() => setPage((current) => Math.max(1, current - 1))}
+                >
+                  Sebelumnya
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={page >= totalPages || loading}
+                  onClick={() => setPage((current) => current + 1)}
+                >
+                  Berikutnya
+                </Button>
+              </div>
             </div>
           </div>
+        )}
+      </div>
+
+      {/* Reject Modal using EasyUI SettleModal */}
+      <SettleModal
+        open={Boolean(rejecting)}
+        onClose={() => !busyId && setRejecting(null)}
+        title={rejecting ? `Tolak entri ${rejecting.kode_promo}` : "Tolak entri"}
+        description="Alasan penolakan akan dicatat dan dikirimkan ke pembuat entri."
+        footer={
+          <div className="flex justify-end gap-2 w-full">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setRejecting(null)}
+              disabled={busyId === rejecting?.id}
+            >
+              Batal
+            </Button>
+            <Button
+              size="sm"
+              variant="destructive"
+              isLoading={busyId === rejecting?.id}
+              loadingText="Menyimpan…"
+              onClick={() => void handleReject()}
+            >
+              Tolak Entri
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-2">
+          <FormLabel required>Alasan penolakan (minimal 10 karakter)</FormLabel>
+          <Textarea
+            value={rejectReason}
+            onChange={(e) => setRejectReason(e.target.value)}
+            rows={4}
+            placeholder="Contoh: Dokumen kwitansi tidak terbaca atau nominal tidak sesuai promo."
+          />
         </div>
-      )}
+      </SettleModal>
     </div>
   );
 }

@@ -176,7 +176,7 @@ export default function CurationPage() {
               type="button"
               onClick={() => void handleSave()}
               disabled={saving || !selected}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-panel px-4 text-sm text-ink-12 shadow-[var(--shadow-button)] focus-ring disabled:opacity-60"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-panel px-4 text-sm text-ink-12 focus-ring disabled:opacity-60"
             >
               {saving && <Loader2 className="size-4 animate-spin" />}
               Simpan item
@@ -185,7 +185,7 @@ export default function CurationPage() {
               type="button"
               onClick={() => void handleSubmitAll()}
               disabled={submitting || !job}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-4 text-sm text-primary-foreground shadow-[var(--shadow-primary)] focus-ring disabled:opacity-60"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-4 text-sm text-primary-foreground focus-ring disabled:opacity-60"
             >
               {submitting && <Loader2 className="size-4 animate-spin" />}
               Submit semua
@@ -210,7 +210,7 @@ export default function CurationPage() {
               type="button"
               onClick={() => setSelectedId(draft.itemId)}
               className={`inline-flex h-8 items-center gap-2 rounded-full px-3 text-xs transition-colors focus-ring ${
-                draft.itemId === selectedId ? "bg-ink-12 text-ink-1" : "bg-panel text-ink-11 shadow-[var(--shadow-button)]"
+                draft.itemId === selectedId ? "bg-ink-12 text-ink-1" : "border border-line bg-panel text-ink-11"
               }`}
             >
               {draft.promoCode || `Item ${drafts.indexOf(draft) + 1}`}
@@ -229,7 +229,7 @@ export default function CurationPage() {
           showErrors={attempted}
         />
       ) : (
-        <div className="rounded-xl bg-panel p-6 text-sm text-ink-11 shadow-[var(--shadow-card)]">Tidak ada item untuk dikurasi.</div>
+        <div className="rounded-xl border border-line bg-panel p-6 text-sm text-ink-11">Tidak ada item untuk dikurasi.</div>
       )}
     </div>
   );

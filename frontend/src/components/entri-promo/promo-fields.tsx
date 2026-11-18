@@ -53,8 +53,9 @@ export function PromoFields({
   const grossAmount = parseNumericInput(values.grossAmount);
   const taxRate = parseTaxRate(values.taxRate);
   const tax = computeTax(grossAmount, values.useTax, taxRate);
+  // Low confidence is a ring, not a fill: the field keeps reading as a well.
   const warningClassName =
-    "border-amber-300 bg-amber-50/40 focus:border-amber-500 focus:ring-amber-500/15";
+    "ring-1 ring-[var(--status-review-edge)] focus:ring-[var(--status-review-edge)]";
 
   const warningFor = (field: PromoFormField) => {
     const confidence = meta?.[field]?.confidence;
@@ -95,7 +96,7 @@ export function PromoFields({
           className={warningFor("promoCode")}
         />
         {handwrittenCode && (
-          <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[10px] font-medium text-amber-800">
+          <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-full border border-[var(--status-review-edge)] bg-[var(--status-review-tint)] px-2.5 py-1 text-[10px] font-medium text-[var(--status-review-text)]">
             <PenLine className="h-3 w-3" />
             Tulisan di kwitansi: {handwrittenCode} · hanya petunjuk
           </div>
@@ -260,7 +261,7 @@ export function PromoFields({
             className={warningFor("grossAmount")}
             placeholder="0"
             leftIcon={
-              <span className="text-xs font-medium text-slate-500">Rp</span>
+              <span className="text-xs font-medium text-ink-11">Rp</span>
             }
             onChange={(event) =>
               onChange(
@@ -273,7 +274,7 @@ export function PromoFields({
         </FormItem>
       </div>
 
-      <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+      <div className="rounded-xl bg-ink-2 p-4">
         <Switch
           checked={values.useTax}
           disabled={disabled}
@@ -294,7 +295,7 @@ export function PromoFields({
               error={Boolean(errors?.taxRate)}
               placeholder="11"
               rightIcon={
-                <span className="text-xs font-medium text-slate-500">%</span>
+                <span className="text-xs font-medium text-ink-11">%</span>
               }
               onChange={(event) =>
                 onChange({ taxRate: sanitizeTaxRate(event.target.value) })
@@ -305,8 +306,8 @@ export function PromoFields({
         )}
       </div>
 
-      <div className="rounded-xl border border-slate-200 bg-white p-4">
-        <div className="flex items-center gap-2 text-[11px] font-medium uppercase tracking-wider text-slate-500">
+      <div className="rounded-xl border border-line bg-panel p-4">
+        <div className="flex items-center gap-2 text-xs text-ink-11">
           <ReceiptText className="h-3.5 w-3.5" />
           Ringkasan nilai
         </div>
@@ -317,24 +318,22 @@ export function PromoFields({
           )}
         >
           <div>
-            <dt className="text-[11px] text-slate-500">DPP</dt>
-            <dd className="mt-0.5 text-sm font-semibold text-slate-900">
+            <dt className="text-[11px] text-ink-10">DPP</dt>
+            <dd className="tabular mt-0.5 text-sm text-ink-12">
               {formatRupiah(tax.dpp)}
             </dd>
           </div>
           {values.useTax && (
             <div>
-              <dt className="text-[11px] text-slate-500">
-                PPN ({tax.rate}%)
-              </dt>
-              <dd className="mt-0.5 text-sm font-semibold text-slate-900">
+              <dt className="text-[11px] text-ink-10">PPN ({tax.rate}%)</dt>
+              <dd className="tabular mt-0.5 text-sm text-ink-12">
                 {formatRupiah(tax.taxAmount)}
               </dd>
             </div>
           )}
           <div>
-            <dt className="text-[11px] text-slate-500">Bruto</dt>
-            <dd className="mt-0.5 text-sm font-semibold text-slate-900">
+            <dt className="text-[11px] text-ink-10">Bruto</dt>
+            <dd className="tabular mt-0.5 text-sm text-ink-12">
               {formatRupiah(grossAmount)}
             </dd>
           </div>
@@ -352,7 +351,7 @@ export function PromoFields({
         />
       </FormItem>
 
-      <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-slate-400">
+      <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-ink-10">
         <Info className="mt-0.5 h-3 w-3 shrink-0" />
         Kode promo yang belum ada di Master Promo akan dibuat otomatis saat
         entri disubmit.

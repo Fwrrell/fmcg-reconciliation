@@ -1,14 +1,18 @@
-import { useCallback, useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useParams } from "react-router-dom";
 import { Loader2, Play, Square } from "lucide-react";
 import { PageHeader } from "@/components/common/PageHeader";
 import { StatusBadge } from "@/components/common/StatusBadge";
 import { ErrorState } from "@/components/common/ErrorState";
+import { DataTable, type DataTableColumn } from "@/components/easyui/data-table";
+import { Button } from "@/components/ui/button";
 import { cancelIntakeJob, getApiErrorMessage, getIntakeJob, runIntakeJob } from "@/services/promo";
-import type { IntakeJob } from "@/types/promo";
+import type { IntakeJob, IntakeJobItem } from "@/types/promo";
 import { usePromoStore } from "@/store/usePromoStore";
 
 const TERMINAL = new Set(["COMPLETED", "FAILED", "CANCELLED", "PARTIAL_FAILED"]);
+
+type JobItemRow = IntakeJobItem & { id: string };
 
 export default function ScanJobPage() {
   const { jobId } = useParams<{ jobId: string }>();
@@ -70,97 +74,126 @@ export default function ScanJobPage() {
   const progress = job?.progress;
   const percent = progress && progress.total > 0 ? Math.round(((progress.done + progress.failed) / progress.total) * 100) : 0;
 
+  const rows: JobItemRow[] = useMemo(
+    () => (job?.items ?? []).map((item) => ({ ...item, id: item.item_id })),
+    [job?.items]
+  );
+
+  const columns = useMemo<DataTableColumn<JobItemRow>[]>(
+    () => [
+      {
+        key: "seq",
+        header: "#",
+        accessor: (r) => r.seq,
+        width: "60px",
+      },
+      {
+        key: "status",
+        header: "Status",
+        accessor: (r) => r.status,
+        cell: (r) => <StatusBadge status={r.status} />,
+        width: "140px",
+      },
+      {
+        key: "kode_promo",
+        header: "Kode Promo",
+        accessor: (r) => r.draft.kode_promo ?? "-",
+        primary: true,
+        cell: (r) => (
+          <span className="font-medium text-neutral-900 dark:text-neutral-100">
+            {r.draft.kode_promo ?? "–"}
+          </span>
+        ),
+        width: "180px",
+      },
+      {
+        key: "notes",
+        header: "Catatan",
+        accessor: (r) => r.last_error ?? "-",
+        cell: (r) => (
+          <span className="text-neutral-500">
+            {r.last_error ?? "–"}
+          </span>
+        ),
+        width: "2fr",
+      },
+    ],
+    []
+  );
+
   return (
     <div>
       <PageHeader
-        title="Progres scan"
+        title="Progres Scan"
         description={job ? `Job ${job.id.slice(0, 8)} · ${progress?.total ?? 0} dokumen` : "Memuat job…"}
         actions={
-          <>
-            <button
-              type="button"
+          <div className="flex items-center gap-2">
+            <Button
+              variant="primary"
+              size="sm"
               onClick={() => void handleRun()}
               disabled={busy || !job}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-panel px-4 text-sm text-ink-12 shadow-[var(--shadow-button)] focus-ring disabled:opacity-60"
+              leftIcon={<Play className="size-4" />}
             >
-              <Play className="size-4" />
-              Proses sekarang
-            </button>
-            <button
-              type="button"
+              Proses Sekarang
+            </Button>
+            <Button
+              variant="destructive"
+              size="sm"
               onClick={() => void handleCancel()}
               disabled={busy || !job}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg px-4 text-sm text-[var(--status-rejected-text)] focus-ring disabled:opacity-60"
+              leftIcon={<Square className="size-4" />}
             >
-              <Square className="size-4" />
               Batalkan
-            </button>
-          </>
+            </Button>
+          </div>
         }
       />
 
       {error && <ErrorState message={error} onRetry={() => void load()} />}
 
       {loading && !job ? (
-        <div className="flex items-center gap-2 rounded-xl bg-panel p-6 text-sm text-ink-11 shadow-[var(--shadow-card)]">
+        <div className="flex items-center gap-2 rounded-2xl border border-neutral-200/70 bg-white p-6 text-sm text-neutral-500 dark:border-neutral-800/70 dark:bg-neutral-900">
           <Loader2 className="size-4 animate-spin" />
           Memuat progres…
         </div>
       ) : job ? (
-        <div className="flex flex-col gap-4">
-          <div className="rounded-xl bg-panel p-4 shadow-[var(--shadow-card)]">
+        <div className="flex flex-col gap-5">
+          <div className="rounded-2xl border border-neutral-200/70 bg-white p-5 dark:border-neutral-800/70 dark:bg-neutral-900">
             <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-sm text-ink-12">
+              <div className="flex items-center gap-2.5 text-sm font-medium">
                 <StatusBadge status={job.status} />
-                <span className="text-ink-11">
+                <span className="text-neutral-500">
                   {progress ? `${progress.done + progress.failed} dari ${progress.total}` : ""}
                 </span>
               </div>
-              <span className="tabular text-sm text-ink-11">{percent}%</span>
+              <span className="tabular text-sm font-semibold text-neutral-700 dark:text-neutral-300">{percent}%</span>
             </div>
-            <div className="mt-3 h-2 overflow-hidden rounded-full bg-ink-3" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
-              <div className="h-full rounded-full bg-ink-12 transition-[width] duration-300" style={{ width: `${percent}%` }} />
+            <div className="mt-3 h-2 overflow-hidden rounded-full bg-neutral-100 dark:bg-neutral-800" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
+              <div className="h-full rounded-full bg-primary transition-[width] duration-300" style={{ width: `${percent}%` }} />
             </div>
-            <p className="mt-2 text-xs text-ink-11">
+            <p className="mt-2.5 text-xs text-neutral-500">
               {progress ? `${progress.ready_for_submit_all} siap disubmit · ${progress.needs_review} perlu dicek · ${progress.failed} gagal` : ""}
             </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <Link
-                to="/"
-                onClick={(event) => {
-                  event.preventDefault();
-                  openEntriPromoModal();
-                }}
-                className="inline-flex h-9 items-center rounded-lg bg-panel px-4 text-sm text-ink-12 shadow-[var(--shadow-button)] focus-ring"
+            <div className="mt-4">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={openEntriPromoModal}
               >
-                Buka kurasi
-              </Link>
+                Buka Kurasi
+              </Button>
             </div>
           </div>
 
-          <div className="overflow-hidden rounded-xl bg-panel shadow-[var(--shadow-table)]">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-ink-2 text-xs text-ink-10">
-                <tr>
-                  <th className="px-4 py-2.5 font-normal">#</th>
-                  <th className="px-4 py-2.5 font-normal">Status</th>
-                  <th className="px-4 py-2.5 font-normal">Kode promo</th>
-                  <th className="px-4 py-2.5 font-normal">Catatan</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--line)]">
-                {job.items.map((item) => (
-                  <tr key={item.item_id} className="h-[38px]">
-                    <td className="px-4 py-2 text-ink-11">{item.seq}</td>
-                    <td className="px-4 py-2">
-                      <StatusBadge status={item.status} />
-                    </td>
-                    <td className="px-4 py-2 text-ink-12">{item.draft.kode_promo ?? "–"}</td>
-                    <td className="px-4 py-2 text-ink-11">{item.last_error ?? "–"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="rounded-2xl border border-neutral-200/70 bg-white overflow-hidden dark:border-neutral-800/70 dark:bg-neutral-900">
+            <DataTable
+              rows={rows}
+              columns={columns}
+              selectable={false}
+              searchable={false}
+              pageSize={Infinity}
+            />
           </div>
         </div>
       ) : null}

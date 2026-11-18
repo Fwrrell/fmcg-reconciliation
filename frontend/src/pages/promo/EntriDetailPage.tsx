@@ -78,7 +78,7 @@ export default function EntriDetailPage() {
           title="Detail tidak tersedia"
           description="Buka entri ini dari halaman Monitoring agar data terisi. Endpoint detail entri belum tersedia di backend."
           action={
-            <Link to="/promo/monitoring" className="inline-flex h-9 items-center rounded-lg bg-panel px-4 text-sm text-ink-12 shadow-[var(--shadow-button)] focus-ring">
+            <Link to="/promo/monitoring" className="inline-flex h-9 items-center rounded-lg border border-line bg-panel px-4 text-sm text-ink-12 focus-ring">
               Ke Monitoring
             </Link>
           }
@@ -104,7 +104,7 @@ export default function EntriDetailPage() {
 
       {error && <ErrorState message={error} />}
 
-      <div className="rounded-xl bg-panel p-4 shadow-[var(--shadow-card)]">
+      <div className="rounded-xl border border-line bg-panel p-4">
         <div className="mb-3 flex items-center gap-2">
           <StatusBadge status={status || row.status} />
           <span className="tabular text-sm text-ink-12">Rp {row.nominal.toLocaleString("id-ID")}</span>
@@ -131,7 +131,7 @@ export default function EntriDetailPage() {
               type="button"
               onClick={() => void handleApprove()}
               disabled={busy}
-              className="inline-flex h-9 items-center rounded-lg bg-primary px-4 text-sm text-primary-foreground shadow-[var(--shadow-primary)] focus-ring disabled:opacity-60"
+              className="inline-flex h-9 items-center rounded-lg bg-primary px-4 text-sm text-primary-foreground focus-ring disabled:opacity-60"
             >
               Setujui
             </button>
@@ -139,7 +139,7 @@ export default function EntriDetailPage() {
               type="button"
               onClick={() => setRejectOpen(true)}
               disabled={busy}
-              className="inline-flex h-9 items-center rounded-lg bg-panel px-4 text-sm text-[var(--status-rejected-text)] shadow-[var(--shadow-button)] focus-ring disabled:opacity-60"
+              className="inline-flex h-9 items-center rounded-lg border border-line bg-panel px-4 text-sm text-[var(--status-rejected-text)] focus-ring disabled:opacity-60"
             >
               Tolak
             </button>

@@ -48,7 +48,7 @@ export function DocumentViewer({ documentId, fileName }: { documentId: string; f
   }, []);
 
   return (
-    <div className="rounded-xl bg-panel shadow-[var(--shadow-card)]">
+    <div className="rounded-xl border border-line bg-panel">
       <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-2.5">
         <p className="truncate text-sm text-ink-12">{fileName ?? "Pratinjau dokumen"}</p>
         <div className="flex items-center gap-1">

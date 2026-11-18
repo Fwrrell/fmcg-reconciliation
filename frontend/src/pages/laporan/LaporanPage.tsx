@@ -4,11 +4,13 @@ import { Download, FileSpreadsheet } from "lucide-react";
 import { PageHeader } from "@/components/common/PageHeader";
 import { ErrorState } from "@/components/common/ErrorState";
 import { StatusBadge } from "@/components/common/StatusBadge";
+import { Button } from "@/components/ui/button";
 import { downloadPromoExport, listPromoEntries } from "@/services/promo";
 import { getApiErrorMessage } from "@/lib/errors";
 import { useAuthStore } from "@/store/useAuthStore";
 
 const STATUS_ORDER = ["DRAFT", "SUBMITTED", "APPROVED", "REJECTED"] as const;
+const NOT_AVAILABLE = "Belum tersedia";
 
 export default function LaporanPage() {
   const activeDivisionId = useAuthStore((state) => state.activeDivisionId);
@@ -25,6 +27,7 @@ export default function LaporanPage() {
   });
 
   const meta = query.data?.meta;
+  const figure = (value: number | undefined) => (query.isLoading ? "…" : value == null ? "–" : value.toLocaleString("id-ID"));
 
   const handleExport = async () => {
     if (!activeDivisionId) return;
@@ -42,77 +45,93 @@ export default function LaporanPage() {
   return (
     <div>
       <PageHeader
-        title="Laporan & export"
-        description={`Rekap entri divisi ${activeDivision?.label ?? "-"}. File export mengikuti format 15 kolom yang sudah ada.`}
+        title="Laporan & Export"
+        description={`Rekap entri divisi ${activeDivision?.label ?? "-"}. File export mengikuti format 15 kolom standar.`}
         actions={
-          <button
-            type="button"
+          <Button
+            variant="primary"
             onClick={() => void handleExport()}
-            disabled={exporting || !activeDivisionId}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-4 text-sm text-primary-foreground shadow-[var(--shadow-primary)] transition-colors hover:bg-[var(--primary-hover)] focus-ring disabled:opacity-60"
+            disabled={!activeDivisionId}
+            isLoading={exporting}
+            loadingText="Menyiapkan…"
+            leftIcon={<Download className="size-4" />}
           >
-            <Download className="size-4" />
-            {exporting ? "Menyiapkan…" : "Export xlsx"}
-          </button>
+            Export XLSX
+          </Button>
         }
       />
 
       {error && (
-        <p role="alert" className="mb-4 rounded-lg bg-[var(--status-rejected-tint)] px-3 py-2 text-xs text-[var(--status-rejected-text)]">
+        <div
+          role="alert"
+          className="mb-4 rounded-xl bg-red-50 p-3 text-xs text-red-700 border border-red-200 dark:bg-red-950/30 dark:border-red-900/50 dark:text-red-300"
+        >
           {error}
-        </p>
-      )}
-
-      {query.isError ? (
-        <ErrorState message={getApiErrorMessage(query.error, "Gagal memuat rekap.")} onRetry={() => void query.refetch()} />
-      ) : (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          <div className="rounded-xl bg-panel p-4 shadow-[var(--shadow-card)]">
-            <p className="text-xs text-ink-10">Total entri</p>
-            <p className="tabular mt-1 text-2xl text-ink-12">{query.isLoading ? "—" : (meta?.total ?? 0)}</p>
-          </div>
-          {STATUS_ORDER.map((status) => (
-            <div key={status} className="rounded-xl bg-panel p-4 shadow-[var(--shadow-card)]">
-              <StatusBadge status={status} />
-              <p className="tabular mt-2 text-2xl text-ink-12">{query.isLoading ? "—" : (meta?.counts?.[status] ?? 0)}</p>
-            </div>
-          ))}
         </div>
       )}
+
+      <section>
+        <h2 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">Rekap per status</h2>
+        <p className="mt-0.5 text-xs text-neutral-500">Angka dari ringkasan endpoint entri divisi aktif.</p>
+
+        {query.isError ? (
+          <div className="mt-3">
+            <ErrorState
+              message={getApiErrorMessage(query.error, "Gagal memuat rekap.")}
+              onRetry={() => void query.refetch()}
+            />
+          </div>
+        ) : (
+          <div className="mt-3 overflow-hidden rounded-2xl border border-neutral-200/70 bg-white dark:border-neutral-800/70 dark:bg-neutral-900">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-neutral-50 text-xs text-neutral-500 dark:bg-neutral-800/50">
+                <tr>
+                  <th scope="col" className="h-10 px-5 font-medium">Status</th>
+                  <th scope="col" className="h-10 px-5 text-right font-medium">Jumlah Entri</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
+                <tr className="h-11">
+                  <td className="px-5 font-semibold text-neutral-900 dark:text-neutral-100">Total entri</td>
+                  <td className="tabular px-5 text-right font-semibold text-neutral-900 dark:text-neutral-100">{figure(meta?.total)}</td>
+                </tr>
+                {STATUS_ORDER.map((status) => (
+                  <tr key={status} className="h-11 hover:bg-neutral-50/50 dark:hover:bg-neutral-800/30">
+                    <td className="px-5">
+                      <StatusBadge status={status} />
+                    </td>
+                    <td className="tabular px-5 text-right text-neutral-600 dark:text-neutral-300">{figure(meta?.counts?.[status])}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
 
       <div className="mt-6 grid gap-4 lg:grid-cols-2">
-        <div className="rounded-xl bg-panel p-4 shadow-[var(--shadow-card)]">
-          <h2 className="flex items-center gap-1.5 text-sm text-ink-12">
-            <FileSpreadsheet className="size-4 text-ink-10" />
-            Export master promo (xlsx)
+        <div className="rounded-2xl border border-neutral-200/70 bg-white p-5 dark:border-neutral-800/70 dark:bg-neutral-900">
+          <h2 className="flex items-center gap-1.5 text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+            <FileSpreadsheet className="size-4 text-neutral-400" />
+            Isi File Export
           </h2>
-          <p className="mt-1 text-sm text-ink-11">
-            Berisi data entri divisi aktif dengan format 15 kolom: tanggal, kode, nama, jenis, periode, outlet, nominal, status, dan kolom pendukung lain.
+          <p className="mt-2 text-sm text-neutral-600 dark:text-neutral-300 leading-relaxed">
+            Berisi data entri divisi aktif dengan format 15 kolom: tanggal, kode promo, nama, jenis promo, periode, outlet, nominal, status, dan data pelengkap lainnya.
           </p>
-          <p className="mt-2 text-xs text-ink-10">Format 29 kolom dan rekap per principal menunggu keputusan klien (Q15).</p>
         </div>
 
-        <div className="rounded-xl bg-panel p-4 shadow-[var(--shadow-card)]">
-          <h2 className="text-sm text-ink-12">Rekap lain</h2>
-          <ul className="mt-2 flex flex-col gap-2 text-sm text-ink-11">
-            <li className="flex items-center justify-between gap-3 border-b border-line pb-2">
-              Rekap per principal
-              <button type="button" disabled title="Menunggu API backend" className="h-8 rounded-lg bg-panel px-3 text-xs text-ink-12 shadow-[var(--shadow-button)] disabled:opacity-60">
-                Belum tersedia
-              </button>
-            </li>
-            <li className="flex items-center justify-between gap-3 border-b border-line pb-2">
-              Rekap per periode
-              <button type="button" disabled title="Menunggu API backend" className="h-8 rounded-lg bg-panel px-3 text-xs text-ink-12 shadow-[var(--shadow-button)] disabled:opacity-60">
-                Belum tersedia
-              </button>
-            </li>
-            <li className="flex items-center justify-between gap-3">
-              Ekspor CSV audit
-              <button type="button" disabled title="Menunggu API backend" className="h-8 rounded-lg bg-panel px-3 text-xs text-ink-12 shadow-[var(--shadow-button)] disabled:opacity-60">
-                Belum tersedia
-              </button>
-            </li>
+        <div className="rounded-2xl border border-neutral-200/70 bg-white p-5 dark:border-neutral-800/70 dark:bg-neutral-900">
+          <h2 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">Rekap lain</h2>
+          <ul className="mt-3 flex flex-col text-sm">
+            {["Rekap per principal", "Rekap per periode", "Ekspor CSV audit"].map((label) => (
+              <li
+                key={label}
+                className="flex items-center justify-between gap-3 border-b border-neutral-100 dark:border-neutral-800 py-2.5 last:border-b-0"
+              >
+                <span className="text-neutral-700 dark:text-neutral-300">{label}</span>
+                <span className="text-xs text-neutral-400">{NOT_AVAILABLE}</span>
+              </li>
+            ))}
           </ul>
         </div>
       </div>

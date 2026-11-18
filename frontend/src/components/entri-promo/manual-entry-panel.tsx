@@ -18,10 +18,7 @@ interface ManualEntryPanelProps {
   onSaved: (message: string) => void;
 }
 
-export function ManualEntryPanel({
-  divisionId,
-  onSaved,
-}: ManualEntryPanelProps) {
+export function ManualEntryPanel({ divisionId, onSaved }: ManualEntryPanelProps) {
   const [values, setValues] = useState<PromoFormValues>(EMPTY_PROMO_VALUES);
   const [attempted, setAttempted] = useState(false);
   const [submitted, setSubmitted] = useState(false);
@@ -30,10 +27,7 @@ export function ManualEntryPanel({
 
   const errors = useMemo(() => {
     const next: Partial<
-      Record<
-        "promoCode" | "promoType" | "namaPromo" | "grossAmount" | "taxRate",
-        string
-      >
+      Record<"promoCode" | "promoType" | "namaPromo" | "grossAmount" | "taxRate", string>
     > = {};
 
     if (!values.promoCode.trim()) next.promoCode = "Kode promo wajib diisi.";
@@ -118,12 +112,15 @@ export function ManualEntryPanel({
     <div className="mx-auto max-w-3xl">
       <NoticeBanner notice={notice} />
 
-      <div className="mb-4 flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4">
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-white">
-          <PenLine className="h-5 w-5" />
+      <div className="mb-4 flex items-center gap-3 rounded-xl border border-line bg-panel p-4">
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-ink-12 text-ink-1">
+          <PenLine className="h-4 w-4" />
         </div>
         <div className="min-w-0">
-          <p className="text-sm font-semibold text-slate-900">Input Manual</p>
+          <p className="text-sm text-ink-12">Input Manual</p>
+          <p className="mt-0.5 text-xs text-ink-11">
+            Untuk dokumen yang tidak terbaca AI. Tetap masuk antrean persetujuan.
+          </p>
         </div>
       </div>
 
@@ -134,14 +131,17 @@ export function ManualEntryPanel({
         }}
       >
         {submitted && (
-          <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3">
-            <p className="flex items-center gap-1.5 text-xs font-semibold text-emerald-800">
+          <div className="mb-4 rounded-lg bg-[var(--status-approved-tint)] p-3">
+            <p className="flex items-center gap-1.5 text-xs text-[var(--status-approved-text)]">
               <FileCheck2 className="h-3.5 w-3.5" />
               Entri manual berhasil disimpan
             </p>
-            <p className="mt-1 text-[11px] leading-relaxed text-emerald-700">
-              {values.promoCode} · {formatRupiah(parseNumericInput(values.grossAmount))} ·
-              status SUBMITTED. Data sudah masuk ke halaman Monitoring.
+            <p className="mt-1 text-[11px] leading-relaxed text-[var(--status-approved-text)]">
+              {values.promoCode} ·{" "}
+              <span className="tabular">
+                {formatRupiah(parseNumericInput(values.grossAmount))}
+              </span>{" "}
+              · status SUBMITTED. Data sudah masuk ke halaman Monitoring.
             </p>
           </div>
         )}
@@ -154,8 +154,8 @@ export function ManualEntryPanel({
           disabled={submitted || submitting}
         />
 
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
-          <p className="text-[11px] text-slate-500">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-panel px-4 py-3">
+          <p className="text-[11px] text-ink-11">
             {submitted
               ? "Entri tersimpan. Tekan “Entri Baru” untuk menambah lagi."
               : "Kode promo yang sudah ada akan dipakai ulang."}
@@ -171,7 +171,7 @@ export function ManualEntryPanel({
                 <Button
                   type="button"
                   size="sm"
-                  variant="outline"
+                  variant="ghost"
                   onClick={handleReset}
                   disabled={submitting}
                 >
@@ -190,7 +190,7 @@ export function ManualEntryPanel({
                     )
                   }
                 >
-                  {submitting ? "Menyimpan..." : "Simpan Entri"}
+                  {submitting ? "Menyimpan…" : "Simpan Entri"}
                 </Button>
               </>
             )}

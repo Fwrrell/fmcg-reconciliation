@@ -63,6 +63,8 @@ const rules = [
   { Icon: HardDrive, label: `Maks ${formatFileSize(MAX_FILE_SIZE)} / file` },
 ];
 
+const pill = "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px]";
+
 export function ScanBulkPanel({
   drafts,
   selectedId,
@@ -94,14 +96,15 @@ export function ScanBulkPanel({
     <div>
       <NoticeBanner notice={notice} />
 
-      <div className="rounded-2xl border border-slate-200 bg-white p-4">
+      <div className="rounded-xl border border-line bg-panel p-4">
         <div className="mb-3 flex items-center gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-white">
-            <Layers className="h-5 w-5" />
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-ink-12 text-ink-1">
+            <Layers className="h-4 w-4" />
           </div>
           <div>
-            <p className="text-sm font-semibold text-slate-900">
-              Scan AI Bulk · massal
+            <p className="text-sm text-ink-12">Scan AI Bulk · massal</p>
+            <p className="mt-0.5 text-xs text-ink-11">
+              Tiap dokumen jadi satu draf yang dikurasi sendiri.
             </p>
           </div>
         </div>
@@ -123,31 +126,50 @@ export function ScanBulkPanel({
           {rules.map((rule) => (
             <span
               key={rule.label}
-              className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[10px] font-medium text-slate-600"
+              className={cn(pill, "bg-ink-2 text-ink-11")}
             >
-              <rule.Icon className="h-3 w-3 text-slate-400" />
+              <rule.Icon className="h-3 w-3 text-ink-10" />
               {rule.label}
             </span>
           ))}
         </div>
 
         {jobProgress && (
-          <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-3">
-            <div className="flex items-center justify-between text-[11px] text-slate-600">
+          <div className="mt-4 rounded-lg bg-ink-2 p-3">
+            <div className="flex items-center justify-between text-[11px] text-ink-11">
               <span className="inline-flex items-center gap-1.5">
                 {isProcessing && (
-                  <Loader2 className="h-3 w-3 animate-spin text-slate-400" />
+                  <Loader2 className="h-3 w-3 animate-spin text-ink-10" />
                 )}
-                {jobProgress.done} dari {jobProgress.total} dokumen selesai
-                {jobProgress.failed > 0 && ` · ${jobProgress.failed} gagal`}
+                <span className="tabular">
+                  {jobProgress.done} dari {jobProgress.total}
+                </span>
+                <span>dokumen selesai</span>
+                {jobProgress.failed > 0 && (
+                  <span className="text-[var(--status-rejected-text)]">
+                    · {jobProgress.failed} gagal
+                  </span>
+                )}
               </span>
-              {pendingCount > 0 && (
-                <span>{pendingCount} menunggu</span>
-              )}
+              {pendingCount > 0 && <span>{pendingCount} menunggu</span>}
             </div>
-            <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-200">
+            <div
+              className="mt-2 h-1.5 overflow-hidden rounded-full bg-ink-4"
+              role="progressbar"
+              aria-valuenow={
+                jobProgress.total > 0
+                  ? Math.round(
+                      ((jobProgress.done + jobProgress.failed) /
+                        jobProgress.total) *
+                        100,
+                    )
+                  : 0
+              }
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
               <div
-                className="h-full rounded-full bg-slate-900 transition-all"
+                className="h-full rounded-full bg-ink-12 transition-[width] duration-300 ease-out"
                 style={{
                   width: `${
                     jobProgress.total > 0
@@ -179,17 +201,27 @@ export function ScanBulkPanel({
       {drafts.length > 0 && (
         <>
           <div className="mt-4 flex flex-wrap items-center gap-2">
-            <span className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[10px] font-medium text-slate-600">
+            <span className={cn(pill, "border border-line bg-panel text-ink-11")}>
               {drafts.length} draf
             </span>
-            <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[10px] font-medium text-emerald-700">
+            <span
+              className={cn(
+                pill,
+                "bg-[var(--status-approved-tint)] text-[var(--status-approved-text)]",
+              )}
+            >
               {readyCount} siap
             </span>
-            <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[10px] font-medium text-amber-700">
+            <span
+              className={cn(
+                pill,
+                "bg-[var(--status-review-tint)] text-[var(--status-review-text)]",
+              )}
+            >
               {heldCount} perlu dicek
             </span>
             {submittedCount > 0 && (
-              <span className="rounded-full border border-slate-200 bg-slate-100 px-2.5 py-1 text-[10px] font-medium text-slate-600">
+              <span className={cn(pill, "bg-ink-2 text-ink-11")}>
                 {submittedCount} tersimpan
               </span>
             )}
@@ -207,34 +239,40 @@ export function ScanBulkPanel({
                   aria-pressed={isSelected}
                   onClick={() => onSelect(draft.id)}
                   className={cn(
-                    "min-w-55 shrink-0 rounded-xl border p-3 text-left transition-colors focus-ring",
+                    "min-w-55 shrink-0 rounded-lg p-3 text-left transition-colors duration-150 ease-out focus-ring",
                     isSelected
-                      ? "border-slate-900 bg-white shadow-sm"
-                      : "border-slate-200 bg-white hover:border-slate-300",
+                      ? "border border-line bg-panel ring-1 ring-ink-12"
+                      : "bg-ink-2 hover:bg-ink-3",
                   )}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-[10px] text-slate-400">
+                    <span className="tabular font-mono text-[10px] text-ink-10">
                       #{String(index + 1).padStart(2, "0")}
                     </span>
                     <DraftStatusBadge status={getDraftStatus(draft)} />
                   </div>
-                  <p className="mt-1.5 truncate text-xs font-medium text-slate-800">
+                  <p
+                    className="mt-1.5 truncate text-xs text-ink-12"
+                    title={draft.fileName}
+                  >
                     {draft.fileName}
                   </p>
                   <div className="mt-1 flex items-center justify-between gap-2 text-[11px]">
-                    <span className="truncate text-slate-500">
+                    <span className="truncate text-ink-11">
                       {draft.promoCode || "belum ada kode"}
                     </span>
                     <span
                       className={cn(
-                        "shrink-0 font-medium",
-                        confidence < LOW_CONFIDENCE_THRESHOLD
-                          ? "text-amber-600"
-                          : "text-emerald-600",
+                        "tabular shrink-0",
+                        confidence <= 0
+                          ? "text-ink-10"
+                          : confidence < LOW_CONFIDENCE_THRESHOLD
+                            ? "text-[var(--status-review-text)]"
+                            : "text-[var(--status-approved-text)]",
                       )}
                     >
-                      {confidence > 0 ? formatConfidence(confidence) : "0%"}
+                      {/* No measurement is a dash, not a fake 0%. */}
+                      {confidence > 0 ? formatConfidence(confidence) : "–"}
                     </span>
                   </div>
                 </button>
@@ -256,13 +294,13 @@ export function ScanBulkPanel({
               />
             </div>
           ) : (
-            <div className="mt-4 rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-8 text-center text-xs text-slate-500">
+            <div className="mt-4 rounded-xl bg-ink-2 p-8 text-center text-xs text-ink-11">
               Pilih salah satu draf untuk mulai kurasi.
             </div>
           )}
 
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
-            <p className="text-[11px] leading-relaxed text-slate-500">
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-panel px-4 py-3">
+            <p className="text-[11px] leading-relaxed text-ink-11">
               Submit All hanya menyimpan baris yang lengkap.{" "}
               {heldCount > 0
                 ? `${heldCount} baris ditahan karena belum lengkap atau keyakinan di bawah ${Math.round(LOW_CONFIDENCE_THRESHOLD * 100)}%.`
@@ -277,7 +315,7 @@ export function ScanBulkPanel({
               {isSubmitting ? (
                 <>
                   <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                  Menyimpan...
+                  Menyimpan…
                 </>
               ) : (
                 `Submit All (${readyCount})`

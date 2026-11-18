@@ -17,31 +17,20 @@ import type {
   PromoSource,
 } from "@/types/promo";
 
+// Provenance is identity, not status: the icon and label carry it, so the chip
+// stays neutral and hue is spent only on a real low-confidence warning.
 const sourceConfig: Record<
   PromoSource,
-  { label: string; className: string; Icon: typeof FileText }
+  { label: string; Icon: typeof FileText }
 > = {
-  file_name: {
-    label: "Nama file",
-    className: "border-slate-200 bg-slate-50 text-slate-600",
-    Icon: FileText,
-  },
-  ai: {
-    label: "AI",
-    className: "border-sky-200 bg-sky-50 text-sky-700",
-    Icon: Sparkles,
-  },
-  master: {
-    label: "Master",
-    className: "border-violet-200 bg-violet-50 text-violet-700",
-    Icon: FileBadge,
-  },
-  manual: {
-    label: "Manual",
-    className: "border-emerald-200 bg-emerald-50 text-emerald-700",
-    Icon: PencilLine,
-  },
+  file_name: { label: "Nama file", Icon: FileText },
+  ai: { label: "AI", Icon: Sparkles },
+  master: { label: "Master", Icon: FileBadge },
+  manual: { label: "Manual", Icon: PencilLine },
 };
+
+const chipBase =
+  "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] leading-4";
 
 export function SourceChip({
   meta,
@@ -53,11 +42,7 @@ export function SourceChip({
   if (!meta) return null;
 
   if (empty) {
-    return (
-      <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-400">
-        Belum diisi
-      </span>
-    );
+    return <span className={cn(chipBase, "bg-ink-2 text-ink-10")}>Belum diisi</span>;
   }
 
   const config = sourceConfig[meta.source];
@@ -68,10 +53,10 @@ export function SourceChip({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium",
+        chipBase,
         isLow
-          ? "border-amber-200 bg-amber-50 text-amber-700"
-          : config.className,
+          ? "bg-[var(--status-review-tint)] text-[var(--status-review-text)]"
+          : "border border-line bg-panel text-ink-11",
       )}
     >
       {isLow ? (
@@ -85,48 +70,42 @@ export function SourceChip({
   );
 }
 
-const statusConfig: Record<DraftStatus, { label: string; className: string }> =
-  {
-    ready: {
-      label: "Siap",
-      className: "border-emerald-200 bg-emerald-50 text-emerald-700",
-    },
-    needs_review: {
-      label: "Perlu dicek",
-      className: "border-amber-200 bg-amber-50 text-amber-700",
-    },
-    submitted: {
-      label: "Tersimpan",
-      className: "border-slate-200 bg-slate-100 text-slate-600",
-    },
-  };
+const statusConfig: Record<DraftStatus, { label: string; className: string }> = {
+  ready: {
+    label: "Siap",
+    className:
+      "bg-[var(--status-approved-tint)] text-[var(--status-approved-text)]",
+  },
+  needs_review: {
+    label: "Perlu dicek",
+    className:
+      "bg-[var(--status-review-tint)] text-[var(--status-review-text)]",
+  },
+  submitted: {
+    label: "Tersimpan",
+    className: "border border-line bg-panel text-ink-11",
+  },
+};
 
 export function DraftStatusBadge({ status }: { status: DraftStatus }) {
   const config = statusConfig[status];
 
   return (
-    <span
-      className={cn(
-        "inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-medium",
-        config.className,
-      )}
-    >
-      {config.label}
-    </span>
+    <span className={cn(chipBase, config.className)}>{config.label}</span>
   );
 }
 
 const noticeConfig = {
   success: {
-    className: "border-emerald-200 bg-emerald-50 text-emerald-700",
+    className: "bg-[var(--status-approved-tint)] text-[var(--status-approved-text)]",
     Icon: CheckCircle2,
   },
   warning: {
-    className: "border-amber-200 bg-amber-50 text-amber-800",
+    className: "bg-[var(--status-review-tint)] text-[var(--status-review-text)]",
     Icon: AlertTriangle,
   },
   info: {
-    className: "border-sky-200 bg-sky-50 text-sky-700",
+    className: "bg-[var(--status-submitted-tint)] text-[var(--status-submitted-text)]",
     Icon: Info,
   },
 };
@@ -138,8 +117,9 @@ export function NoticeBanner({ notice }: { notice: Notice | null }) {
 
   return (
     <div
+      role={notice.tone === "warning" ? "alert" : "status"}
       className={cn(
-        "mb-4 flex items-start gap-2 rounded-xl border p-3 text-xs",
+        "mb-4 flex items-start gap-2 rounded-lg p-3 text-xs",
         config.className,
       )}
     >
@@ -151,9 +131,9 @@ export function NoticeBanner({ notice }: { notice: Notice | null }) {
 
 export function MakerCheckerNote() {
   return (
-    <div className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-[11px] leading-relaxed text-slate-500 h-full">
-      <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-slate-400" />
-      <span className="text-[12px]">Entri promo yang Anda buat tidak dapat Anda setujui sendiri.</span>
+    <div className="flex h-full items-center gap-2.5 rounded-lg bg-ink-2 px-3 py-2.5 text-xs leading-relaxed text-ink-11">
+      <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-ink-10" />
+      <span>Entri promo yang Anda buat tidak dapat Anda setujui sendiri.</span>
     </div>
   );
 }

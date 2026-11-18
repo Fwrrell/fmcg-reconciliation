@@ -6,6 +6,14 @@ export const PROMO_TYPES = [
   { value: "REMOVAL", label: "Removal" },
 ] as const;
 
+export const PROMO_TYPE_LABEL: Record<string, string> = {
+  OFF_INVOICE: "Off Invoice",
+  ON_INVOICE: "On Invoice",
+  CASH: "Cash",
+  RETUR: "Retur",
+  REMOVAL: "Removal",
+};
+
 export type PromoType = (typeof PROMO_TYPES)[number]["value"];
 
 export type PromoSource = "file_name" | "ai" | "manual" | "master";

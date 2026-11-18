@@ -1,77 +1,348 @@
-import { useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Files, PenLine, ScanLine } from "lucide-react";
+import { Download, Plus, RefreshCw, Search } from "lucide-react";
 import { PageHeader } from "@/components/common/PageHeader";
+import { StatusBadge } from "@/components/common/StatusBadge";
+import { DataTable, type DataTableColumn } from "@/components/easyui/data-table";
+import { Skeleton } from "@/components/easyui/skeleton";
+import { Button } from "@/components/ui/button";
+import { AnimatedTabs, type TabItem } from "@/components/ui/animated-tabs";
+import { Input } from "@/components/ui/form";
+import { formatRupiah } from "@/lib/promo";
+import {
+  downloadPromoExport,
+  getApiErrorMessage,
+  listPromoEntries,
+  type PromoEntryList,
+  type PromoEntryRow,
+} from "@/services/promo";
+import { useAuthStore } from "@/store/useAuthStore";
 import { usePromoStore } from "@/store/usePromoStore";
 
-const METHODS = [
-  {
-    title: "Scan AI (satu atau banyak dokumen)",
-    description: "Unggah kwitansi PDF/gambar. AI mengisi draf, Anda mengurasi sebelum submit.",
-    icon: <ScanLine className="size-4" />,
-  },
-  {
-    title: "Bulk scan",
-    description: "Unggah banyak file sekaligus; progres bisa ditinggal dan dilanjutkan.",
-    icon: <Files className="size-4" />,
-  },
-  {
-    title: "Input manual",
-    description: "Isi field promo tanpa AI, untuk dokumen yang tidak terbaca.",
-    icon: <PenLine className="size-4" />,
-  },
+const STATUS_FILTERS = [
+  { value: "", label: "Semua" },
+  { value: "SUBMITTED", label: "Menunggu" },
+  { value: "APPROVED", label: "Disetujui" },
+  { value: "DRAFT", label: "Draf" },
+  { value: "REJECTED", label: "Ditolak" },
 ];
 
-export default function EntriPromoPage() {
-  const openEntriPromoModal = usePromoStore((state) => state.openEntriPromoModal);
-  const [opened, setOpened] = useState(false);
+function formatDate(value: string | null) {
+  if (!value) return "-";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleDateString("id-ID", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+}
 
-  const handleOpen = () => {
-    openEntriPromoModal();
-    setOpened(true);
+export default function EntriPromoPage() {
+  const divisionId = useAuthStore((state) => state.activeDivisionId) ?? "";
+  const divisions = useAuthStore((state) => state.divisions);
+  const openEntriPromoModal = usePromoStore((state) => state.openEntriPromoModal);
+
+  const [status, setStatus] = useState("");
+  const [search, setSearch] = useState("");
+  const [keyword, setKeyword] = useState("");
+  const [page, setPage] = useState(1);
+  const [list, setList] = useState<PromoEntryList | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const activeDivision = divisions.find((d) => d.id === divisionId);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setKeyword(search.trim());
+      setPage(1);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  const load = useCallback(async () => {
+    if (!divisionId) return;
+
+    setLoading(true);
+    setError(null);
+
+    try {
+      const result = await listPromoEntries({
+        divisionId,
+        status,
+        q: keyword,
+        page,
+        size: 25,
+      });
+      setList(result);
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Gagal memuat data entri."));
+    } finally {
+      setLoading(false);
+    }
+  }, [divisionId, status, keyword, page]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const handleExport = async () => {
+    try {
+      await downloadPromoExport(divisionId);
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Gagal membuat file export."));
+    }
   };
+
+  const rows = list?.data ?? [];
+  const meta = list?.meta;
+  const totalPages = meta ? Math.max(1, Math.ceil(meta.total / meta.size)) : 1;
+
+  const tabItems: TabItem[] = useMemo(
+    () =>
+      STATUS_FILTERS.map((f) => ({
+        id: f.value,
+        label: f.label,
+        badge: f.value === "" ? meta?.total : meta?.counts?.[f.value],
+      })),
+    [meta]
+  );
+
+  const columns = useMemo<DataTableColumn<PromoEntryRow>[]>(
+    () => [
+      {
+        key: "created_at",
+        header: "Tanggal",
+        accessor: (r) => r.tgl_dokumen ?? r.created_at,
+        cell: (r) => (
+          <span className="whitespace-nowrap text-neutral-500">
+            {formatDate(r.tgl_dokumen ?? r.created_at)}
+          </span>
+        ),
+        width: "110px",
+      },
+      {
+        key: "kode_promo",
+        header: "Kode Promo",
+        accessor: (r) => r.kode_promo,
+        primary: true,
+        cell: (r) => (
+          <Link
+            to={`/promo/entri/${r.id}`}
+            state={{ row: r }}
+            className="whitespace-nowrap font-medium text-neutral-900 underline-offset-4 hover:underline dark:text-neutral-100"
+          >
+            {r.kode_promo}
+          </Link>
+        ),
+        width: "140px",
+      },
+      {
+        key: "nama_promo",
+        header: "Nama Promo",
+        accessor: (r) => r.nama_promo,
+        cell: (r) => (
+          <span
+            className="block truncate font-medium text-neutral-900 dark:text-neutral-100"
+            title={r.nama_promo}
+          >
+            {r.nama_promo}
+          </span>
+        ),
+        width: "minmax(220px, 1.8fr)",
+      },
+      {
+        key: "jenis_promo",
+        header: "Jenis",
+        accessor: (r) => r.jenis_promo,
+        cell: (r) => (
+          <span className="whitespace-nowrap capitalize text-neutral-600 dark:text-neutral-400">
+            {r.jenis_promo.toLowerCase().replaceAll("_", " ")}
+          </span>
+        ),
+        width: "125px",
+      },
+      {
+        key: "periode",
+        header: "Periode",
+        accessor: (r) => r.periode ?? "-",
+        cell: (r) => (
+          <span className="whitespace-nowrap text-neutral-600 dark:text-neutral-400">
+            {r.periode ?? "–"}
+          </span>
+        ),
+        width: "110px",
+      },
+      {
+        key: "outlet_name",
+        header: "Outlet",
+        accessor: (r) => r.outlet_name ?? "-",
+        cell: (r) => (
+          <span
+            className="block truncate text-neutral-600 dark:text-neutral-400"
+            title={r.outlet_name ?? undefined}
+          >
+            {r.outlet_name ?? "–"}
+          </span>
+        ),
+        width: "150px",
+      },
+      {
+        key: "nominal",
+        header: "Nominal",
+        align: "right",
+        accessor: (r) => r.nominal,
+        cell: (r) => (
+          <span className="tabular whitespace-nowrap font-medium text-neutral-900 dark:text-neutral-100">
+            {formatRupiah(r.nominal)}
+          </span>
+        ),
+        width: "140px",
+      },
+      {
+        key: "status",
+        header: "Status",
+        accessor: (r) => r.status,
+        cell: (r) => (
+          <span title={r.reject_reason ?? undefined} className="whitespace-nowrap">
+            <StatusBadge status={r.status} />
+          </span>
+        ),
+        width: "130px",
+      },
+    ],
+    []
+  );
 
   return (
     <div>
       <PageHeader
         title="Entri Promo"
-        description="Pilih cara memasukkan promo. Semua alur berakhir di kurasi sebelum disubmit."
+        description={`Kelola dan pantau seluruh data pengajuan promo di divisi ${activeDivision?.label ?? "aktif"}.`}
         actions={
-          <button
-            type="button"
-            onClick={handleOpen}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-4 text-sm text-primary-foreground shadow-[var(--shadow-primary)] transition-colors hover:bg-[var(--primary-hover)] focus-ring"
-          >
-            <ScanLine className="size-4" />
-            Mulai entri
-          </button>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleExport}
+              leftIcon={<Download className="size-4" />}
+            >
+              Export
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={openEntriPromoModal}
+              leftIcon={<Plus className="size-4" />}
+            >
+              Mulai Entri
+            </Button>
+          </div>
         }
       />
 
-      <div className="grid gap-3 sm:grid-cols-3">
-        {METHODS.map((method) => (
-          <button
-            key={method.title}
-            type="button"
-            onClick={handleOpen}
-            className="flex flex-col items-start gap-2 rounded-xl bg-panel p-4 text-left shadow-[var(--shadow-card)] transition-colors hover:bg-ink-2 focus-ring"
-          >
-            <span className="grid size-9 place-items-center rounded-lg bg-ink-3 text-ink-12">{method.icon}</span>
-            <span className="text-sm text-ink-12">{method.title}</span>
-            <span className="text-xs text-ink-11">{method.description}</span>
-          </button>
-        ))}
-      </div>
+      <div className="space-y-4 pb-6">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <AnimatedTabs
+            tabs={tabItems}
+            activeTab={status}
+            onChange={(tabId) => {
+              setStatus(tabId);
+              setPage(1);
+            }}
+            variant="pill"
+            renderContent={false}
+          />
 
-      {opened && (
-        <p className="mt-4 text-xs text-ink-11">
-          Form entri terbuka sebagai dialog. Setelah submit, entri muncul di{" "}
-          <Link to="/promo/monitoring" className="text-ink-12 underline underline-offset-4">
-            Monitoring
-          </Link>
-          .
-        </p>
-      )}
+          <div className="flex items-center gap-2">
+            <div className="w-72">
+              <Input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Cari kode / nama / outlet…"
+                leftIcon={<Search className="h-4 w-4 text-neutral-400" />}
+              />
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void load()}
+              leftIcon={<RefreshCw className="size-3.5" />}
+              aria-label="Muat ulang"
+            />
+          </div>
+        </div>
+
+        {error && (
+          <div
+            role="alert"
+            className="flex items-center justify-between rounded-xl bg-red-50 p-3 text-xs text-red-700 border border-red-200 dark:bg-red-950/30 dark:border-red-900/50 dark:text-red-300"
+          >
+            <span>{error}</span>
+            <Button variant="link" size="sm" onClick={() => void load()} className="text-red-700 dark:text-red-300">
+              Coba lagi
+            </Button>
+          </div>
+        )}
+
+        {loading ? (
+          <div className="rounded-2xl border border-neutral-200/70 bg-white p-6 dark:border-neutral-800/70 dark:bg-neutral-900">
+            <Skeleton className="h-10 w-full mb-4" />
+            <Skeleton className="h-12 w-full mb-2" />
+            <Skeleton className="h-12 w-full mb-2" />
+            <Skeleton className="h-12 w-full" />
+          </div>
+        ) : (
+          <div className="rounded-2xl border border-neutral-200/70 bg-white overflow-hidden dark:border-neutral-800/70 dark:bg-neutral-900">
+            <DataTable
+              rows={rows}
+              columns={columns}
+              selectable={false}
+              searchable={false}
+              pageSize={Infinity}
+              minWidth="1050px"
+              emptyState={
+                <div className="py-12 text-center">
+                  <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+                    Tidak ada entri promo yang cocok
+                  </p>
+                  <p className="mt-1 text-xs text-neutral-500">
+                    {keyword || status
+                      ? "Ubah kata kunci pencarian atau tab filter di atas."
+                      : "Belum ada entri promo di divisi ini. Klik 'Mulai Entri' untuk menambahkan."}
+                  </p>
+                </div>
+              }
+            />
+
+            <div className="flex items-center justify-between border-t border-neutral-200/70 px-4 py-3 text-xs text-neutral-500 dark:border-neutral-800/70">
+              <span>
+                {meta ? `${meta.total} entri total` : "—"}
+                {meta && meta.total > 0 ? ` · Halaman ${meta.page} dari ${totalPages}` : ""}
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={page <= 1 || loading}
+                  onClick={() => setPage((current) => Math.max(1, current - 1))}
+                >
+                  Sebelumnya
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={page >= totalPages || loading}
+                  onClick={() => setPage((current) => current + 1)}
+                >
+                  Berikutnya
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
