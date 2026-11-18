@@ -2,7 +2,15 @@ from app.models.audit import PromoAudit
 from app.models.document import Document
 from app.models.intake import IntakeItem, IntakeJob, RateBucket
 from app.models.promo import Promo, PromoCodeAlias, PromoEntri
-from app.models.user import AppUser, AuthEvent, AuthSession, Division, UserDivision
+from app.models.user import (
+    AppUser,
+    AuthEvent,
+    AuthSession,
+    Division,
+    LoginRateLimit,
+    PasswordToken,
+    UserDivision,
+)
 
 __all__ = [
     "AppUser",
@@ -10,6 +18,8 @@ __all__ = [
     "AuthSession",
     "Division",
     "UserDivision",
+    "PasswordToken",
+    "LoginRateLimit",
     "Promo",
     "PromoCodeAlias",
     "PromoEntri",

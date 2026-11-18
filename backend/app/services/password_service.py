@@ -4,6 +4,17 @@ from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatc
 MIN_PASSWORD_LENGTH = 12
 MAX_PASSWORD_LENGTH = 128
 
+COMMON_WEAK_PASSWORDS = {
+    "password123456",
+    "pintutiga#2026",
+    "123456789012",
+    "qwertyuiop12",
+    "administrator",
+    "admin#password",
+    "password#2026",
+    "pintutiga2026",
+}
+
 hasher = PasswordHasher(
     time_cost=3,
     memory_cost=65536,
@@ -43,6 +54,9 @@ def check_password_policy(
         return False, f"Password maksimal {MAX_PASSWORD_LENGTH} karakter."
 
     lowered = plain_password.lower()
+
+    if lowered in COMMON_WEAK_PASSWORDS:
+        return False, "Password terlalu umum dan mudah ditebak."
 
     if username and username.lower() in lowered:
         return False, "Password tidak boleh mengandung username."

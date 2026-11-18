@@ -8,15 +8,105 @@ from app import db
 from app.core.errors import AuthError
 from app.models.user import AppUser
 
+ROLE_PERMISSIONS = {
+    "SUPERADMIN": [
+        "promo.read",
+        "promo.create",
+        "promo.approve",
+        "promo.master.write",
+        "promo.export",
+        "team.read",
+        "team.write",
+        "audit.read",
+        "entri.write",
+        "monitoring.read",
+        "approval.read",
+    ],
+    "ADMIN": [
+        "promo.read",
+        "promo.create",
+        "promo.approve",
+        "promo.master.write",
+        "promo.export",
+        "team.read",
+        "team.write",
+        "audit.read",
+        "entri.write",
+        "monitoring.read",
+        "approval.read",
+    ],
+    "STAFF": ["promo.read", "promo.create", "promo.export", "entri.write", "monitoring.read"],
+    "DIVISION_ADMIN": [
+        "promo.read",
+        "promo.create",
+        "promo.approve",
+        "promo.master.write",
+        "promo.export",
+        "team.read",
+        "team.write",
+        "audit.read",
+        "entri.write",
+        "monitoring.read",
+        "approval.read",
+    ],
+    "FINANCE_STAFF": ["promo.read", "promo.create", "promo.export", "entri.write", "monitoring.read"],
+    "APPROVER": ["promo.read", "promo.approve", "promo.export", "approval.read", "monitoring.read"],
+    "AUDITOR": ["promo.read", "promo.export", "audit.read", "monitoring.read"],
+}
+
 
 def require_auth(view):
     @wraps(view)
     def wrapper(*args, **kwargs):
         claims = _read_claims()
+        user = _load_user(claims)
 
-        g.current_user = _load_user(claims)
+        g.current_user = user
+        g.user = user
         g.token_claims = claims
 
+        return view(*args, **kwargs)
+
+    return wrapper
+
+
+def require_permission(required_permission: str):
+    def decorator(view):
+        @wraps(view)
+        def wrapper(*args, **kwargs):
+            user = getattr(g, "current_user", None) or getattr(g, "user", None)
+            if not user:
+                raise AuthError("AUTH_ERROR", "Unauthenticated.", 401)
+
+            if getattr(user, "is_admin", False):
+                return view(*args, **kwargs)
+
+            claims = getattr(g, "token_claims", {})
+            user_perms = claims.get("perms", [])
+
+            # Fallback if perms is not in token claims
+            if not user_perms:
+                active_div_id = getattr(user, "last_division_id", None)
+                for membership in user.division_memberships:
+                    if active_div_id is None or membership.division_id == active_div_id:
+                        user_perms.extend(ROLE_PERMISSIONS.get(membership.role, []))
+
+            if required_permission not in user_perms and "*" not in user_perms:
+                raise AuthError("FORBIDDEN", "You do not have permission for this action.", 403)
+
+            return view(*args, **kwargs)
+
+        return wrapper
+
+    return decorator
+
+
+def require_platform_admin(view):
+    @wraps(view)
+    def wrapper(*args, **kwargs):
+        user = getattr(g, "current_user", None) or getattr(g, "user", None)
+        if not user or not getattr(user, "is_admin", False):
+            raise AuthError("FORBIDDEN", "Platform administrator privilege required.", 403)
         return view(*args, **kwargs)
 
     return wrapper

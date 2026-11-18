@@ -72,6 +72,11 @@ class AppUser(db.Model):
         back_populates="user", cascade="all, delete-orphan"
     )
     auth_events: Mapped[list["AuthEvent"]] = relationship(back_populates="user")
+    password_tokens: Mapped[list["PasswordToken"]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+        foreign_keys="PasswordToken.user_id",
+    )
 
     def __repr__(self) -> str:
         return f"<AppUser {self.username} ({self.status})>"
@@ -192,3 +197,42 @@ class AuthEvent(db.Model):
 
     def __repr__(self) -> str:
         return f"<AuthEvent {self.event_type} {self.outcome}>"
+
+
+class PasswordToken(db.Model):
+    __tablename__ = "password_token"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("app_user.id"), nullable=False, index=True
+    )
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)  # INVITE, RESET
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("app_user.id"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    user: Mapped["AppUser"] = relationship(
+        back_populates="password_tokens", foreign_keys=[user_id]
+    )
+
+    def __repr__(self) -> str:
+        return f"<PasswordToken {self.kind} user={self.user_id} used={bool(self.used_at)}>"
+
+
+class LoginRateLimit(db.Model):
+    __tablename__ = "login_rate_limit"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    ip: Mapped[str] = mapped_column(String(45), nullable=False, index=True)
+    attempted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
+    outcome: Mapped[str] = mapped_column(String(20), default="FAILURE")
+
+    def __repr__(self) -> str:
+        return f"<LoginRateLimit ip={self.ip} at={self.attempted_at}>"
+
