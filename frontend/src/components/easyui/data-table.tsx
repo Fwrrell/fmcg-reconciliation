@@ -88,6 +88,8 @@ export interface DataTableProps<T extends { id: Id }> {
   emptyState?: ReactNode;
   ariaLabel?: string;
   className?: string;
+  /** Minimum width for desktop table grid (e.g. "1000px") to enable horizontal scroll */
+  minWidth?: string | number;
 }
 
 /* ========================================================================== */
@@ -362,6 +364,7 @@ export function DataTable<T extends { id: Id }>({
   emptyState,
   ariaLabel = "Data table",
   className = "",
+  minWidth,
 }: DataTableProps<T>) {
   const reduce = useReducedMotion();
   const [rootRef, width] = useElementWidth<HTMLDivElement>(960);
@@ -371,7 +374,6 @@ export function DataTable<T extends { id: Id }>({
   const [innerSort, setInnerSort] = useState<SortState>(defaultSort);
   const [innerSel, setInnerSel] = useState<Id[]>([]);
   const [limit, setLimit] = useState(pageSize);
-  const [scrolled, setScrolled] = useState(false);
   const [announce, setAnnounce] = useState("");
   const lastClicked = useRef<number | null>(null);
 
@@ -508,13 +510,12 @@ export function DataTable<T extends { id: Id }>({
             className="h-10 w-full rounded-xl bg-black/[0.04] pl-9 pr-3 text-[16px] text-neutral-900 outline-none transition-shadow placeholder:text-neutral-400 focus:ring-2 focus:ring-neutral-400/50 dark:bg-white/[0.05] dark:text-neutral-100 sm:h-9 sm:text-[13.5px] dark:focus:ring-white/25 [&::-webkit-search-cancel-button]:hidden"
           />
         </label>
-      ) : (
-        <span className={`text-[13px] ${muted}`}>{processed.length} rows</span>
+      ) : <div />}
+      {toolbar && (
+        <div className="flex shrink-0 items-center gap-2">
+          {toolbar}
+        </div>
       )}
-      <div className="flex shrink-0 items-center gap-2">
-        {searchable && <span className={`hidden text-[12.5px] tabular-nums sm:block ${muted}`}>{processed.length} rows</span>}
-        {toolbar}
-      </div>
     </motion.div>
   );
 
@@ -563,7 +564,6 @@ export function DataTable<T extends { id: Id }>({
       className={cx(
         "sticky top-0 z-10 grid items-center border-b bg-white/90 text-[12px] font-medium backdrop-blur dark:bg-[#0b0b0c]/90",
         hairline,
-        scrolled && "shadow-[0_8px_16px_-12px_rgba(0,0,0,0.25)]",
       )}
       style={{ gridTemplateColumns: tracks }}
     >
@@ -732,24 +732,26 @@ export function DataTable<T extends { id: Id }>({
     </div>
   );
 
+  const hasToolbar = searchable || Boolean(toolbar) || (selectable && selectedIds.length > 0);
+
   return (
     <div ref={rootRef} className={cx("w-full text-neutral-700 antialiased dark:text-neutral-300", className)}>
-      {/* toolbar / selection bar (same height so nothing jumps) */}
-      <div className="relative mb-3 h-11">
-        <AnimatePresence mode="wait" initial={false}>
-          {selectedIds.length > 0 && selectable ? selectionBar : normalBar}
-        </AnimatePresence>
-      </div>
+      {/* toolbar / selection bar (only if search, toolbar, or selection is active) */}
+      {hasToolbar && (
+        <div className="relative mb-3 h-11">
+          <AnimatePresence mode="wait" initial={false}>
+            {selectedIds.length > 0 && selectable ? selectionBar : normalBar}
+          </AnimatePresence>
+        </div>
+      )}
 
       <div
         className={cx(!cards && "overflow-hidden rounded-2xl bg-white dark:bg-[#0b0b0c]", !cards && ring)}
-        style={!cards ? { boxShadow: "0 1px 2px rgba(0,0,0,0.04), 0 24px 48px -32px rgba(0,0,0,0.2)" } : undefined}
       >
         {cards && header}
         <motion.div
           layoutScroll
-          onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 2)}
-          className={cx(!cards && "overflow-auto overscroll-contain")}
+          className={cx(!cards && "overflow-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden")}
           style={!cards ? { maxHeight } : undefined}
           tabIndex={!cards ? 0 : undefined}
           aria-label={!cards ? `${ariaLabel} (scrollable)` : undefined}
@@ -759,7 +761,8 @@ export function DataTable<T extends { id: Id }>({
             aria-label={ariaLabel}
             aria-rowcount={processed.length + 1}
             aria-colcount={cols.length + (selectable ? 1 : 0)}
-            className={cx(!cards && "min-w-[560px]")}
+            className={cx(!cards && !minWidth && "min-w-[560px]")}
+            style={!cards && minWidth ? { minWidth } : undefined}
           >
             {!cards && header}
             <div role="rowgroup" className={cx("relative", cards && "flex flex-col gap-2.5")}>

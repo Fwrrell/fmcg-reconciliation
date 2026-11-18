@@ -583,7 +583,7 @@ export const Switch: React.FC<SwitchProps> = ({
         <motion.span
           animate={{ x: current ? 16 : 2 }}
           transition={motionTransitions.springSnappy}
-          className="pointer-events-none block h-3.5 w-3.5 my-auto top-0 bottom-0 rounded-full bg-white shadow-xs"
+          className="pointer-events-none block h-3.5 w-3.5 my-auto top-0 bottom-0 rounded-full bg-white"
         />
       </button>
     </div>

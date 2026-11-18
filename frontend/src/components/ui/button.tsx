@@ -41,9 +41,9 @@ export interface ButtonProps
 
 const variantStyles: Record<ButtonVariant, string> = {
   default:
-    'bg-primary text-primary-foreground hover:bg-primary/90 shadow-xs border border-transparent font-medium cursor-pointer',
+    'bg-primary text-primary-foreground hover:bg-primary/90 border border-transparent font-medium cursor-pointer',
   primary:
-    'bg-primary text-primary-foreground hover:bg-primary/90 shadow-xs border border-transparent font-medium cursor-pointer',
+    'bg-primary text-primary-foreground hover:bg-primary/90 border border-transparent font-medium cursor-pointer',
   secondary:
     'bg-secondary text-secondary-foreground border border-border hover:bg-secondary/70 cursor-pointer',
   outline:

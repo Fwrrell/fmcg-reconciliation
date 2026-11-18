@@ -56,6 +56,7 @@ export interface StatCardProps {
   format?: (n: number) => string;
   color?: string;
   animated?: boolean;
+  showPercentage?: boolean;
   className?: string;
 }
 
@@ -71,6 +72,7 @@ export function StatCard({
   format = defaultFormat,
   color = CHART_COLORS[0],
   animated = true,
+  showPercentage = false,
   className = "",
 }: StatCardProps) {
   const reduce = useReducedMotion();
@@ -162,26 +164,27 @@ export function StatCard({
       onPointerLeave={(e) => e.pointerType === "mouse" && setActive(null)}
       onKeyDown={onKey}
       onBlur={() => setActive(null)}
-      className={`group relative min-w-0 select-none overflow-hidden rounded-2xl bg-white pt-4 text-neutral-700 transition-[box-shadow] duration-200 dark:bg-[#0b0b0c] dark:text-neutral-300 ${ring} ${focus} [@media(hover:hover)]:hover:ring-black/15 dark:[@media(hover:hover)]:hover:ring-white/15 ${className}`}
-      style={{ boxShadow: "0 1px 2px rgba(0,0,0,0.04), 0 18px 36px -28px rgba(0,0,0,0.2)" }}
+      className={`group relative min-w-0 select-none overflow-hidden rounded-2xl bg-white pt-4 text-neutral-700 dark:bg-[#0b0b0c] dark:text-neutral-300 ${ring} ${focus} [@media(hover:hover)]:hover:ring-black/15 dark:[@media(hover:hover)]:hover:ring-white/15 ${className}`}
     >
       <div className="flex items-start justify-between gap-3 px-4">
         <p className={`truncate text-[12.5px] ${muted}`}>{label}</p>
-        <span
-          className={cx(
-            "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-medium tabular-nums",
-            good === null && "bg-black/[0.05] text-neutral-500 dark:bg-white/[0.06]",
-            good === true && "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
-            good === false && "bg-rose-500/10 text-rose-600 dark:text-rose-400",
-          )}
-        >
-          {rounded !== 0 && (
-            <svg viewBox="0 0 10 10" className={cx("h-2 w-2", rounded < 0 && "rotate-180")} fill="currentColor" aria-hidden>
-              <path d="M5 1.5 9 7.5H1Z" />
-            </svg>
-          )}
-          {pctText(Math.abs(rounded))}
-        </span>
+        {showPercentage && (
+          <span
+            className={cx(
+              "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-medium tabular-nums",
+              good === null && "bg-black/[0.05] text-neutral-500 dark:bg-white/[0.06]",
+              good === true && "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+              good === false && "bg-rose-500/10 text-rose-600 dark:text-rose-400",
+            )}
+          >
+            {rounded !== 0 && (
+              <svg viewBox="0 0 10 10" className={cx("h-2 w-2", rounded < 0 && "rotate-180")} fill="currentColor" aria-hidden>
+                <path d="M5 1.5 9 7.5H1Z" />
+              </svg>
+            )}
+            {pctText(Math.abs(rounded))}
+          </span>
+        )}
       </div>
 
       <p className="mt-1.5 px-4 text-[28px] font-semibold leading-none tracking-[-0.035em] tabular-nums text-neutral-900 dark:text-neutral-50 sm:text-[30px]">

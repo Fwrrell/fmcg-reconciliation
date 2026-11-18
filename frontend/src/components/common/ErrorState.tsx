@@ -7,7 +7,7 @@ export function ErrorState({ message, onRetry }: { message: string; onRetry?: ()
         <button
           type="button"
           onClick={onRetry}
-          className="mt-2 h-9 rounded-lg bg-panel px-4 text-sm text-ink-12 shadow-[var(--shadow-button)] focus-ring"
+          className="mt-2 h-9 rounded-lg border border-line bg-panel px-4 text-sm text-ink-12 focus-ring"
         >
           Coba lagi
         </button>

@@ -124,6 +124,15 @@
   --radius-2xl: 10px;
   --radius-3xl: var(--radius-feature);
   --radius-4xl: var(--radius-sheet);
+
+  /* All shadow utilities explicitly set to none */
+  --shadow-xs: none;
+  --shadow-sm: none;
+  --shadow-md: none;
+  --shadow-lg: none;
+  --shadow-xl: none;
+  --shadow-2xl: none;
+  --shadow: none;
 }
 
 /* Curves, defined once so `ease-out` and var(--ease-out) agree. */
@@ -232,23 +241,18 @@
   --status-review-solid: var(--amber-9);
   --status-review-text: var(--amber-11);
 
-  /* Shadows: every light shadow reads --shadow-ink, and the ladder stays crisp. */
-  --shadow-ink: 11 11 11;
-  --shadow-button: 0 1px 2px 0 rgb(var(--shadow-ink) / .12), 0 0 0 1px rgb(var(--shadow-ink) / .08);
-  --shadow-primary: 0 0 0 1px var(--ink-1);
-  --shadow-toggle: var(--shadow-button);
-  --shadow-card: 0 0 0 1px rgb(var(--shadow-ink) / .07), 0 1px 2px 0 rgb(var(--shadow-ink) / .12),
-    0 3px 4px -2px rgb(var(--shadow-ink) / .08);
-  --shadow-table: 0 1px 2px 0 rgb(var(--shadow-ink) / .12);
-  --shadow-panel: 0 0 0 0.5px var(--ink-a4), 0 1px 2px 0 rgb(var(--shadow-ink) / .015),
-    0 3px 4px -2px rgb(var(--shadow-ink) / .025);
-  --shadow-menu: 0 0 0 1px rgb(var(--shadow-ink) / .08), 0 1px 2px 0 rgb(var(--shadow-ink) / .12),
-    0 4px 8px -4px rgb(var(--shadow-ink) / .16);
-  --shadow-popover: var(--shadow-menu);
-  --shadow-modal: 0 0 0 1px rgb(var(--shadow-ink) / .07), 0 1px 2px 0 rgb(var(--shadow-ink) / .14),
-    0 6px 8px -4px rgb(var(--shadow-ink) / .14);
-  --shadow-badge: 0 1px 2px 0 color-mix(in srgb, currentColor 16%, transparent),
-    0 0 0 1px color-mix(in srgb, currentColor 14%, transparent);
+  /* Shadows: completely removed as requested */
+  --shadow-ink: none;
+  --shadow-button: none;
+  --shadow-primary: none;
+  --shadow-toggle: none;
+  --shadow-card: none;
+  --shadow-table: none;
+  --shadow-panel: none;
+  --shadow-menu: none;
+  --shadow-popover: none;
+  --shadow-modal: none;
+  --shadow-badge: none;
   --backdrop: rgb(0 0 0 / .3);
 
   /* EasyUI bridge. Components read these; they resolve against their theme. */
@@ -261,7 +265,7 @@
   --text-subtle: var(--ink-9);
   --border: var(--line);
   --border-hover: var(--ink-7);
-  --shadow-elevated: var(--shadow-modal);
+  --shadow-elevated: none;
 
   /* Shape, sizes, type roles. */
   --radius-control: 6px;
@@ -374,18 +378,18 @@
   --amber-10: oklch(0.83 0.15 80);
   --amber-11: oklch(0.85 0.11 80);
 
-  /* Every dark edge is 0.5px: one solid outline plus a tight black drop. */
-  --shadow-button: 0 0 0 0.5px var(--ink-6), 0 1px 2px 0 rgb(0 0 0 / .5);
-  --shadow-primary: 0 0 0 0.5px var(--primary-bg), 0 1px 2px 0 rgb(0 0 0 / .5);
-  --shadow-card: 0 0 0 0.5px var(--ink-6), 0 1px 2px 0 rgb(0 0 0 / .5), 0 3px 4px -2px rgb(0 0 0 / .4);
-  --shadow-table: 0 1px 2px 0 rgb(0 0 0 / .5);
-  --shadow-panel: 0 0 0 0.5px var(--ink-a3), 0 1px 2px 0 rgb(0 0 0 / .5), 0 3px 4px -2px rgb(0 0 0 / .4);
-  --shadow-menu: 0 0 0 0.5px var(--ink-7), 0 1px 2px 0 rgb(0 0 0 / .5), 0 4px 8px -4px rgb(0 0 0 / .5);
-  --shadow-modal: 0 0 0 0.5px var(--ink-7), 0 1px 2px 0 rgb(0 0 0 / .5), 0 6px 8px -4px rgb(0 0 0 / .5);
-  --shadow-badge: 0 0 0 0.5px color-mix(in srgb, currentColor 34%, #000), 0 1px 2px 0 rgb(0 0 0 / .5);
+  /* Every dark edge has no shadow */
+  --shadow-button: none;
+  --shadow-primary: none;
+  --shadow-card: none;
+  --shadow-table: none;
+  --shadow-panel: none;
+  --shadow-menu: none;
+  --shadow-modal: none;
+  --shadow-badge: none;
   --backdrop: rgb(0 0 0 / .9);
 
-  --shadow-elevated: var(--shadow-modal);
+  --shadow-elevated: none;
 }
 
 /* Surfaces own their ground; steps 1-7 shift so every child keeps its contrast. */
@@ -439,8 +443,24 @@
 }
 
 @layer base {
-  * {
+  *, *::before, *::after {
     @apply border-border outline-ring/50;
+    scrollbar-width: none !important;
+    -ms-overflow-style: none !important;
+  }
+  ::-webkit-scrollbar {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+    background: transparent !important;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
   }
   body {
     @apply bg-background text-foreground;

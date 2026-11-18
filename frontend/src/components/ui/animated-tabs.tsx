@@ -93,7 +93,7 @@ export const AnimatedTabs: React.FC<AnimatedTabsProps> = ({
                 <motion.div
                   layoutId={indicatorLayoutId}
                   className={cn(
-                    'absolute inset-0 shadow-sm',
+                    'absolute inset-0',
                     isGlass
                       ? 'rounded-full bg-white border border-slate-200'
                       : 'rounded-lg bg-white border border-slate-200'

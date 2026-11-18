@@ -113,7 +113,7 @@ export function Tooltip({
     <motion.div
       ref={ref}
       aria-hidden
-      className={`pointer-events-none absolute left-0 top-0 z-20 min-w-[112px] rounded-xl bg-white/95 px-3 py-2 text-[12px] shadow-lg backdrop-blur dark:bg-neutral-900/95 ${ring}`}
+      className={`pointer-events-none absolute left-0 top-0 z-20 min-w-[112px] rounded-xl border border-neutral-200 bg-white/95 px-3 py-2 text-[12px] backdrop-blur dark:border-neutral-800 dark:bg-neutral-900/95 ${ring}`}
       style={{ x, y }}
       initial={false}
       animate={{ opacity: pos ? 1 : 0 }}
@@ -190,7 +190,7 @@ export function SegmentedControl<T extends string>({
             {on && (
               <motion.span
                 layoutId={id}
-                className="absolute inset-0 -z-10 rounded-full bg-white shadow-sm dark:bg-neutral-800"
+                className="absolute inset-0 -z-10 rounded-full border border-neutral-200 bg-white dark:border-neutral-700 dark:bg-neutral-800"
                 transition={{ type: "spring", duration: 0.3, bounce: 0.15 }}
               />
             )}

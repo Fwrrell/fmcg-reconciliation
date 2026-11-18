@@ -19,7 +19,7 @@ export interface SettleModalProps {
   /** Click on backdrop closes the modal (default true) */
   closeOnBackdrop?: boolean;
   /** Maximum width of the modal (Tailwind class) */
-  size?: 'sm' | 'md' | 'lg';
+  size?: 'sm' | 'md' | 'lg' | 'xl';
   className?: string;
 }
 
@@ -27,6 +27,7 @@ const sizeMap: Record<NonNullable<SettleModalProps['size']>, string> = {
   sm: 'max-w-sm',
   md: 'max-w-md',
   lg: 'max-w-lg',
+  xl: 'max-w-3xl',
 };
 
 /**
@@ -97,7 +98,7 @@ export const SettleModal: React.FC<SettleModalProps> = ({
               ease: [0.16, 1, 0.3, 1],
             }}
             className={cn(
-              'relative w-full rounded-2xl border border-[var(--border)] bg-[var(--surface)] text-[var(--text-primary)] shadow-[var(--shadow-elevated)] p-6 sm:p-8 focus:outline-none',
+              'relative w-full rounded-2xl border border-[var(--border)] bg-[var(--surface)] text-[var(--text-primary)] p-6 sm:p-8 focus:outline-none',
               sizeMap[size],
               className
             )}

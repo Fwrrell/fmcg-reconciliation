@@ -240,7 +240,7 @@ export function SheetContent({
             aria-describedby={hasDesc ? descId : undefined}
             tabIndex={-1}
             className={cn(
-              "absolute flex flex-col overflow-hidden border-neutral-200 bg-white text-neutral-900 shadow-2xl outline-none dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-100",
+              "absolute flex flex-col overflow-hidden border-neutral-200 bg-white text-neutral-900 outline-none dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-100",
               cfg.pos,
               className
             )}
