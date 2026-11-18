@@ -78,6 +78,55 @@ export async function logout(): Promise<void> {
   useAuthStore.getState().clearAuth();
 }
 
+export async function logoutAll(): Promise<void> {
+  await api.post("/auth/logout-all").catch(() => undefined);
+  useAuthStore.getState().clearAuth();
+}
+
+export interface InviteInfoResponse {
+  user_id: string;
+  email: string;
+  full_name: string;
+  kind: "INVITE" | "RESET";
+}
+
+export async function getInviteInfo(token: string): Promise<InviteInfoResponse> {
+  const response = await api.get(`/auth/invite/${token}`);
+  return response.data;
+}
+
+export interface AcceptInviteResponse {
+  message: string;
+  access_token: string;
+  user: {
+    id: string;
+    username: string;
+    full_name: string;
+    status: string;
+    is_admin: boolean;
+  };
+  divisions: {
+    id: string;
+    code: string;
+    label: string;
+    role: string;
+  }[];
+  active_division_id: string | null;
+}
+
+export async function acceptInvite(payload: { token: string; password: string }): Promise<AcceptInviteResponse> {
+  const response = await api.post("/auth/invite/accept", payload);
+  return response.data;
+}
+
+export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
+  await api.post("/auth/password", {
+    current_password: currentPassword,
+    new_password: newPassword,
+  });
+  useAuthStore.getState().setMustChangePassword(false);
+}
+
 api.interceptors.request.use((config) => {
   const token = useAuthStore.getState().token;
   if (token) {

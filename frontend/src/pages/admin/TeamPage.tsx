@@ -1,49 +1,274 @@
-import { Link } from "react-router-dom";
-import { UserPlus } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { Check, Copy, KeyRound, RefreshCw, UserPlus, X } from "lucide-react";
 import { PageHeader } from "@/components/common/PageHeader";
+import { StatusBadge } from "@/components/common/StatusBadge";
 import { EmptyState } from "@/components/common/EmptyState";
+import { DataTable, type DataTableColumn } from "@/components/easyui/data-table";
+import { Skeleton } from "@/components/easyui/skeleton";
+import { Button } from "@/components/ui/button";
+import { CreateUserModal } from "@/components/users/CreateUserModal";
+import { ROLE_LABEL } from "@/lib/permissions";
+import { listUsers, resetUserPassword, type PlatformUser, type ResetPasswordResponse } from "@/services/admin";
+import { useAuthStore } from "@/store/useAuthStore";
 
 export default function TeamPage() {
+  const navigate = useNavigate();
+  const activeDivisionId = useAuthStore((state) => state.activeDivisionId);
+  const divisions = useAuthStore((state) => state.divisions);
+  const activeDivision = divisions.find((d) => d.id === activeDivisionId);
+
+  const [members, setMembers] = useState<PlatformUser[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+
+  // Reset password modal state
+  const [resetData, setResetData] = useState<{ user: PlatformUser; result: ResetPasswordResponse } | null>(null);
+  const [resetCopied, setResetCopied] = useState(false);
+  const [resetBusy, setResetBusy] = useState(false);
+
+  const handleTriggerReset = async (targetUser: PlatformUser) => {
+    if (!window.confirm(`Yakin ingin membuat tautan reset password untuk ${targetUser.full_name}? Seluruh sesi aktif pengguna ini akan langsung dicabut.`)) {
+      return;
+    }
+    setResetBusy(true);
+    try {
+      const res = await resetUserPassword(targetUser.id);
+      setResetData({ user: targetUser, result: res });
+      await loadTeam();
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "Gagal membuat tautan reset password.");
+    } finally {
+      setResetBusy(false);
+    }
+  };
+
+  const handleCopyReset = async () => {
+    if (!resetData) return;
+    const fullUrl = `${window.location.origin}${resetData.result.reset_url}`;
+    await navigator.clipboard.writeText(fullUrl);
+    setResetCopied(true);
+    setTimeout(() => setResetCopied(false), 2500);
+  };
+
+  const loadTeam = useCallback(async () => {
+    if (!activeDivisionId) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await listUsers({ division_id: activeDivisionId });
+      setMembers(res.data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Gagal memuat daftar anggota divisi.");
+    } finally {
+      setLoading(false);
+    }
+  }, [activeDivisionId]);
+
+  useEffect(() => {
+    void loadTeam();
+  }, [loadTeam]);
+
+  const columns = useMemo<DataTableColumn<PlatformUser>[]>(
+    () => [
+      {
+        key: "full_name",
+        header: "Nama",
+        accessor: (r) => r.full_name,
+        primary: true,
+        cell: (r) => (
+          <span className="font-semibold text-neutral-900 dark:text-neutral-100">
+            {r.full_name}
+          </span>
+        ),
+        width: "1.5fr",
+      },
+      {
+        key: "username",
+        header: "Username / Email",
+        accessor: (r) => r.username,
+        cell: (r) => (
+          <div>
+            <span className="font-mono text-xs text-neutral-800 dark:text-neutral-200">{r.username}</span>
+            {r.email && <span className="block text-xs text-neutral-400">{r.email}</span>}
+          </div>
+        ),
+        width: "1.5fr",
+      },
+      {
+        key: "role",
+        header: "Peran di Divisi",
+        accessor: (r) => {
+          const divAssignment = r.divisions.find((d) => d.id === activeDivisionId);
+          return r.is_admin ? "Superadmin" : divAssignment ? ROLE_LABEL[divAssignment.role] ?? divAssignment.role : "–";
+        },
+        cell: (r) => {
+          const divAssignment = r.divisions.find((d) => d.id === activeDivisionId);
+          const roleLabel = r.is_admin ? "Superadmin" : divAssignment ? ROLE_LABEL[divAssignment.role] ?? divAssignment.role : "–";
+          return (
+            <span className="inline-flex rounded-md bg-neutral-100 px-2 py-0.5 text-xs font-medium text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
+              {roleLabel}
+            </span>
+          );
+        },
+        width: "140px",
+      },
+      {
+        key: "status",
+        header: "Status Akun",
+        accessor: (r) => r.status,
+        cell: (r) => <StatusBadge status={r.status} />,
+        width: "120px",
+      },
+      {
+        key: "actions",
+        header: "Aksi",
+        align: "right",
+        sortable: false,
+        cell: (r) => (
+          <Button
+            variant="ghost"
+            size="sm"
+            title="Reset Password"
+            disabled={resetBusy}
+            onClick={(e) => {
+              e.stopPropagation();
+              void handleTriggerReset(r);
+            }}
+            leftIcon={<KeyRound className="size-3 text-neutral-500" />}
+          >
+            Reset Sandi
+          </Button>
+        ),
+        width: "120px",
+      },
+    ],
+    [activeDivisionId, resetBusy]
+  );
+
   return (
     <div>
       <PageHeader
-        title="Tim & akses"
-        description="Anggota dan peran di divisi aktif. Data anggota menunggu endpoint manajemen tim."
+        title={`Tim & Akses Divisi ${activeDivision?.label || ""}`}
+        description="Daftar rekan kerja dan staf yang ditugaskan di divisi ini beserta hak akses operasionalnya."
         actions={
-          <Link
-            to="/tim/undang"
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-4 text-sm text-primary-foreground shadow-[var(--shadow-primary)] transition-colors hover:bg-[var(--primary-hover)] focus-ring"
-          >
-            <UserPlus className="size-4" />
-            Undang anggota
-          </Link>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void loadTeam()}
+              leftIcon={<RefreshCw className="size-4" />}
+            >
+              Muat Ulang
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => setIsCreateModalOpen(true)}
+              leftIcon={<UserPlus className="size-4" />}
+            >
+              Tambah Anggota
+            </Button>
+          </div>
         }
       />
 
-      <div className="overflow-hidden rounded-xl bg-panel shadow-[var(--shadow-table)]">
-        <table className="w-full text-left text-sm">
-          <thead className="bg-ink-2 text-xs text-ink-10">
-            <tr>
-              {["Nama", "Username", "Peran", "Status", "Aksi"].map((column) => (
-                <th key={column} className="whitespace-nowrap px-4 py-2.5 font-normal">
-                  {column}
-                </th>
-              ))}
-            </tr>
-          </thead>
-        </table>
-        <EmptyState
-          title="Data anggota belum tersedia"
-          description="Endpoint daftar anggota divisi belum ada. Setelah tersedia, tabel ini menampilkan nama, username, peran, dan status keanggotaan."
-          action={
-            <Link to="/tim/undang" className="inline-flex h-9 items-center rounded-lg bg-panel px-4 text-sm text-ink-12 shadow-[var(--shadow-button)] focus-ring">
-              Buka form undangan
-            </Link>
-          }
-        />
-      </div>
+      {error ? (
+        <div
+          role="alert"
+          className="rounded-xl bg-red-50 p-4 text-xs text-red-700 border border-red-200 dark:bg-red-950/30 dark:border-red-900/50 dark:text-red-300"
+        >
+          {error}
+        </div>
+      ) : loading ? (
+        <div className="rounded-2xl border border-neutral-200/70 bg-white p-6 dark:border-neutral-800/70 dark:bg-neutral-900">
+          <Skeleton className="h-10 w-full mb-4" />
+          <Skeleton className="h-12 w-full mb-2" />
+          <Skeleton className="h-12 w-full mb-2" />
+          <Skeleton className="h-12 w-full" />
+        </div>
+      ) : members.length === 0 ? (
+        <div className="rounded-2xl border border-neutral-200/70 bg-white p-12 text-center dark:border-neutral-800/70 dark:bg-neutral-900">
+          <EmptyState
+            title="Belum ada anggota tim"
+            description={`Belum ada pengguna yang di-assign ke divisi ${activeDivision?.label || "ini"}.`}
+          />
+        </div>
+      ) : (
+        <div className="rounded-2xl border border-neutral-200/70 bg-white overflow-hidden dark:border-neutral-800/70 dark:bg-neutral-900">
+          <DataTable
+            rows={members}
+            columns={columns}
+            selectable={false}
+            searchable={false}
+            pageSize={Infinity}
+          />
+        </div>
+      )}
 
-      <p className="mt-3 text-xs text-ink-10">Menunggu API backend: GET /divisi/&#123;id&#125;/anggota, PATCH /divisi/&#123;id&#125;/anggota/&#123;user&#125;.</p>
+      {/* Reset Password Modal */}
+      {resetData && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs"
+        >
+          <div className="relative w-full max-w-md rounded-2xl bg-white p-6 border border-neutral-200 dark:border-neutral-800 dark:bg-neutral-900">
+            <div className="flex items-center justify-between pb-3 border-b border-neutral-100 dark:border-neutral-800">
+              <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                Tautan Reset Kata Sandi Dibuat
+              </h3>
+              <button
+                type="button"
+                onClick={() => setResetData(null)}
+                className="text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+            <p className="mt-3 text-xs text-neutral-600 dark:text-neutral-400 leading-relaxed">
+              Seluruh sesi aktif untuk <strong className="text-neutral-900 dark:text-neutral-100">{resetData.user.full_name}</strong> telah dicabut.
+              Tautan berikut berlaku selama <strong>30 menit</strong>. Salin dan kirimkan tautan ini kepada anggota untuk
+              mengatur kata sandi baru secara mandiri:
+            </p>
+            <div className="mt-3 flex items-center gap-2">
+              <input
+                type="text"
+                readOnly
+                value={`${window.location.origin}${resetData.result.reset_url}`}
+                className="h-9 flex-1 select-all rounded-lg border border-neutral-300 bg-neutral-50 px-2.5 font-mono text-xs text-neutral-800 outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-200"
+              />
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                onClick={handleCopyReset}
+                leftIcon={resetCopied ? <Check className="size-3.5 text-emerald-400" /> : <Copy className="size-3.5" />}
+              >
+                {resetCopied ? "Tersalin" : "Salin"}
+              </Button>
+            </div>
+            <div className="mt-5 flex justify-end">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setResetData(null)}
+              >
+                Tutup
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Create User Modal */}
+      <CreateUserModal
+        open={isCreateModalOpen}
+        onClose={() => setIsCreateModalOpen(false)}
+        onSuccess={() => void loadTeam()}
+        defaultDivisionId={activeDivisionId ?? undefined}
+      />
     </div>
   );
 }

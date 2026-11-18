@@ -37,6 +37,7 @@ interface AuthState {
   setActiveDivision: (token: string, activeDivisionId: string) => void;
   openDivisionModal: () => void;
   closeDivisionModal: () => void;
+  setMustChangePassword: (mustChangePassword: boolean) => void;
   clearAuth: () => void;
 }
 
@@ -59,6 +60,8 @@ export const useAuthStore = create<AuthState>((set) => ({
   openDivisionModal: () => set({ isDivisionModalOpen: true }),
 
   closeDivisionModal: () => set({ isDivisionModalOpen: false }),
+
+  setMustChangePassword: (mustChangePassword) => set({ mustChangePassword }),
 
   clearAuth: () =>
     set({
