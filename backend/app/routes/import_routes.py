@@ -1,0 +1,247 @@
+import logging
+import uuid
+from flask import Blueprint, g, jsonify, request
+from werkzeug.exceptions import BadRequest, Forbidden, NotFound
+
+from app import db
+from app.models.import_model import ImportBatch, ImportRow
+from app.services.import_engine import (
+    cancel_staging_batch,
+    create_staging_batch,
+    post_staging_batch,
+)
+from app.utils.security import require_auth, require_permission
+
+logger = logging.getLogger(__name__)
+
+import_bp = Blueprint("imports", __name__, url_prefix="/api/imports")
+
+
+@import_bp.route("", methods=["POST"])
+@require_auth
+@require_permission("promo.create")
+def upload_and_stage():
+    """Upload dokumen (XLSX/ZIP/PDF) dan parse ke dalam tabel staging."""
+    if "file" not in request.files:
+        raise BadRequest("File dokumen wajib diunggah.")
+
+    file = request.files["file"]
+    if not file or not file.filename:
+        raise BadRequest("Nama file tidak valid.")
+
+    division_id_str = request.form.get("division_id")
+    if not division_id_str:
+        raise BadRequest("division_id wajib disertakan.")
+
+    try:
+        division_id = uuid.UUID(division_id_str)
+    except ValueError:
+        raise BadRequest("Format division_id tidak valid.")
+
+    if not g.user.is_admin and division_id != g.user.last_division_id:
+        raise Forbidden("Anda tidak memiliki akses ke divisi ini.")
+
+    forced_type = request.form.get("file_type")
+    file_bytes = file.read()
+    if len(file_bytes) == 0:
+        raise BadRequest("File yang diunggah kosong.")
+
+    try:
+        batch = create_staging_batch(
+            division_id=division_id,
+            user_id=g.user.id,
+            filename=file.filename,
+            file_bytes=file_bytes,
+            forced_file_type=forced_type,
+        )
+    except Exception as e:
+        logger.exception("Gagal mem-parse file impor: %s", str(e))
+        raise BadRequest(f"Gagal memproses file: {str(e)}")
+
+    return jsonify({
+        "message": "Dokumen berhasil diparse ke antrean staging.",
+        "data": {
+            "batch_id": str(batch.id),
+            "file_type": batch.file_type,
+            "filename": batch.filename,
+            "total_rows": batch.total_rows,
+            "status": batch.status,
+            "summary": batch.summary,
+        }
+    }), 201
+
+
+@import_bp.route("", methods=["GET"])
+@require_auth
+@require_permission("promo.read")
+def list_batches():
+    """Melihat daftar batch impor per divisi."""
+    division_id_str = request.args.get("division_id")
+    if not division_id_str:
+        raise BadRequest("division_id wajib disertakan.")
+
+    try:
+        division_id = uuid.UUID(division_id_str)
+    except ValueError:
+        raise BadRequest("Format division_id tidak valid.")
+
+    batches = (
+        ImportBatch.query.filter_by(division_id=division_id)
+        .order_by(ImportBatch.created_at.desc())
+        .limit(50)
+        .all()
+    )
+
+    data = [
+        {
+            "id": str(b.id),
+            "file_type": b.file_type,
+            "filename": b.filename,
+            "status": b.status,
+            "total_rows": b.total_rows,
+            "created_at": b.created_at.isoformat() if b.created_at else None,
+            "posted_at": b.posted_at.isoformat() if b.posted_at else None,
+            "summary": b.summary,
+        }
+        for b in batches
+    ]
+
+    return jsonify({"data": data}), 200
+
+
+@import_bp.route("/<uuid:batch_id>", methods=["GET"])
+@require_auth
+@require_permission("promo.read")
+def get_batch(batch_id):
+    """Melihat detail satu batch impor."""
+    batch = db.session.get(ImportBatch, batch_id)
+    if not batch:
+        raise NotFound("Batch impor tidak ditemukan.")
+
+    if not g.user.is_admin and batch.division_id != g.user.last_division_id:
+        raise Forbidden("Anda tidak memiliki akses ke divisi ini.")
+
+    return jsonify({
+        "data": {
+            "id": str(batch.id),
+            "division_id": str(batch.division_id),
+            "file_type": batch.file_type,
+            "filename": batch.filename,
+            "file_hash": batch.file_hash,
+            "status": batch.status,
+            "total_rows": batch.total_rows,
+            "valid_rows": batch.valid_rows,
+            "warning_rows": batch.warning_rows,
+            "error_rows": batch.error_rows,
+            "summary": batch.summary,
+            "created_at": batch.created_at.isoformat() if batch.created_at else None,
+            "posted_at": batch.posted_at.isoformat() if batch.posted_at else None,
+        }
+    }), 200
+
+
+@import_bp.route("/<uuid:batch_id>/rows", methods=["GET"])
+@require_auth
+@require_permission("promo.read")
+def list_batch_rows(batch_id):
+    """Melihat daftar baris staging untuk review."""
+    batch = db.session.get(ImportBatch, batch_id)
+    if not batch:
+        raise NotFound("Batch impor tidak ditemukan.")
+
+    page = max(1, int(request.args.get("page", 1)))
+    size = min(100, max(1, int(request.args.get("size", 50))))
+
+    query = ImportRow.query.filter_by(batch_id=batch.id)
+    total = query.count()
+    rows = (
+        query.order_by(ImportRow.row_index.asc())
+        .offset((page - 1) * size)
+        .limit(size)
+        .all()
+    )
+
+    data = [
+        {
+            "id": str(r.id),
+            "row_index": r.row_index,
+            "raw_data": r.raw_data,
+            "parsed_data": r.parsed_data,
+            "validation_status": r.validation_status,
+            "validation_message": r.validation_message,
+            "is_ignored": r.is_ignored,
+            "resolved_promo_id": str(r.resolved_promo_id) if r.resolved_promo_id else None,
+        }
+        for r in rows
+    ]
+
+    return jsonify({
+        "data": data,
+        "meta": {
+            "total": total,
+            "page": page,
+            "size": size,
+            "total_pages": (total + size - 1) // size if total > 0 else 1,
+        }
+    }), 200
+
+
+@import_bp.route("/<uuid:batch_id>/rows/<uuid:row_id>", methods=["PATCH"])
+@require_auth
+@require_permission("promo.create")
+def update_staging_row(batch_id, row_id):
+    """Mengedit atau mengabaikan (ignore) baris staging sebelum posting."""
+    row = db.session.get(ImportRow, row_id)
+    if not row or row.batch_id != batch_id:
+        raise NotFound("Baris staging tidak ditemukan.")
+
+    payload = request.get_json() or {}
+    if "is_ignored" in payload:
+        row.is_ignored = bool(payload["is_ignored"])
+        row.validation_status = "IGNORED" if row.is_ignored else "VALID"
+
+    if "parsed_data" in payload and isinstance(payload["parsed_data"], dict):
+        row.parsed_data = {**row.parsed_data, **payload["parsed_data"]}
+
+    db.session.commit()
+    return jsonify({
+        "message": "Baris staging berhasil diperbarui.",
+        "data": {
+            "id": str(row.id),
+            "is_ignored": row.is_ignored,
+            "validation_status": row.validation_status,
+        }
+    }), 200
+
+
+@import_bp.route("/<uuid:batch_id>/post", methods=["POST"])
+@require_auth
+@require_permission("promo.create")
+def post_batch(batch_id):
+    """Mengeksekusi posting data staging ke master promo dan promo entri."""
+    try:
+        result = post_staging_batch(batch_id, g.user.id)
+        return jsonify({
+            "message": "Seluruh baris staging berhasil diposting ke database.",
+            "data": result,
+        }), 200
+    except ValueError as e:
+        raise BadRequest(str(e))
+    except Exception as e:
+        logger.exception("Gagal memposting batch impor: %s", str(e))
+        raise BadRequest(f"Gagal memposting: {str(e)}")
+
+
+@import_bp.route("/<uuid:batch_id>/cancel", methods=["POST"])
+@require_auth
+@require_permission("promo.create")
+def cancel_batch(batch_id):
+    """Membatalkan batch staging."""
+    try:
+        result = cancel_staging_batch(batch_id, g.user.id)
+        return jsonify({
+            "message": "Batch impor berhasil dibatalkan.",
+            "data": result,
+        }), 200
+    except ValueError as e:
+        raise BadRequest(str(e))

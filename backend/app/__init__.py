@@ -31,6 +31,7 @@ def create_app(config_class=Config):
 
     from app.routes.admin_routes import admin_bp, divisions_bp
     from app.routes.auth_routes import auth_bp
+    from app.routes.import_routes import import_bp
     from app.routes.intake_routes import intake_bp
     from app.routes.promo_routes import promo_bp
     from app.routes.status import status_bp
@@ -41,6 +42,7 @@ def create_app(config_class=Config):
     app.register_blueprint(divisions_bp)
     app.register_blueprint(promo_bp)
     app.register_blueprint(intake_bp)
+    app.register_blueprint(import_bp)
 
     @app.errorhandler(ApiError)
     def handle_api_error(error: ApiError):
