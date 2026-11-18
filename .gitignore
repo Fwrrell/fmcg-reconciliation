@@ -1,5 +1,6 @@
 ﻿# Build output
 frontend/dist/
+frontend/vite.config.mjs
 
 # UI screenshots (local review only)
 frontend/docs/screenshots/

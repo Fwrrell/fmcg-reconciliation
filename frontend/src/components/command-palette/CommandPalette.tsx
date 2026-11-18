@@ -15,6 +15,7 @@ import {
   Search,
   Server,
   ShieldCheck,
+  UploadCloud,
   User,
   Users,
 } from "lucide-react";
@@ -74,6 +75,7 @@ export default function CommandPalette() {
     const nav: { id: string; label: string; path: string; icon: LucideIcon; show: boolean }[] = [
       { id: "dashboard", label: "Dasbor", path: "/", icon: LayoutDashboard, show: true },
       { id: "entri", label: "Entri Promo", path: "/promo/entri", icon: ClipboardList, show: can(role, "entri.write") },
+      { id: "import", label: "Impor Dokumen (Vermis / FCID / Retur)", path: "/import", icon: UploadCloud, show: can(role, "entri.write") },
       { id: "monitoring", label: "Monitoring", path: "/promo/monitoring", icon: BarChart3, show: can(role, "monitoring.read") },
       { id: "master", label: "Master Promo", path: "/promo/master", icon: FileSpreadsheet, show: can(role, "master.read") },
       { id: "laporan", label: "Laporan & Ekspor", path: "/laporan", icon: Download, show: can(role, "monitoring.read") },

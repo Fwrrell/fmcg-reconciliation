@@ -1,22 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
-  Activity,
   ArrowLeftRight,
-  BarChart3,
   Building2,
   ChevronDown,
   ClipboardList,
-  Cpu,
   Download,
   FileSpreadsheet,
   Gauge,
-  History,
   LayoutDashboard,
   LogOut,
   MonitorSmartphone,
-  Settings,
   ShieldCheck,
+  UploadCloud,
   User,
   Users,
 } from "lucide-react";
@@ -68,6 +64,7 @@ export default function AppShell() {
     const klaimItems: NavItem[] = [
       { id: "dashboard", label: "Dasbor", path: "/", icon: <LayoutDashboard className="size-4" />, show: true },
       { id: "entri", label: "Entri Promo", path: "/promo/entri", icon: <ClipboardList className="size-4" />, show: can(role, "entri.write") },
+      { id: "import", label: "Impor Dokumen", path: "/import", icon: <UploadCloud className="size-4" />, show: can(role, "entri.write") },
       { id: "master", label: "Master Promo", path: "/promo/master", icon: <FileSpreadsheet className="size-4" />, show: can(role, "master.read") },
       { id: "laporan", label: "Laporan", path: "/laporan", icon: <Download className="size-4" />, show: can(role, "monitoring.read") },
     ].filter((item) => item.show);
@@ -115,6 +112,7 @@ export default function AppShell() {
   const allItems = useMemo<NavItem[]>(() => [
     { id: "dashboard", label: "Dasbor", path: "/", icon: <LayoutDashboard className="size-4" />, show: true },
     { id: "entri", label: "Entri Promo", path: "/promo/entri", icon: <ClipboardList className="size-4" />, show: can(role, "entri.write") },
+    { id: "import", label: "Impor Dokumen", path: "/import", icon: <UploadCloud className="size-4" />, show: can(role, "entri.write") },
     { id: "master", label: "Master Promo", path: "/promo/master", icon: <FileSpreadsheet className="size-4" />, show: can(role, "master.read") },
     { id: "laporan", label: "Laporan", path: "/laporan", icon: <Download className="size-4" />, show: can(role, "monitoring.read") },
     { id: "approval", label: "Antrian Approval", path: "/approval", icon: <ShieldCheck className="size-4" />, show: can(role, "approval.read") },

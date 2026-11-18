@@ -16,6 +16,8 @@ import EntriPromoPage from "@/pages/promo/EntriPromoPage";
 import ScanJobPage from "@/pages/promo/ScanJobPage";
 import CurationPage from "@/pages/promo/CurationPage";
 import EntriDetailPage from "@/pages/promo/EntriDetailPage";
+import ImportUploadPage from "@/pages/import/ImportUploadPage";
+import ImportReviewPage from "@/pages/import/ImportReviewPage";
 import MasterPromoListPage from "@/pages/master-promo/MasterPromoListPage";
 import LaporanPage from "@/pages/laporan/LaporanPage";
 import ProfilPage from "@/pages/profil/ProfilPage";
@@ -56,6 +58,8 @@ export default function AppRouter() {
                 <Route path="/promo/entri" element={<EntriPromoPage />} />
                 <Route path="/promo/scan/:jobId" element={<ScanJobPage />} />
                 <Route path="/promo/kurasi/:jobId" element={<CurationPage />} />
+                <Route path="/import" element={<ImportUploadPage />} />
+                <Route path="/import/:batchId" element={<ImportReviewPage />} />
               </Route>
 
               <Route element={<RequireAction action="monitoring.read" />}>

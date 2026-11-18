@@ -1,71 +1,85 @@
-# FMCG Reconciliation WebApps (Monorepo)
+# FMCG Reconciliation
 
-## 📁 Struktur Folder Proyek (Monorepo)
+Internal web application for tracking promotion claims across divisions. It replaces
+the spreadsheet workflow with one database, so every number has an owner and a history.
 
-```text
-fmcg-rekon/
-├── frontend/                  # Client (Vite + React + TS + Tailwind v4)
-│   ├── .env.local             
-│   ├── package.json           
-│   ├── tailwind.config.js     
-│   ├── vite.config.ts         
-│   └── src/
-│       ├── App.tsx            # Entry point UI
-│       ├── main.tsx           # Entry point React DOM
-│       ├── index.css          # Tailwind CSS Directives (@import)
-│       ├── assets/            # Static Assets
-│       ├── components/        # Component UI
-│       │   ├── ui/            # Template Component (Shadcn)
-│       │   └── layout/        # Page Layout
-│       ├── pages/             # Page (Dashboard, Login, etc)
-│       ├── services/          # API Comms
-│       ├── store/             # Global State Management
-│       ├── types/             # TypeScript Interfaces
-│       └── utils/             
-│
-└── backend/                   # Server API (PyFlask + PostgreSQL)
-    ├── .env                   
-    ├── requirements.txt       
-    ├── run.py                 
-    ├── venv/                  
-    └── app/                   # Main Module Application Factory
-        ├── __init__.py        # Init Flask, CORS, SQLAlchemy, & Blueprint
-        ├── config.py          # Environment & Configuration DB
-        ├── models/            # Schema DB (PostgreSQL / SQLAlchemy)
-        ├── routes/            # Endpoint API (Controller)
-        ├── services/          # Business Logic
-        └── utils/             
+- **Backend:** Flask 3, SQLAlchemy, PostgreSQL
+- **Frontend:** React 19 + TypeScript (Vite)
+
+## Repository layout
+
+```
+backend/            Flask API
+  app/
+    core/           shared building blocks (errors, auth guard)
+    models/         SQLAlchemy tables
+    routes/         HTTP endpoints
+    services/       business rules
+  migrations/       Alembic migrations
+  tests/            pytest tests
+frontend/           React application
+docs/               architecture, API contract, workflow, runbook
 ```
 
----
+## Quick start
 
-## ⚙️ Panduan Menjalankan Proyek (Development Mode)
+### Backend
 
-Aplikasi ini menggunakan arsitektur monorepo dimana *Frontend* dan *Backend* dipisah. 
+```powershell
+cd backend
+python -m venv venv
+.\venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt -r requirements-dev.txt
+copy .env.example .env          # then fill SECRET_KEY and DATABASE_URL
+flask --app run.py db upgrade
+python seed.py
+python run.py                   # http://localhost:5000
+```
 
-### 1. Menjalankan Backend (PyFlask)
-1. Buka terminal baru dan masuk ke folder `backend`:
-   ```bash
-   cd backend
-   ```
-2. Aktifkan *virtual environment*:
-   * **PowerShell:** `.\venv\Scripts\Activate.ps1`
-   * **CMD:** `venv\Scripts\activate`
-3. Jalankan server Flask:
-   ```bash
-   python run.py
-   ```
-   *Server akan jalan di `http://localhost:5000`*
+### Frontend
 
-### 2. Menjalankan Frontend (Vite + React)
-1. Buka tab terminal baru dan masuk ke folder `frontend`:
-   ```bash
-   cd frontend
-   ```
-2. Jalankan server *development* menggunakan Bun:
-   ```bash
-   bun run dev
-   ```
-   *Aplikasi web terbuka di `http://localhost:5173`*
+```powershell
+cd frontend
+bun install
+bun run dev                     # http://localhost:5173
+```
 
----
+The frontend reads `VITE_API_URL` from `frontend/.env.local`
+(default: `http://localhost:5000/api`).
+
+## Documentation
+
+| Document | Content |
+|---|---|
+| [backend/README.md](backend/README.md) | setup, environment variables, troubleshooting |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | layers, request flow, auth design, decisions |
+| [docs/API.md](docs/API.md) | endpoint contract and error catalog |
+| [docs/WORKFLOW.md](docs/WORKFLOW.md) | day-to-day loop, migrations, git conventions |
+| [docs/RUNBOOK.md](docs/RUNBOOK.md) | operations: secrets, sessions, restore |
+
+## Status
+
+Implemented:
+
+- Login with username or email, Argon2id hashing, account lockout
+- Access token (15 min) + refresh token in an httpOnly cookie, with rotation
+  and reuse detection
+- `refresh`, `logout`, `me`
+- Division context in the token, audit log in `auth_event`
+
+Not implemented yet:
+
+- Role permissions (the token currently carries an empty `perms` list)
+- Admin user management, division switching
+- Promotion, claim, and credit note modules
+
+## Conventions
+
+Commits use Conventional Commits in English, for example:
+
+```
+feat(auth): add refresh and logout endpoints
+fix(seed): use argon2 for admin password hashing
+```
+
+Code style and the daily loop are described in [docs/WORKFLOW.md](docs/WORKFLOW.md).
