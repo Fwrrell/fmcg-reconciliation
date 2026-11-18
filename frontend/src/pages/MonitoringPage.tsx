@@ -164,15 +164,29 @@ export default function MonitoringPage() {
         header: "Kode Promo",
         accessor: (r) => r.kode_promo,
         primary: true,
-        cell: (r) => (
-          <Link
-            to={`/promo/entri/${r.id}`}
-            state={{ row: r }}
-            className="font-medium text-neutral-900 underline-offset-4 hover:underline dark:text-neutral-100"
-          >
-            {r.kode_promo}
-          </Link>
-        ),
+        cell: (r) => {
+          const isBucket =
+            r.kode_promo?.startsWith("RETUR-") ||
+            r.kode_promo?.startsWith("REMOVAL-") ||
+            r.jenis_promo === "RETUR" ||
+            r.jenis_promo === "REMOVAL";
+          return (
+            <div className="flex flex-col gap-0.5">
+              <Link
+                to={`/promo/entri/${r.id}`}
+                state={{ row: r }}
+                className="font-medium text-neutral-900 underline-offset-4 hover:underline dark:text-neutral-100"
+              >
+                {r.kode_promo}
+              </Link>
+              {isBucket && (
+                <span className="w-fit rounded bg-purple-500/10 px-1.5 py-0.5 text-[9px] font-semibold text-purple-600 dark:text-purple-400">
+                  Bucket Bulanan
+                </span>
+              )}
+            </div>
+          );
+        },
         width: "140px",
       },
       {

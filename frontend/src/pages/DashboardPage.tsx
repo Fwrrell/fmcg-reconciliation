@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Download, LayoutList, Plus, ScanLine } from "lucide-react";
+import { Download, LayoutList, Plus, ScanLine, UploadCloud } from "lucide-react";
 import { PageHeader } from "@/components/common/PageHeader";
 import { ErrorState } from "@/components/common/ErrorState";
 import { StatCard, StatGrid } from "@/components/easyui/stat-card";
@@ -122,7 +122,7 @@ export default function DashboardPage() {
         </StatGrid>
       )}
 
-      <div className="mt-6 grid gap-3 sm:grid-cols-2">
+      <div className="mt-6 grid gap-3 sm:grid-cols-3">
         <Link
           to="/promo/monitoring"
           className="flex items-start gap-3 rounded-2xl border border-neutral-200/70 bg-white p-5 transition-colors duration-150 ease-out hover:border-neutral-300 hover:bg-neutral-50/60 dark:border-neutral-800/70 dark:bg-neutral-900 dark:hover:border-neutral-700 focus-ring"
@@ -135,6 +135,21 @@ export default function DashboardPage() {
             <span className="mt-0.5 block text-xs text-ink-11">Lihat, filter, setujui, dan export entri klaim promo.</span>
           </span>
         </Link>
+
+        {canWrite && (
+          <Link
+            to="/import"
+            className="flex items-start gap-3 rounded-2xl border border-neutral-200/70 bg-white p-5 transition-colors duration-150 ease-out hover:border-neutral-300 hover:bg-neutral-50/60 dark:border-neutral-800/70 dark:bg-neutral-900 dark:hover:border-neutral-700 focus-ring"
+          >
+            <span className="grid size-10 place-items-center rounded-xl bg-neutral-100 text-neutral-800 dark:bg-neutral-800 dark:text-neutral-200">
+              <UploadCloud className="size-5" />
+            </span>
+            <span>
+              <span className="block text-sm font-medium text-ink-12">Impor Dokumen</span>
+              <span className="mt-0.5 block text-xs text-ink-11">Staging Vermis ZIP, FCID XLSX, atau Nota Retur PDF.</span>
+            </span>
+          </Link>
+        )}
 
         {canWrite && (
           <button
