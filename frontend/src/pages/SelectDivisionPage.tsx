@@ -4,13 +4,7 @@ import { Loader2 } from "lucide-react";
 import { api } from "@/services/api";
 import { getApiErrorMessage } from "@/lib/errors";
 import { useAuthStore } from "@/store/useAuthStore";
-
-const ROLE_LABEL: Record<string, string> = {
-  DIVISION_ADMIN: "Admin divisi",
-  APPROVER: "Approver",
-  FINANCE_STAFF: "Staff accounting",
-  AUDITOR: "Auditor",
-};
+import { ROLE_LABEL } from "@/lib/permissions";
 
 export default function SelectDivisionPage() {
   const navigate = useNavigate();
@@ -38,7 +32,7 @@ export default function SelectDivisionPage() {
   if (divisions.length === 0) {
     return (
       <div className="flex min-h-dvh items-center justify-center bg-ground px-5">
-        <div className="max-w-[440px] rounded-xl bg-panel p-6 text-center shadow-[var(--shadow-card)]">
+        <div className="max-w-[440px] rounded-xl border border-line bg-panel p-6 text-center">
           <h1 className="text-base text-ink-12">Akun Anda belum punya divisi</h1>
           <p className="mt-1 text-sm text-ink-11">Hubungi admin untuk mendapatkan akses divisi.</p>
         </div>
@@ -69,7 +63,7 @@ export default function SelectDivisionPage() {
                 aria-checked={selected}
                 disabled={busyId !== null}
                 onClick={() => void handleSelect(division.id)}
-                className={`flex items-center justify-between rounded-xl bg-panel p-4 text-left shadow-[var(--shadow-card)] transition-colors hover:bg-ink-2 focus-ring disabled:opacity-60 ${
+                className={`flex items-center justify-between rounded-xl border border-line bg-panel p-4 text-left transition-colors hover:bg-ink-2 focus-ring disabled:opacity-60 ${
                   selected ? "ring-2 ring-[var(--focus-ring)]" : ""
                 }`}
               >

@@ -3,17 +3,19 @@ import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import type { LucideIcon } from "lucide-react";
 import {
-  Activity,
   ArrowLeftRight,
   BarChart3,
   Bell,
   Building2,
   ClipboardList,
+  Download,
   FileSpreadsheet,
+  Gauge,
   LayoutDashboard,
-  Map,
   Search,
+  Server,
   ShieldCheck,
+  User,
   Users,
 } from "lucide-react";
 import { can, roleFor } from "@/lib/permissions";
@@ -28,7 +30,7 @@ export function CommandPaletteTrigger({ className = "" }: { className?: string }
       type="button"
       onClick={() => window.dispatchEvent(new Event(OPEN_COMMAND_PALETTE_EVENT))}
       aria-label="Buka perintah cepat"
-      className={`inline-flex h-8 items-center gap-2 rounded-lg bg-panel px-3 text-xs text-ink-11 shadow-[var(--shadow-button)] transition-colors hover:text-ink-12 focus-ring ${className}`}
+      className={`inline-flex h-8 items-center gap-2 rounded-lg bg-panel border border-line px-3 text-xs text-ink-11 transition-colors hover:text-ink-12 focus-ring ${className}`}
     >
       <Search className="size-3.5" aria-hidden="true" />
       Cari
@@ -39,7 +41,7 @@ export function CommandPaletteTrigger({ className = "" }: { className?: string }
   );
 }
 
-type CommandGroup = "Navigasi" | "Aksi";
+type CommandGroup = "Navigasi" | "Platform" | "Aksi";
 
 type Command = {
   id: string;
@@ -64,20 +66,30 @@ export default function CommandPalette() {
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
 
+  // Every entry is gated by the same permission the router uses, so the palette
+  // never offers a destination the account cannot open.
   const commands = useMemo<Command[]>(() => {
     const nav: { id: string; label: string; path: string; icon: LucideIcon; show: boolean }[] = [
       { id: "dashboard", label: "Dasbor", path: "/", icon: LayoutDashboard, show: true },
       { id: "entri", label: "Entri Promo", path: "/promo/entri", icon: ClipboardList, show: can(role, "entri.write") },
       { id: "monitoring", label: "Monitoring", path: "/promo/monitoring", icon: BarChart3, show: can(role, "monitoring.read") },
       { id: "master", label: "Master Promo", path: "/promo/master", icon: FileSpreadsheet, show: can(role, "master.read") },
+      { id: "laporan", label: "Laporan & Ekspor", path: "/laporan", icon: Download, show: can(role, "monitoring.read") },
       { id: "approval", label: "Antrian approval", path: "/approval", icon: ShieldCheck, show: can(role, "approval.read") },
+      { id: "admin-divisi", label: "Dasbor Admin Divisi", path: "/admin-divisi", icon: Gauge, show: can(role, "approval.read") },
       { id: "tim", label: "Tim & akses", path: "/tim", icon: Users, show: can(role, "team.read") },
-      { id: "pengguna", label: "Pengguna platform", path: "/platform/pengguna", icon: Users, show: isAdmin },
-      { id: "divisi", label: "Divisi platform", path: "/platform/divisi", icon: Building2, show: isAdmin },
-      { id: "status", label: "Status sistem", path: "/platform/status", icon: Activity, show: isAdmin },
       { id: "notifikasi", label: "Notifikasi", path: "/notifikasi", icon: Bell, show: true },
-      { id: "rencana", label: "Peta jalan", path: "/rencana", icon: Map, show: true },
+      { id: "profil", label: "Profil & Keamanan", path: "/profil", icon: User, show: true },
+    ];
+
+    const platform: { id: string; label: string; path: string; icon: LucideIcon }[] = [
+      { id: "platform", label: "Dasbor platform", path: "/platform", icon: LayoutDashboard },
+      { id: "pengguna", label: "Pengguna platform", path: "/platform/pengguna", icon: Users },
+      { id: "divisi", label: "Divisi platform", path: "/platform/divisi", icon: Building2 },
+      { id: "audit", label: "Audit & keamanan", path: "/platform/audit", icon: ShieldCheck },
+      { id: "sesi", label: "Sesi aktif", path: "/platform/sesi", icon: Server },
     ];
 
     return [
@@ -91,16 +103,30 @@ export default function CommandPalette() {
           icon: item.icon,
           run: () => navigate(item.path),
         })),
-      {
-        id: "switch-division",
-        label: "Ganti divisi aktif",
-        hint: "Pilih divisi lain",
-        group: "Aksi",
-        icon: ArrowLeftRight,
-        run: openDivisionModal,
-      },
+      ...(isAdmin
+        ? platform.map((item) => ({
+            id: item.id,
+            label: item.label,
+            hint: "Konsol platform",
+            group: "Platform" as const,
+            icon: item.icon,
+            run: () => navigate(item.path),
+          }))
+        : []),
+      ...(divisions.length > 1
+        ? [
+            {
+              id: "switch-division",
+              label: "Ganti divisi aktif",
+              hint: "Pilih divisi lain",
+              group: "Aksi" as const,
+              icon: ArrowLeftRight,
+              run: openDivisionModal,
+            },
+          ]
+        : []),
     ];
-  }, [navigate, openDivisionModal, role, isAdmin]);
+  }, [navigate, openDivisionModal, role, isAdmin, divisions.length]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -112,10 +138,13 @@ export default function CommandPalette() {
     setOpen(false);
     setQuery("");
     setActive(0);
+    restoreFocusRef.current?.focus();
+    restoreFocusRef.current = null;
   };
 
   useEffect(() => {
     const openFromTrigger = () => {
+      restoreFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setQuery("");
       setActive(0);
       setOpen(true);
@@ -128,6 +157,7 @@ export default function CommandPalette() {
           setQuery("");
           setActive(0);
         } else {
+          restoreFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
           setQuery("");
           setActive(0);
           setOpen(true);
@@ -142,14 +172,15 @@ export default function CommandPalette() {
     };
   }, [open]);
 
+  // Autofocus the field and lock the page behind the dialog.
   useEffect(() => {
     if (!open) return;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    const timer = window.setTimeout(() => inputRef.current?.focus(), 0);
+    const frame = window.requestAnimationFrame(() => inputRef.current?.focus());
     return () => {
       document.body.style.overflow = previousOverflow;
-      window.clearTimeout(timer);
+      window.cancelAnimationFrame(frame);
     };
   }, [open]);
 
@@ -172,16 +203,18 @@ export default function CommandPalette() {
     } else if (event.key === "Enter") {
       event.preventDefault();
       runAt(active);
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      close();
     }
   };
 
   let lastGroup: CommandGroup | null = null;
 
-  // The palette is a modal surface: Tab must stay inside it until it closes.
+  // The palette is a modal surface: Esc closes from anywhere, Tab stays inside.
   const onPanelKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      close();
+      return;
+    }
     if (event.key !== "Tab" || !panelRef.current) return;
     const focusable = panelRef.current.querySelectorAll<HTMLElement>('input, button:not([disabled])');
     if (focusable.length === 0) return;
@@ -197,7 +230,7 @@ export default function CommandPalette() {
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-start justify-center px-4 pt-[16vh]">
+    <div className="fixed inset-0 z-[var(--z-modal)] flex items-start justify-center px-4 pt-[16vh]">
       <div className="absolute inset-0 bg-[var(--backdrop)]" onClick={close} aria-hidden="true" />
       <div
         ref={panelRef}
@@ -205,9 +238,9 @@ export default function CommandPalette() {
         role="dialog"
         aria-modal="true"
         aria-label="Perintah cepat"
-        className="relative w-full max-w-[560px] overflow-hidden rounded-xl bg-overlay shadow-[var(--shadow-modal)]"
+        className="relative w-full max-w-[560px] overflow-hidden rounded-xl border border-line bg-overlay"
       >
-        <div className="flex items-center gap-2 border-b border-line px-3">
+        <div className="flex items-center gap-2 border-b-[0.5px] border-line px-3">
           <Search className="size-4 shrink-0 text-ink-10" aria-hidden="true" />
           <input
             ref={inputRef}
@@ -229,7 +262,10 @@ export default function CommandPalette() {
         </div>
 
         {filtered.length === 0 ? (
-          <p className="px-4 py-8 text-center text-sm text-ink-11">Tidak ada perintah yang cocok.</p>
+          <div className="px-4 py-8 text-center">
+            <p className="text-sm text-ink-12">Tidak ada perintah yang cocok</p>
+            <p className="mt-1 text-xs text-ink-11">Coba kata lain seperti “pengguna”, “audit”, atau “divisi”.</p>
+          </div>
         ) : (
           <ul id="command-listbox" role="listbox" aria-label="Daftar perintah" className="max-h-[320px] overflow-y-auto p-1.5">
             {filtered.map((command, index) => {
@@ -260,8 +296,8 @@ export default function CommandPalette() {
           </ul>
         )}
 
-        <p className="border-t border-line px-3 py-2 text-xs text-ink-10">
-          Pencarian data entri, promo, dan pengguna menunggu API backend.
+        <p className="border-t-[0.5px] border-line px-3 py-2 text-xs text-ink-10">
+          Pencarian data entri, promo, dan pengguna menunggu API backend. Perintah di sini hanya navigasi.
         </p>
       </div>
     </div>

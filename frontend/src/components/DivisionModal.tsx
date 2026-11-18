@@ -1,16 +1,14 @@
 import { useState } from "react";
 import { AxiosError } from "axios";
-import { SettleModal } from "@/components/ui/settle-modal";
+import { SettleModal } from "@/components/easyui/settle-modal";
+import { Skeleton } from "@/components/easyui/skeleton";
 import { api } from "@/services/api";
 import { useAuthStore } from "@/store/useAuthStore";
 import { cn } from "@/lib/utils";
-import { Skeleton } from "./ui/skeleton";
+import { ROLE_LABEL } from "@/lib/permissions";
 
 function formatRole(role: string) {
-  return role
-    .toLowerCase()
-    .replaceAll("_", " ")
-    .replace(/^\w/, (char) => char.toUpperCase());
+  return ROLE_LABEL[role] ?? role;
 }
 
 export default function DivisionModal() {
@@ -51,11 +49,11 @@ export default function DivisionModal() {
       if (err instanceof AxiosError && err.response) {
         setError(
           err.response.data?.error?.message ||
-            "Failed to switch division. Please try again.",
+            "Gagal berpindah divisi. Silakan coba lagi.",
         );
       } else {
         setError(
-          "The server is currently unreachable. Please check your connection.",
+          "Server tidak dapat dijangkau. Periksa koneksi Anda.",
         );
       }
     } finally {
@@ -68,12 +66,12 @@ export default function DivisionModal() {
       open={isOpen}
       onClose={handleClose}
       title="Pilih Divisi"
-      description="Pilih divisi yang ingin dikerjakan."
+      description="Pilih divisi yang ingin dikerjakan saat ini."
       size="xl"
       closeOnBackdrop={loadingId === null}
     >
       {error && (
-        <div className="mb-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-600">
+        <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300">
           {error}
         </div>
       )}
@@ -81,7 +79,7 @@ export default function DivisionModal() {
       <div
         className="grid gap-3 sm:grid-cols-3"
         role="radiogroup"
-        aria-label="Division"
+        aria-label="Pilihan Divisi"
       >
         {divisions.map((division) => {
           const isSelected = division.id === activeDivisionId;
@@ -96,39 +94,41 @@ export default function DivisionModal() {
               disabled={loadingId !== null}
               onClick={() => handleSelect(division.id)}
               className={cn(
-                "group relative rounded-2xl border-2 bg-white p-4 text-left transition-colors disabled:opacity-70",
+                "group relative rounded-2xl border-2 p-4 text-left transition-all duration-150 cursor-pointer disabled:opacity-70",
                 isSelected
-                  ? "border-slate-900"
-                  : "border-slate-200 hover:border-slate-300",
+                  ? "border-primary bg-primary/5"
+                  : "border-neutral-200 bg-white hover:border-neutral-300 dark:border-neutral-800 dark:bg-neutral-900/50 dark:hover:border-neutral-700",
               )}
             >
               <div
                 className={cn(
-                  "absolute top-4 right-4 flex h-5 w-5 items-center justify-center rounded-full border-2",
-                  isSelected ? "border-slate-900" : "border-slate-300",
+                  "absolute top-4 right-4 flex h-5 w-5 items-center justify-center rounded-full border-2 transition-colors",
+                  isSelected
+                    ? "border-primary"
+                    : "border-neutral-300 dark:border-neutral-700",
                 )}
               >
                 {isSelected && (
-                  <span className="h-2.5 w-2.5 rounded-full bg-slate-900" />
+                  <span className="h-2.5 w-2.5 rounded-full bg-primary" />
                 )}
               </div>
 
-              <p className="mt-7 text-sm font-medium text-slate-900">
-                {isLoading ? (
-                  <Skeleton className="h-4 w-32 rounded-full" />
-                ) : (
-                  <>{division.label}</>
-                )}
-              </p>
-              <p className="mt-1 text-xs text-slate-500">
-                {isLoading ? (
-                  <Skeleton className="h-4 w-28 rounded-full" />
-                ) : (
-                  <>
-                    {division.code} · {formatRole(division.role)}
-                  </>
-                )}
-              </p>
+              <div className="mt-6">
+                <p className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                  {isLoading ? (
+                    <Skeleton className="h-4 w-32 rounded-full" />
+                  ) : (
+                    division.label
+                  )}
+                </p>
+                <p className="mt-1 text-xs text-neutral-500">
+                  {isLoading ? (
+                    <Skeleton className="h-3 w-28 rounded-full mt-1" />
+                  ) : (
+                    `${division.code} · ${formatRole(division.role)}`
+                  )}
+                </p>
+              </div>
             </button>
           );
         })}
