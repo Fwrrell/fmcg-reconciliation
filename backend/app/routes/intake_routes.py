@@ -12,7 +12,7 @@ from app.models.promo import PromoEntri
 from app.parsers.values import parse_amount
 from app.services.intake_queue import process_batch, refresh_job
 from app.services.intake_service import evaluate_status
-from app.services.promo_service import PromoService
+from app.services.promo_service import PromoService, _compute_pph, _to_date
 from app.utils.security import require_auth, require_permission
 from app.utils.upload import validate_and_save_file
 
@@ -35,11 +35,61 @@ EDITABLE_DRAFT_FIELDS = {
     "pembayar",
     "nominal",
     "is_ppn_included",
+    "jenis_promo",
+    "pph_rate",
+    "pph_amount",
 }
 
 
 def _can_access_job(job):
     return g.user.is_admin or job.division_id == g.user.last_division_id
+
+
+def _apply_draft_to_entri(entri, draft):
+    """Apply updated draft fields to an existing PromoEntri."""
+    if draft.get("nominal") is not None:
+        try:
+            val = float(draft["nominal"])
+            if val > 0:
+                entri.nominal = val
+        except (ValueError, TypeError):
+            pass
+
+    for field in ("outlet_name", "no_dokumen", "periode_month", "kriteria"):
+        if draft.get(field) is not None:
+            setattr(entri, field, draft[field])
+
+    if "tgl_dokumen" in draft:
+        entri.tgl_dokumen = _to_date(draft["tgl_dokumen"]) if draft["tgl_dokumen"] else None
+
+    if draft.get("is_ppn_included") is not None:
+        entri.is_ppn_included = bool(draft["is_ppn_included"])
+
+    if "pph_rate" in draft:
+        rate = draft.get("pph_rate")
+        if rate is None or rate == "":
+            entri.pph_rate = None
+            entri.pph_amount = None
+        else:
+            try:
+                entri.pph_rate = float(rate)
+            except (ValueError, TypeError):
+                pass
+
+    if "pph_amount" in draft and draft.get("pph_amount") not in (None, ""):
+        try:
+            entri.pph_amount = float(draft["pph_amount"])
+        except (ValueError, TypeError):
+            pass
+    elif entri.pph_rate is not None and entri.nominal:
+        is_ppn = entri.is_ppn_included if entri.is_ppn_included is not None else True
+        ppn_rate = float(draft.get("ppn_rate", 11.0) or 11.0)
+        entri.pph_amount = _compute_pph(
+            float(entri.nominal),
+            bool(is_ppn),
+            ppn_rate,
+            float(entri.pph_rate),
+        )
 
 
 @intake_bp.route("/uploads", methods=["POST"])
@@ -182,15 +232,9 @@ def submit_all_job(job_id):
                 if item.promo_entri_id:
                     existing = db.session.get(PromoEntri, item.promo_entri_id)
                     if existing and existing.status == "DRAFT":
-                        draft = item.draft or {}
-                        if draft.get("nominal") and float(draft["nominal"]) > 0:
-                            existing.nominal = float(draft["nominal"])
-                        for field in ("outlet_name", "no_dokumen", "periode_month", "kriteria"):
-                            if draft.get(field) is not None:
-                                setattr(existing, field, draft[field])
-                        from datetime import datetime, timezone as tz
+                        _apply_draft_to_entri(existing, item.draft or {})
                         existing.status = "SUBMITTED"
-                        existing.submitted_at = datetime.now(tz.utc)
+                        existing.submitted_at = datetime.now(timezone.utc)
                         item.status = "SUBMITTED"
                         PromoService.log_audit(
                             "promo_entri", existing.id, "SUBMIT", g.user.id, job.division_id
@@ -255,10 +299,7 @@ def save_job_drafts(job_id):
                 if item.promo_entri_id:
                     existing = db.session.get(PromoEntri, item.promo_entri_id)
                     if existing and existing.status == "DRAFT":
-                        existing.nominal = float(nominal)
-                        for field in ("outlet_name", "no_dokumen", "periode_month", "kriteria"):
-                            if draft.get(field) is not None:
-                                setattr(existing, field, draft[field])
+                        _apply_draft_to_entri(existing, draft)
                         updated_count += 1
                         continue
                 entri = PromoService.create_entri_from_draft(

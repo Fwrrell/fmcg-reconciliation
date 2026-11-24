@@ -56,7 +56,8 @@ def upgrade() -> None:
             "GROUP BY realisasi_id, promo_id"
         )
     ).fetchall()
-    baris_by_realisasi: dict[str, list[tuple[any, Decimal]]] = {}
+    # Map each realisasi_id to a list of (promo_id, sum_val) tuples
+    baris_by_realisasi = {}
     for b_row in baris_rows:
         r_id_str = str(b_row[0])
         promo_id = b_row[1]
@@ -75,7 +76,8 @@ def upgrade() -> None:
     )
 
     now = datetime.now(timezone.utc)
-    rows_to_insert: list[dict] = []
+    # Collect rows to bulk insert
+    rows_to_insert = []
 
     for r_row in unbackfilled_realisasi:
         r_id = r_row[0]
