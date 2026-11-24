@@ -603,7 +603,7 @@ export default function EntriPromoModal() {
       open={isOpen}
       onClose={handleClose}
       title="Entri Promo"
-      description="Catat klaim promosi lewat scan AI, upload massal, atau input manual."
+      description="Catat klaim promosi lewat scan PDF, tambah banyak, input Excel, atau input manual."
       size="xl"
       closeOnBackdrop={false}
     >

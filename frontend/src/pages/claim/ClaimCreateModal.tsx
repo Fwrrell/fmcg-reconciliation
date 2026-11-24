@@ -284,7 +284,7 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
             ) : (
               <div className="space-y-2">
                 {selectedPrograms.map((prog, idx) => (
-                  <div key={idx} className="grid grid-cols-[minmax(0,1fr)_140px_36px] items-center gap-2">
+                  <div key={idx} className="grid grid-cols-[minmax(0,1fr)_160px_36px] items-center gap-2">
                     <select
                       value={prog.promo_id}
                       onChange={(e) => handleProgramChange(idx, "promo_id", e.target.value)}

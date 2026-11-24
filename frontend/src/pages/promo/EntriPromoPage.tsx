@@ -123,7 +123,7 @@ export default function EntriPromoPage() {
             {formatDateTime(r.created_at)}
           </span>
         ),
-        width: "140px",
+        width: "170px",
       },
       {
         key: "kode_promo",
@@ -303,7 +303,7 @@ export default function EntriPromoPage() {
               selectable={false}
               searchable={false}
               pageSize={Infinity}
-              minWidth="1050px"
+              minWidth="1080px"
               onRowClick={(row) => navigate(`/promo/entri/${row.id}`, { state: { row } })}
               emptyState={
                 <div className="py-12 text-center">

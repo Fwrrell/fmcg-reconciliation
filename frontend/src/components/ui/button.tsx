@@ -96,7 +96,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
         transition={motionTransitions.springSnappy}
         aria-busy={isLoading}
         className={cn(
-          'relative inline-flex items-center justify-center font-medium select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/50 focus-visible:ring-offset-2 transition-colors duration-150',
+          'relative inline-flex items-center justify-center shrink-0 font-medium select-none whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/50 focus-visible:ring-offset-2 transition-colors duration-150 [&>span]:inline-flex [&>span]:items-center [&>span]:gap-1.5',
           variantStyles[variant],
           variant !== 'link' && sizeStyles[size],
           fullWidth && 'w-full',

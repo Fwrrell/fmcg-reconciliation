@@ -215,7 +215,7 @@ export default function RealisasiDetailPage() {
     );
   }
 
-  const canEdit = realisasi.status === "DRAFT" || realisasi.status === "REJECTED";
+  const canEdit = realisasi.status === "DRAFT";
 
   return (
     <div className="space-y-6">

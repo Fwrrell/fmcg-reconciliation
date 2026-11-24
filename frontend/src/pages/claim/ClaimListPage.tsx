@@ -326,7 +326,7 @@ export default function ClaimListPage() {
           <div className="relative min-w-[220px] flex-1 max-w-sm">
             <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-neutral-400" />
             <Input
-              placeholder="Cari no claim..."
+              placeholder="Cari no claim"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="pl-9 text-xs"
