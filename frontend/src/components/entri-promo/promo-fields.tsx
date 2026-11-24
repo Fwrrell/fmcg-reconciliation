@@ -352,7 +352,13 @@ export function PromoFields({
               <Input
                 id="promo-pph-amount"
                 inputMode="numeric"
-                value={values.pphAmount}
+                value={
+                  values.pphAmount !== ""
+                    ? values.pphAmount
+                    : computedPph > 0
+                      ? String(Math.round(computedPph))
+                      : ""
+                }
                 disabled={disabled}
                 placeholder="0"
                 leftIcon={
