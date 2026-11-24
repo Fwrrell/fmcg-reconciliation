@@ -18,6 +18,24 @@ from app.utils.money import calculate_dpp, normalize_promo_code
 
 logger = logging.getLogger(__name__)
 
+NORMALIZE_FILE_TYPE: Dict[str, str] = {
+    "FCID_MONITORING": "PROMO_FCID",
+    "VERMIS_GT": "PROMO_VERMIS",
+    "RETUR_DIGITAL": "NOTA_RETUR",
+    "PROMO_FCID": "PROMO_FCID",
+    "PROMO_BP": "PROMO_BP",
+    "PROMO_VERMIS": "PROMO_VERMIS",
+    "NOTA_RETUR": "NOTA_RETUR",
+}
+
+
+def normalize_file_type(raw_type: Optional[str]) -> str:
+    """Mengembalikan format kanonikal untuk tipe file impor."""
+    if not raw_type:
+        return "PROMO_FCID"
+    clean = str(raw_type).strip().upper()
+    return NORMALIZE_FILE_TYPE.get(clean, clean)
+
 
 def detect_file_type(filename: str, file_bytes: bytes) -> str:
     """Mendeteksi jenis file secara otomatis dari magic bytes dan struktur internal dokumen."""
@@ -64,14 +82,15 @@ def create_staging_batch(
     forced_file_type: Optional[str] = None,
 ) -> ImportBatch:
     """Mem-parse file ke dalam tabel staging (import_batch dan import_row) sebelum diposting."""
-    file_type = forced_file_type or detect_file_type(filename, file_bytes)
+    raw_type = forced_file_type or detect_file_type(filename, file_bytes)
+    file_type = normalize_file_type(raw_type)
     file_hash = hashlib.sha256(file_bytes).hexdigest()
 
     # Dapatkan kode divisi untuk penamaan bucket
     division = db.session.get(Division, division_id)
     division_code = division.code if division else "DIV"
 
-    # Parse berdasarkan jenis file
+    # Parse berdasarkan jenis file (kanonikal)
     parsed_payload: Dict[str, Any] = {}
     if file_type == "PROMO_VERMIS":
         parsed_payload = parse_vermis_zip(file_bytes, filename)
@@ -143,7 +162,22 @@ def post_staging_batch(batch_id: uuid.UUID, user_id: uuid.UUID) -> Dict[str, Any
     if not batch:
         raise ValueError("Batch impor tidak ditemukan.")
 
-    if batch.status not in ["STAGED", "VALIDATED"]:
+    # Dukungan Re-Posting: Izinkan posting jika status STAGED / VALIDATED,
+    # ATAU jika berstatus POSTED tetapi belum ada master promo/entri yang tersimpan
+    # (created_promos == 0 dan created_entries == 0 akibat issue mismatch sebelumnya)
+    is_empty_posted = False
+    if batch.status == "POSTED":
+        summary = batch.summary or {}
+        created_promos = summary.get("created_promos", 0)
+        created_entries = summary.get("created_entries", 0)
+        if created_promos == 0 and created_entries == 0:
+            is_empty_posted = True
+            logger.info(
+                "Batch %s berstatus POSTED namun belum menghasilkan master promo / entri (0 promo, 0 entri). Mengizinkan re-posting.",
+                batch.id,
+            )
+
+    if batch.status not in ["STAGED", "VALIDATED"] and not is_empty_posted:
         raise ValueError(f"Batch berstatus {batch.status} tidak dapat diposting.")
 
     rows: List[ImportRow] = (
@@ -155,8 +189,32 @@ def post_staging_batch(batch_id: uuid.UUID, user_id: uuid.UUID) -> Dict[str, Any
     created_promos_count = 0
     created_entries_count = 0
 
+    target_file_type = normalize_file_type(batch.file_type)
+
+    # Fallback cerdas: jika tipe belum kanonikal / tidak dikenal, periksa sampel baris staging
+    if target_file_type not in ["PROMO_FCID", "PROMO_BP", "PROMO_VERMIS", "NOTA_RETUR"]:
+        if rows:
+            first_parsed = rows[0].parsed_data or {}
+            if "kode_promo" in first_parsed and "nama_promo" in first_parsed:
+                logger.warning(
+                    "Fallback cerdas: Mengidentifikasi batch %s (tipe: '%s') sebagai PROMO_FCID karena root memuat kode_promo & nama_promo.",
+                    batch.id,
+                    batch.file_type,
+                )
+                target_file_type = "PROMO_FCID"
+            elif "master_promo" in first_parsed and "entry" in first_parsed:
+                jenis = (first_parsed.get("master_promo") or {}).get("jenis_promo", "")
+                if str(jenis).upper() in ["RETUR", "REMOVAL"]:
+                    target_file_type = "NOTA_RETUR"
+                else:
+                    target_file_type = "PROMO_VERMIS"
+
+    # Perbarui file_type pada batch ke bentuk kanonikal
+    if batch.file_type != target_file_type:
+        batch.file_type = target_file_type
+
     # 1. Kasus PROMO_FCID (ON INVOICE) -> Hanya membuat Master Promo (Q1)
-    if batch.file_type in ["PROMO_FCID", "PROMO_BP"]:
+    if target_file_type in ["PROMO_FCID", "PROMO_BP", "FCID_MONITORING"]:
         for r in rows:
             data = r.parsed_data
             promo_payload = {
@@ -179,7 +237,7 @@ def post_staging_batch(batch_id: uuid.UUID, user_id: uuid.UUID) -> Dict[str, Any
             created_promos_count += 1
 
     # 2. Kasus PROMO_VERMIS (CASH / OFF INVOICE KINO GT) -> Master Promo + N Entri
-    elif batch.file_type == "PROMO_VERMIS":
+    elif target_file_type in ["PROMO_VERMIS", "VERMIS_GT"]:
         # Resolve master promo dulu
         if rows:
             sample_master = rows[0].parsed_data.get("master_promo") or {}
@@ -223,7 +281,7 @@ def post_staging_batch(batch_id: uuid.UUID, user_id: uuid.UUID) -> Dict[str, Any
                 created_entries_count += 1
 
     # 3. Kasus NOTA_RETUR (RETUR / REMOVAL) -> Bucket Bulanan + Entri (Q2/Q3)
-    elif batch.file_type == "NOTA_RETUR":
+    elif target_file_type in ["NOTA_RETUR", "RETUR_DIGITAL"]:
         if rows:
             sample_master = rows[0].parsed_data.get("master_promo") or {}
             promo_payload = {
@@ -270,6 +328,9 @@ def post_staging_batch(batch_id: uuid.UUID, user_id: uuid.UUID) -> Dict[str, Any
                 db.session.add(entri)
                 r.resolved_promo_id = promo.id
                 created_entries_count += 1
+
+    else:
+        raise ValueError(f"Tipe berkas '{batch.file_type}' tidak dikenali untuk diposting.")
 
     batch.status = "POSTED"
     batch.posted_at = datetime.now(timezone.utc)

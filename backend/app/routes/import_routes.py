@@ -10,7 +10,7 @@ from app.services.import_engine import (
     create_staging_batch,
     post_staging_batch,
 )
-from app.utils.security import require_auth, require_permission
+from app.utils.security import require_auth, require_permission, assert_division_access
 
 logger = logging.getLogger(__name__)
 
@@ -38,8 +38,9 @@ def upload_and_stage():
     except ValueError:
         raise BadRequest("Format division_id tidak valid.")
 
-    if not g.user.is_admin and division_id != g.user.last_division_id:
-        raise Forbidden("Anda tidak memiliki akses ke divisi ini.")
+    assert_division_access(g.user, division_id)
+
+    assert_division_access(g.user, division_id)
 
     forced_type = request.form.get("file_type")
     file_bytes = file.read()
@@ -85,6 +86,8 @@ def list_batches():
     except ValueError:
         raise BadRequest("Format division_id tidak valid.")
 
+    assert_division_access(g.user, division_id)
+
     batches = (
         ImportBatch.query.filter_by(division_id=division_id)
         .order_by(ImportBatch.created_at.desc())
@@ -99,6 +102,9 @@ def list_batches():
             "filename": b.filename,
             "status": b.status,
             "total_rows": b.total_rows,
+            "valid_rows": b.valid_rows,
+            "warning_rows": b.warning_rows,
+            "error_rows": b.error_rows,
             "created_at": b.created_at.isoformat() if b.created_at else None,
             "posted_at": b.posted_at.isoformat() if b.posted_at else None,
             "summary": b.summary,
@@ -118,8 +124,7 @@ def get_batch(batch_id):
     if not batch:
         raise NotFound("Batch impor tidak ditemukan.")
 
-    if not g.user.is_admin and batch.division_id != g.user.last_division_id:
-        raise Forbidden("Anda tidak memiliki akses ke divisi ini.")
+    assert_division_access(g.user, batch.division_id)
 
     return jsonify({
         "data": {
@@ -149,8 +154,10 @@ def list_batch_rows(batch_id):
     if not batch:
         raise NotFound("Batch impor tidak ditemukan.")
 
+    assert_division_access(g.user, batch.division_id)
+
     page = max(1, int(request.args.get("page", 1)))
-    size = min(100, max(1, int(request.args.get("size", 50))))
+    size = min(200, max(1, int(request.args.get("size", 50))))
 
     query = ImportRow.query.filter_by(batch_id=batch.id)
     total = query.count()
@@ -182,7 +189,13 @@ def list_batch_rows(batch_id):
             "page": page,
             "size": size,
             "total_pages": (total + size - 1) // size if total > 0 else 1,
-        }
+        },
+        "counts": {
+            "total": batch.total_rows,
+            "valid": batch.valid_rows,
+            "warning": batch.warning_rows,
+            "error": batch.error_rows,
+        },
     }), 200
 
 
@@ -194,6 +207,11 @@ def update_staging_row(batch_id, row_id):
     row = db.session.get(ImportRow, row_id)
     if not row or row.batch_id != batch_id:
         raise NotFound("Baris staging tidak ditemukan.")
+
+    batch = db.session.get(ImportBatch, batch_id)
+    if not batch:
+        raise NotFound("Batch impor tidak ditemukan.")
+    assert_division_access(g.user, batch.division_id)
 
     payload = request.get_json() or {}
     if "is_ignored" in payload:
@@ -219,6 +237,11 @@ def update_staging_row(batch_id, row_id):
 @require_permission("promo.create")
 def post_batch(batch_id):
     """Mengeksekusi posting data staging ke master promo dan promo entri."""
+    batch = db.session.get(ImportBatch, batch_id)
+    if not batch:
+        raise NotFound("Batch impor tidak ditemukan.")
+    assert_division_access(g.user, batch.division_id)
+
     try:
         result = post_staging_batch(batch_id, g.user.id)
         return jsonify({
@@ -237,6 +260,11 @@ def post_batch(batch_id):
 @require_permission("promo.create")
 def cancel_batch(batch_id):
     """Membatalkan batch staging."""
+    batch = db.session.get(ImportBatch, batch_id)
+    if not batch:
+        raise NotFound("Batch impor tidak ditemukan.")
+    assert_division_access(g.user, batch.division_id)
+
     try:
         result = cancel_staging_batch(batch_id, g.user.id)
         return jsonify({

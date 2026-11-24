@@ -230,6 +230,21 @@ def create_user():
             except ValueError:
                 pass
 
+    # Jika Superadmin dibuat tanpa divisi eksplisit, assign ke semua divisi aktif
+    if is_admin and not division_id_str and not divisions_payload:
+        all_divs = Division.query.filter_by(is_active=True).all()
+        for d in all_divs:
+            db.session.add(
+                UserDivision(
+                    user_id=new_user.id,
+                    division_id=d.id,
+                    role="ADMIN",
+                    granted_by=g.user.id,
+                )
+            )
+        if all_divs:
+            new_user.last_division_id = all_divs[0].id
+
     # Record audit event
     db.session.add(
         AuthEvent(
@@ -254,6 +269,17 @@ def create_user():
     ), 201
 
 
+def assert_can_manage_user(actor: AppUser, target: AppUser) -> None:
+    if getattr(actor, "is_admin", False):
+        return
+    if getattr(target, "is_admin", False):
+        raise Forbidden("Hanya Superadmin yang dapat mengelola akun Superadmin.")
+    actor_admin_divs = {m.division_id for m in actor.division_memberships if m.role in ("ADMIN", "DIVISION_ADMIN")}
+    target_divs = {m.division_id for m in target.division_memberships}
+    if not (actor_admin_divs & target_divs):
+        raise Forbidden("Anda tidak memiliki izin untuk mengelola pengguna dari divisi lain.")
+
+
 @admin_bp.route("/users/<uuid:user_id>", methods=["GET"])
 @require_auth
 @require_permission("team.read")
@@ -261,6 +287,8 @@ def get_user_detail(user_id):
     user = db.session.get(AppUser, user_id)
     if not user:
         raise NotFound("Pengguna tidak ditemukan.")
+
+    assert_can_manage_user(g.user, user)
 
     return jsonify({"data": _serialize_user_admin(user)}), 200
 
@@ -272,6 +300,8 @@ def update_user(user_id):
     user = db.session.get(AppUser, user_id)
     if not user:
         raise NotFound("Pengguna tidak ditemukan.")
+
+    assert_can_manage_user(g.user, user)
 
     payload = request.get_json() or {}
 
@@ -314,22 +344,23 @@ def update_user(user_id):
 
     # Update division memberships if provided
     if "divisions" in payload and isinstance(payload["divisions"], list):
-        # Remove existing and replace with new set
-        UserDivision.query.filter_by(user_id=user.id).delete()
-        for item in payload["divisions"]:
-            try:
-                div_id = uuid.UUID(item.get("division_id"))
-                div_role = item.get("role", "STAFF")
-                db.session.add(
-                    UserDivision(
-                        user_id=user.id,
-                        division_id=div_id,
-                        role=div_role,
-                        granted_by=g.user.id,
+        # Do not wipe divisions if target is superadmin and list is empty
+        if not (user.is_admin and len(payload["divisions"]) == 0):
+            UserDivision.query.filter_by(user_id=user.id).delete()
+            for item in payload["divisions"]:
+                try:
+                    div_id = uuid.UUID(item.get("division_id"))
+                    div_role = item.get("role", "STAFF")
+                    db.session.add(
+                        UserDivision(
+                            user_id=user.id,
+                            division_id=div_id,
+                            role=div_role,
+                            granted_by=g.user.id,
+                        )
                     )
-                )
-            except (ValueError, TypeError):
-                continue
+                except (ValueError, TypeError):
+                    continue
 
     db.session.commit()
 
@@ -349,6 +380,11 @@ def unlock_user(user_id):
     if not user:
         raise NotFound("Pengguna tidak ditemukan.")
 
+    assert_can_manage_user(g.user, user)
+
+    if user.status == "SUSPENDED":
+        raise BadRequest("Akun dalam status SUSPENDED. Silakan aktifkan kembali melalui edit pengguna.")
+
     user.status = "ACTIVE"
     user.failed_login_count = 0
     user.locked_until = None
@@ -364,6 +400,11 @@ def reset_user_password(user_id):
     user = db.session.get(AppUser, user_id)
     if not user:
         raise NotFound("Pengguna tidak ditemukan.")
+
+    assert_can_manage_user(g.user, user)
+
+    if user.status == "SUSPENDED":
+        raise BadRequest("Tidak dapat membuat tautan reset kata sandi untuk akun SUSPENDED.")
 
     if user.is_admin:
         raise Forbidden("Kata sandi akun Superadmin (owner/developer) tidak dapat di-reset oleh admin.")
