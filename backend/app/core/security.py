@@ -10,6 +10,7 @@ from app.models.user import AppUser
 
 ROLE_PERMISSIONS = {
     "SUPERADMIN": [
+        "*",
         "promo.read",
         "promo.create",
         "promo.approve",
@@ -21,6 +22,16 @@ ROLE_PERMISSIONS = {
         "entri.write",
         "monitoring.read",
         "approval.read",
+        "realisasi.read",
+        "realisasi.create",
+        "realisasi.approve",
+        "claim.read",
+        "claim.create",
+        "claim.approve",
+        "claim.principal",
+        "claim.allocate",
+        "rekap.read",
+        "rekap.export",
     ],
     "ADMIN": [
         "promo.read",
@@ -34,8 +45,31 @@ ROLE_PERMISSIONS = {
         "entri.write",
         "monitoring.read",
         "approval.read",
+        "realisasi.read",
+        "realisasi.create",
+        "realisasi.approve",
+        "claim.read",
+        "claim.create",
+        "claim.approve",
+        "claim.principal",
+        "claim.allocate",
+        "rekap.read",
+        "rekap.export",
     ],
-    "STAFF": ["promo.read", "promo.create", "promo.export", "entri.write", "monitoring.read"],
+    "STAFF": [
+        "promo.read",
+        "promo.create",
+        "promo.export",
+        "entri.write",
+        "monitoring.read",
+        "realisasi.read",
+        "realisasi.create",
+        "claim.read",
+        "claim.create",
+        "claim.principal",
+        "claim.allocate",
+        "rekap.read",
+    ],
     "DIVISION_ADMIN": [
         "promo.read",
         "promo.create",
@@ -48,11 +82,61 @@ ROLE_PERMISSIONS = {
         "entri.write",
         "monitoring.read",
         "approval.read",
+        "realisasi.read",
+        "realisasi.create",
+        "realisasi.approve",
+        "claim.read",
+        "claim.create",
+        "claim.approve",
+        "claim.principal",
+        "claim.allocate",
+        "rekap.read",
+        "rekap.export",
     ],
-    "FINANCE_STAFF": ["promo.read", "promo.create", "promo.export", "entri.write", "monitoring.read"],
-    "APPROVER": ["promo.read", "promo.approve", "promo.export", "approval.read", "monitoring.read"],
-    "AUDITOR": ["promo.read", "promo.export", "audit.read", "monitoring.read"],
+    "FINANCE_STAFF": [
+        "promo.read",
+        "promo.create",
+        "promo.export",
+        "entri.write",
+        "monitoring.read",
+        "realisasi.read",
+        "realisasi.create",
+        "claim.read",
+        "claim.create",
+        "claim.principal",
+        "claim.allocate",
+        "rekap.read",
+    ],
+    "APPROVER": [
+        "promo.read",
+        "promo.approve",
+        "promo.export",
+        "approval.read",
+        "monitoring.read",
+        "realisasi.read",
+        "realisasi.approve",
+        "claim.read",
+        "claim.approve",
+        "rekap.read",
+    ],
+    "AUDITOR": [
+        "promo.read",
+        "promo.export",
+        "audit.read",
+        "monitoring.read",
+        "realisasi.read",
+        "claim.read",
+        "rekap.read",
+    ],
 }
+
+
+def assert_division_access(user: AppUser, division_id: uuid.UUID) -> None:
+    if getattr(user, "is_admin", False):
+        return
+    user_div_ids = [m.division_id for m in user.division_memberships]
+    if division_id not in user_div_ids:
+        raise AuthError("FORBIDDEN", "Anda tidak memiliki akses ke divisi ini.", 403)
 
 
 def require_auth(view):

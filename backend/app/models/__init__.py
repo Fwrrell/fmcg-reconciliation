@@ -1,8 +1,11 @@
 from app.models.audit import PromoAudit
+from app.models.claim import Claim, ClaimAlokasi, ClaimBaris, ClaimNoAlias, ClaimProgram
 from app.models.document import Document
 from app.models.import_model import ImportBatch, ImportRow
 from app.models.intake import IntakeItem, IntakeJob, RateBucket
 from app.models.promo import Promo, PromoCodeAlias, PromoEntri
+from app.models.realisasi import Realisasi, RealisasiBaris
+from app.models.setting import DivisionSetting
 from app.models.user import (
     AppUser,
     AuthEvent,
@@ -31,4 +34,12 @@ __all__ = [
     "PromoAudit",
     "ImportBatch",
     "ImportRow",
+    "Realisasi",
+    "RealisasiBaris",
+    "Claim",
+    "ClaimProgram",
+    "ClaimBaris",
+    "ClaimNoAlias",
+    "ClaimAlokasi",
+    "DivisionSetting",
 ]

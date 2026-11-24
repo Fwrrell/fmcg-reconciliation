@@ -4,6 +4,7 @@ from app.core.security import (
     require_auth,
     require_permission,
     require_platform_admin,
+    assert_division_access,
 )
 
 __all__ = [
@@ -11,4 +12,5 @@ __all__ = [
     "require_auth",
     "require_permission",
     "require_platform_admin",
+    "assert_division_access",
 ]
