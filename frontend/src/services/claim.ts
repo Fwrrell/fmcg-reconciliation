@@ -34,20 +34,16 @@ export interface CreateClaimPayload {
   no_claim: string;
   tgl_claim: string;
   periode_claim: string;
-  surat_tugas_no?: string;
   dpp: number;
   ppn?: number;
   pph?: number;
   ppn_amount?: number;
   pph_amount?: number;
   total_claim?: number;
-  no_rekening_tujuan?: string;
-  bank_tujuan?: string;
-  nama_rekening_tujuan?: string;
   programs?: {
     promo_id: string;
-    nominal_diajukan?: number;
-    nominal?: number;
+    nominal: number;
+    is_primary?: boolean;
   }[];
   baris?: {
     outlet_name?: string;
@@ -64,6 +60,14 @@ export interface CreateClaimPayload {
     source?: string;
     keterangan?: string;
   }[];
+}
+
+export interface ExportClaimFilters {
+  status?: string;
+  principal_status?: string;
+  periode_from?: string;
+  periode_to?: string;
+  q?: string;
 }
 
 export interface UpdatePrincipalStatusPayload {
@@ -97,9 +101,11 @@ export function normalizeClaim(raw: any): Claim {
     periode_claim: periode,
     ppn: raw.ppn !== undefined ? Number(raw.ppn) : (raw.ppn_amount !== undefined ? Number(raw.ppn_amount) : 0),
     pph: raw.pph !== undefined ? Number(raw.pph) : (raw.pph_amount !== undefined ? Number(raw.pph_amount) : 0),
-    programs: (raw.programs || []).map((cp: any) => ({
+    programs: (raw.programs || []).map((cp: any, idx: number) => ({
       ...cp,
-      nominal_diajukan: cp.nominal_diajukan !== undefined ? Number(cp.nominal_diajukan) : Number(cp.nominal || 0),
+      id: cp.id || cp.promo_id || String(idx),
+      nominal: cp.nominal !== undefined ? Number(cp.nominal) : Number(cp.nominal_diajukan || 0),
+      is_primary: cp.is_primary !== undefined ? cp.is_primary : (idx === 0),
     })),
   };
 }
@@ -135,18 +141,53 @@ export async function createClaim(payload: CreateClaimPayload): Promise<Claim> {
     ppn_amount: ppn,
     pph_amount: pph,
     total_claim: total,
-    programs: (payload.programs || []).map((p) => {
-      const nom = p.nominal !== undefined ? p.nominal : (p.nominal_diajukan !== undefined ? p.nominal_diajukan : total);
-      return {
-        ...p,
-        nominal: nom,
-        nominal_diajukan: nom,
-      };
-    }),
+    programs: (payload.programs || []).map((p, idx) => ({
+      promo_id: p.promo_id,
+      nominal: p.nominal,
+      is_primary: p.is_primary !== undefined ? p.is_primary : (idx === 0),
+    })),
   };
 
   const resp = await api.post<{ data: any }>("/claim", mappedPayload);
   return normalizeClaim(resp.data.data);
+}
+
+function filenameFromDisposition(header: string | undefined, fallback: string): string {
+  if (!header) return fallback;
+  const utf8 = /filename\*=UTF-8''([^;]+)/i.exec(header);
+  if (utf8) return decodeURIComponent(utf8[1].trim());
+  const plain = /filename="?([^";]+)"?/i.exec(header);
+  return plain ? plain[1].trim() : fallback;
+}
+
+export async function downloadClaimExport(
+  divisionId: string,
+  filters?: ExportClaimFilters
+): Promise<void> {
+  const response = await api.get("/claim/export.xlsx", {
+    params: {
+      division_id: divisionId,
+      status: filters?.status === "ALL" ? undefined : filters?.status || undefined,
+      principal_status:
+        filters?.principal_status === "ALL" ? undefined : filters?.principal_status || undefined,
+      periode_from: filters?.periode_from || undefined,
+      periode_to: filters?.periode_to || undefined,
+      q: filters?.q || undefined,
+    },
+    responseType: "blob",
+  });
+
+  const url = URL.createObjectURL(response.data as Blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filenameFromDisposition(
+    response.headers["content-disposition"] as string | undefined,
+    "Export_Claim.xlsx"
+  );
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
 }
 
 export async function submitClaim(id: string): Promise<void> {

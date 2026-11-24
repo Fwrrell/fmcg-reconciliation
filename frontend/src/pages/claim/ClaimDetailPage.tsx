@@ -159,9 +159,16 @@ export default function ClaimDetailPage() {
         accessor: (r) => r.kode_promo || "-",
         width: "160px",
         cell: (r) => (
-          <span className="font-mono text-xs font-bold text-neutral-900 dark:text-neutral-100">
-            {r.kode_promo || "-"}
-          </span>
+          <div className="flex items-center gap-1.5">
+            <span className="font-mono text-xs font-bold text-neutral-900 dark:text-neutral-100">
+              {r.kode_promo || "-"}
+            </span>
+            {r.is_primary && (
+              <span className="rounded-md bg-primary-50 px-1.5 py-0.5 text-[10px] font-semibold text-primary-700 dark:bg-primary-950/50 dark:text-primary-300">
+                Utama
+              </span>
+            )}
+          </div>
         ),
       },
       {
@@ -171,25 +178,14 @@ export default function ClaimDetailPage() {
         cell: (r) => <span className="text-xs text-neutral-700 dark:text-neutral-300">{r.nama_promo || "-"}</span>,
       },
       {
-        key: "kategori",
-        header: "Kategori",
-        accessor: (r) => r.kategori || "-",
-        width: "130px",
-        cell: (r) => (
-          <span className="rounded-md bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
-            {r.kategori || "UMUM"}
-          </span>
-        ),
-      },
-      {
-        key: "nominal_diajukan",
-        header: "Nominal Diajukan",
-        accessor: (r) => r.nominal_diajukan,
+        key: "nominal",
+        header: "Nominal",
+        accessor: (r) => r.nominal,
         align: "right",
         width: "180px",
         cell: (r) => (
           <span className="font-mono text-xs font-bold text-neutral-900 dark:text-neutral-100">
-            {formatRupiah(r.nominal_diajukan)}
+            {formatRupiah(r.nominal)}
           </span>
         ),
       },
@@ -201,14 +197,14 @@ export default function ClaimDetailPage() {
   const alokasiColumns = useMemo<DataTableColumn<ClaimAlokasi>[]>(
     () => [
       {
-        key: "no_dokumen",
-        header: "No Kwitansi Realisasi",
+        key: "no_invoice",
+        header: "No Invoice",
         primary: true,
-        accessor: (r) => r.no_dokumen || "-",
+        accessor: (r) => r.no_invoice || "-",
         width: "180px",
         cell: (r) => (
           <span className="font-mono text-xs font-bold text-neutral-900 dark:text-neutral-100">
-            {r.no_dokumen || "-"}
+            {r.no_invoice || "-"}
           </span>
         ),
       },
@@ -219,28 +215,22 @@ export default function ClaimDetailPage() {
         cell: (r) => <span className="text-xs text-neutral-700 dark:text-neutral-300">{r.outlet_name || "-"}</span>,
       },
       {
-        key: "nominal_realisasi",
-        header: "Nilai Kwitansi",
-        accessor: (r) => r.nominal_realisasi,
-        align: "right",
-        width: "150px",
-        cell: (r) => (
-          <span className="font-mono text-xs text-neutral-600 dark:text-neutral-400">
-            {formatRupiah(r.nominal_realisasi)}
-          </span>
-        ),
-      },
-      {
-        key: "nominal_alokasi",
-        header: "Nominal Dialokasikan",
-        accessor: (r) => r.nominal_alokasi,
+        key: "nominal",
+        header: "Nominal",
+        accessor: (r) => r.nominal,
         align: "right",
         width: "170px",
         cell: (r) => (
           <span className="font-mono text-xs font-bold text-primary-600 dark:text-primary-400">
-            {formatRupiah(r.nominal_alokasi)}
+            {formatRupiah(r.nominal)}
           </span>
         ),
+      },
+      {
+        key: "catatan",
+        header: "Catatan",
+        accessor: (r) => r.catatan || "-",
+        cell: (r) => <span className="text-xs text-neutral-500">{r.catatan || "-"}</span>,
       },
       {
         key: "action",
@@ -266,40 +256,78 @@ export default function ClaimDetailPage() {
   const barisColumns = useMemo<DataTableColumn<ClaimBaris>[]>(
     () => [
       {
-        key: "invoice_no",
+        key: "no_invoice",
         header: "No Invoice",
         primary: true,
-        accessor: (r) => r.invoice_no || "-",
+        accessor: (r) => r.no_invoice || "-",
         width: "150px",
-        cell: (r) => <span className="font-mono text-xs font-bold">{r.invoice_no || "-"}</span>,
+        cell: (r) => <span className="font-mono text-xs font-bold">{r.no_invoice || "-"}</span>,
+      },
+      {
+        key: "tgl_invoice",
+        header: "Tanggal Invoice",
+        accessor: (r) => r.tgl_invoice || "-",
+        width: "120px",
+        cell: (r) => <span className="text-xs text-neutral-600 dark:text-neutral-400">{r.tgl_invoice || "-"}</span>,
       },
       {
         key: "outlet_name",
         header: "Nama Outlet",
         accessor: (r) => r.outlet_name || "-",
-        cell: (r) => <span className="text-xs">{r.outlet_name || "-"}</span>,
+        cell: (r) => (
+          <div>
+            <span className="text-xs text-neutral-900 dark:text-neutral-100">{r.outlet_name || "-"}</span>
+            {r.outlet_code && <span className="ml-1 text-[11px] text-neutral-400">({r.outlet_code})</span>}
+          </div>
+        ),
       },
       {
-        key: "dpc_no",
-        header: "No DPC",
-        accessor: (r) => r.dpc_no || "-",
-        width: "130px",
-        cell: (r) => <span className="font-mono text-xs text-neutral-500">{r.dpc_no || "-"}</span>,
-      },
-      {
-        key: "nd_no",
-        header: "No ND",
-        accessor: (r) => r.nd_no || "-",
-        width: "130px",
-        cell: (r) => <span className="font-mono text-xs text-neutral-500">{r.nd_no || "-"}</span>,
-      },
-      {
-        key: "nominal_baris",
-        header: "Nominal",
-        accessor: (r) => r.nominal_baris,
+        key: "dpp_distributor",
+        header: "DPP Distributor",
+        accessor: (r) => r.dpp_distributor || 0,
         align: "right",
-        width: "150px",
-        cell: (r) => <span className="font-mono text-xs font-bold">{formatRupiah(r.nominal_baris)}</span>,
+        width: "140px",
+        cell: (r) => (
+          <span className="font-mono text-xs text-neutral-600 dark:text-neutral-400">
+            {r.dpp_distributor != null ? formatRupiah(r.dpp_distributor) : "-"}
+          </span>
+        ),
+      },
+      {
+        key: "ppn_distributor",
+        header: "PPN Distributor",
+        accessor: (r) => r.ppn_distributor || 0,
+        align: "right",
+        width: "130px",
+        cell: (r) => (
+          <span className="font-mono text-xs text-neutral-500">
+            {r.ppn_distributor != null ? formatRupiah(r.ppn_distributor) : "-"}
+          </span>
+        ),
+      },
+      {
+        key: "amount_diajukan",
+        header: "Diajukan",
+        accessor: (r) => r.amount_diajukan || 0,
+        align: "right",
+        width: "140px",
+        cell: (r) => (
+          <span className="font-mono text-xs font-bold text-primary-600 dark:text-primary-400">
+            {r.amount_diajukan != null ? formatRupiah(r.amount_diajukan) : "-"}
+          </span>
+        ),
+      },
+      {
+        key: "amount_approved",
+        header: "Disetujui",
+        accessor: (r) => r.amount_approved || 0,
+        align: "right",
+        width: "140px",
+        cell: (r) => (
+          <span className="font-mono text-xs font-bold text-success-600 dark:text-success-400">
+            {r.amount_approved != null ? formatRupiah(r.amount_approved) : "-"}
+          </span>
+        ),
       },
     ],
     []
@@ -354,8 +382,7 @@ export default function ClaimDetailPage() {
               </span>
             </div>
             <p className="text-xs text-neutral-500">
-              Periode {claim.periode_claim} • Tanggal {claim.tgl_claim}
-              {claim.surat_tugas_no ? ` • ST: ${claim.surat_tugas_no}` : ""}
+              Tanggal Claim: {claim.tgl_claim || "-"} • Periode: {claim.periode_claim || "-"} • Dibuat: {claim.created_at ? new Date(claim.created_at).toLocaleString("id-ID") : "-"}
             </p>
           </div>
         </div>
@@ -516,8 +543,8 @@ export default function ClaimDetailPage() {
 
         <div className="mt-4">
           {activeTab === "program" && (
-            <div>
-              <div className="mb-3 text-xs text-neutral-500">
+            <div className="space-y-2">
+              <div className="text-xs text-neutral-500">
                 Klaim ini menaungi program promosi berikut (D5 Multi-Program).
               </div>
               <DataTable
@@ -527,12 +554,19 @@ export default function ClaimDetailPage() {
                 searchable={false}
                 pageSize={Infinity}
               />
+              <div className="px-1 text-xs text-neutral-500">
+                Menampilkan{" "}
+                <span className="font-semibold text-neutral-800 dark:text-neutral-200">
+                  {claim.programs?.length || 0}
+                </span>{" "}
+                program
+              </div>
             </div>
           )}
 
           {activeTab === "alokasi" && (
-            <div>
-              <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-2">
+              <div className="mb-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <h3 className="text-sm font-bold text-neutral-900 dark:text-white">
                     Penautan Alokasi ke Realisasi Kwitansi
@@ -559,12 +593,19 @@ export default function ClaimDetailPage() {
                 searchable={false}
                 pageSize={Infinity}
               />
+              <div className="px-1 text-xs text-neutral-500">
+                Menampilkan{" "}
+                <span className="font-semibold text-neutral-800 dark:text-neutral-200">
+                  {claim.alokasi?.length || 0}
+                </span>{" "}
+                alokasi
+              </div>
             </div>
           )}
 
           {activeTab === "baris" && (
-            <div>
-              <div className="mb-3 text-xs text-neutral-500">
+            <div className="space-y-2">
+              <div className="text-xs text-neutral-500">
                 Daftar rincian tagihan faktur/outlet distributor.
               </div>
               <DataTable
@@ -574,6 +615,13 @@ export default function ClaimDetailPage() {
                 searchable={false}
                 pageSize={Infinity}
               />
+              <div className="px-1 text-xs text-neutral-500">
+                Menampilkan{" "}
+                <span className="font-semibold text-neutral-800 dark:text-neutral-200">
+                  {claim.baris?.length || 0}
+                </span>{" "}
+                data
+              </div>
             </div>
           )}
         </div>

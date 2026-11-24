@@ -21,16 +21,14 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
   const [noClaim, setNoClaim] = useState("");
   const [tglClaim, setTglClaim] = useState(new Date().toISOString().slice(0, 10));
   const [periodeClaim, setPeriodeClaim] = useState(new Date().toISOString().slice(0, 7));
-  const [suratTugasNo, setSuratTugasNo] = useState("");
   const [dpp, setDpp] = useState<number>(0);
   const [ppn, setPpn] = useState<number>(0);
   const [pph, setPph] = useState<number>(0);
-  const [bankTujuan, setBankTujuan] = useState("");
-  const [noRekening, setNoRekening] = useState("");
-  const [namaRekening, setNamaRekening] = useState("");
 
   // Program links (D5 Multi-promo support)
-  const [selectedPrograms, setSelectedPrograms] = useState<{ promo_id: string; nominal: number }[]>([]);
+  const [selectedPrograms, setSelectedPrograms] = useState<{ promo_id: string; nominal: number }[]>([
+    { promo_id: "", nominal: 0 },
+  ]);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -53,12 +51,16 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
     return Math.max(0, dpp + ppn - pph);
   }, [dpp, ppn, pph]);
 
+  const totalAllocated = useMemo(() => {
+    return selectedPrograms.reduce((sum, p) => sum + (p.nominal || 0), 0);
+  }, [selectedPrograms]);
+
+  const sisaClaim = totalClaim - totalAllocated;
+
   if (!isOpen) return null;
 
   const handleAddProgram = () => {
-    if (promos && promos.length > 0) {
-      setSelectedPrograms([...selectedPrograms, { promo_id: promos[0].id, nominal: 0 }]);
-    }
+    setSelectedPrograms([...selectedPrograms, { promo_id: "", nominal: 0 }]);
   };
 
   const handleRemoveProgram = (idx: number) => {
@@ -81,6 +83,27 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
       setErrorMsg("DPP harus lebih besar dari 0.");
       return;
     }
+    if (selectedPrograms.length === 0) {
+      setErrorMsg("Minimal harus memilih 1 program promo.");
+      return;
+    }
+    for (let i = 0; i < selectedPrograms.length; i++) {
+      const p = selectedPrograms[i];
+      if (!p.promo_id) {
+        setErrorMsg(`Pilih program promo pada baris ke-${i + 1}.`);
+        return;
+      }
+      if (!p.nominal || p.nominal <= 0) {
+        setErrorMsg(`Nominal program pada baris ke-${i + 1} harus lebih dari 0.`);
+        return;
+      }
+    }
+    if (Math.abs(totalAllocated - totalClaim) > 0.01) {
+      setErrorMsg(
+        `Total alokasi program (${formatRupiah(totalAllocated)}) harus sama dengan Total Claim (${formatRupiah(totalClaim)}).`
+      );
+      return;
+    }
 
     setErrorMsg(null);
     setIsSubmitting(true);
@@ -90,19 +113,16 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
         no_claim: noClaim.trim(),
         tgl_claim: tglClaim,
         periode_claim: periodeClaim,
-        surat_tugas_no: suratTugasNo.trim() || undefined,
         dpp,
         ppn,
         pph,
         ppn_amount: ppn,
         pph_amount: pph,
-        bank_tujuan: bankTujuan.trim() || undefined,
-        no_rekening_tujuan: noRekening.trim() || undefined,
-        nama_rekening_tujuan: namaRekening.trim() || undefined,
-        programs: selectedPrograms.map((p) => ({
+        total_claim: totalClaim,
+        programs: selectedPrograms.map((p, idx) => ({
           promo_id: p.promo_id,
-          nominal_diajukan: p.nominal,
           nominal: p.nominal,
+          is_primary: idx === 0,
         })),
       };
 
@@ -118,7 +138,7 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
-      <div className="relative max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-neutral-200 bg-white p-6 shadow-2xl dark:border-neutral-800 dark:bg-neutral-900">
+      <div className="relative max-h-[90vh] w-full max-w-2xl overflow-y-auto overflow-x-hidden rounded-2xl border border-neutral-200 bg-white p-6 shadow-2xl dark:border-neutral-800 dark:bg-neutral-900">
         <div className="flex items-center justify-between border-b border-neutral-100 pb-4 dark:border-neutral-800">
           <div>
             <h2 className="text-lg font-bold text-neutral-900 dark:text-white">
@@ -144,28 +164,16 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
         )}
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                Nomor Claim *
-              </label>
-              <Input
-                placeholder="Contoh: CLM-KINO-2026-001"
-                value={noClaim}
-                onChange={(e) => setNoClaim(e.target.value)}
-                required
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                Nomor Surat Tugas (Opsional)
-              </label>
-              <Input
-                placeholder="Contoh: ST/001/VIII/2026"
-                value={suratTugasNo}
-                onChange={(e) => setSuratTugasNo(e.target.value)}
-              />
-            </div>
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+              Nomor Claim *
+            </label>
+            <Input
+              placeholder="Contoh: CLM-KINO-2026-001"
+              value={noClaim}
+              onChange={(e) => setNoClaim(e.target.value)}
+              required
+            />
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -271,17 +279,18 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
 
             {selectedPrograms.length === 0 ? (
               <div className="rounded-lg border border-dashed border-neutral-200 p-3 text-center text-xs text-neutral-500 dark:border-neutral-700">
-                Belum ada program yang ditautkan. Klik "Tambah Program" untuk memilih promo.
+                Belum ada program yang ditautkan. Klik &quot;Tambah Program&quot; untuk memilih promo.
               </div>
             ) : (
               <div className="space-y-2">
                 {selectedPrograms.map((prog, idx) => (
-                  <div key={idx} className="flex items-center gap-2">
+                  <div key={idx} className="grid grid-cols-[minmax(0,1fr)_140px_36px] items-center gap-2">
                     <select
                       value={prog.promo_id}
                       onChange={(e) => handleProgramChange(idx, "promo_id", e.target.value)}
-                      className="flex-1 rounded-lg border border-neutral-200 bg-white p-2 text-xs text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
+                      className="w-full min-w-0 rounded-lg border border-neutral-200 bg-white p-2 text-xs text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
                     >
+                      <option value="">Pilih program promo</option>
                       {promos?.map((p) => (
                         <option key={p.id} value={p.id}>
                           {p.kode_promo} - {p.nama_promo}
@@ -295,13 +304,14 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
                       onChange={(e) =>
                         handleProgramChange(idx, "nominal", parseFloat(e.target.value) || 0)
                       }
-                      className="w-40 text-xs"
+                      className="w-full text-xs"
                     />
                     <Button
                       type="button"
                       variant="ghost"
                       size="sm"
                       onClick={() => handleRemoveProgram(idx)}
+                      disabled={selectedPrograms.length <= 1}
                       className="text-danger-600 hover:bg-danger-50"
                     >
                       <Trash2 className="size-4" />
@@ -310,39 +320,26 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
                 ))}
               </div>
             )}
-          </div>
 
-          {/* Rekening Bank */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div>
-              <label className="mb-1 block text-xs text-neutral-600 dark:text-neutral-400">
-                Nama Bank
-              </label>
-              <Input
-                placeholder="BCA / Mandiri / BRI"
-                value={bankTujuan}
-                onChange={(e) => setBankTujuan(e.target.value)}
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs text-neutral-600 dark:text-neutral-400">
-                Nomor Rekening
-              </label>
-              <Input
-                placeholder="1234567890"
-                value={noRekening}
-                onChange={(e) => setNoRekening(e.target.value)}
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs text-neutral-600 dark:text-neutral-400">
-                Atas Nama
-              </label>
-              <Input
-                placeholder="PT Distributor Jaya"
-                value={namaRekening}
-                onChange={(e) => setNamaRekening(e.target.value)}
-              />
+            <div className="flex items-center justify-between rounded-lg bg-neutral-50 px-3 py-2 text-xs text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
+              <span>
+                Total dialokasikan:{" "}
+                <strong className="font-mono text-neutral-900 dark:text-white">
+                  {formatRupiah(totalAllocated)}
+                </strong>
+              </span>
+              <span>
+                Sisa:{" "}
+                <strong
+                  className={`font-mono ${
+                    Math.abs(sisaClaim) < 0.01
+                      ? "text-success-600 dark:text-success-400"
+                      : "text-amber-600 dark:text-amber-400"
+                  }`}
+                >
+                  {formatRupiah(sisaClaim)}
+                </strong>
+              </span>
             </div>
           </div>
 

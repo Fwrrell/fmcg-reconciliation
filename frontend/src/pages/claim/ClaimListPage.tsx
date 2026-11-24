@@ -1,6 +1,6 @@
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import {
   FileText,
   Search,
@@ -8,8 +8,8 @@ import {
   Plus,
   CheckCircle2,
   Clock,
-  Eye,
   Building,
+  Download,
 } from "lucide-react";
 import { PageHeader } from "@/components/common/PageHeader";
 import { EmptyState } from "@/components/common/EmptyState";
@@ -18,19 +18,21 @@ import { DataTable, type DataTableColumn } from "@/components/easyui/data-table"
 import { StatusBadge } from "@/components/common/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/form";
-import { listClaims } from "@/services/claim";
+import { listClaims, downloadClaimExport } from "@/services/claim";
 import type { Claim, ClaimStatus, PrincipalStatus } from "@/types/finance";
 import { formatRupiah } from "@/lib/promo";
 import { useAuthStore } from "@/store/useAuthStore";
 import { ClaimCreateModal } from "./ClaimCreateModal";
 
 export default function ClaimListPage() {
+  const navigate = useNavigate();
   const activeDivisionId = useAuthStore((s) => s.activeDivisionId);
   const [search, setSearch] = useState("");
   const [periodeClaim, setPeriodeClaim] = useState("");
   const [selectedInternalStatus, setSelectedInternalStatus] = useState<ClaimStatus | "ALL">("ALL");
   const [selectedPrincipalStatus, setSelectedPrincipalStatus] = useState<PrincipalStatus | "ALL">("ALL");
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
 
   const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: [
@@ -58,12 +60,38 @@ export default function ClaimListPage() {
         (r) =>
           r.no_claim.toLowerCase().includes(q) ||
           (r.periode_claim ? r.periode_claim.includes(q) : false) ||
-          (r.tgl_claim ? r.tgl_claim.includes(q) : false) ||
-          (r.surat_tugas_no ? r.surat_tugas_no.toLowerCase().includes(q) : false)
+          (r.tgl_claim ? r.tgl_claim.includes(q) : false)
       );
     }
     return list;
   }, [data?.data, search]);
+
+  const handleExport = async () => {
+    if (!activeDivisionId) return;
+    setIsExporting(true);
+    try {
+      let pFrom: string | undefined;
+      let pTo: string | undefined;
+      if (periodeClaim) {
+        pFrom = `${periodeClaim}-01`;
+        const [y, m] = periodeClaim.split("-").map(Number);
+        const lastDay = new Date(y, m, 0).getDate();
+        pTo = `${periodeClaim}-${String(lastDay).padStart(2, "0")}`;
+      }
+      await downloadClaimExport(activeDivisionId, {
+        periode_from: pFrom,
+        periode_to: pTo,
+        status: selectedInternalStatus === "ALL" ? undefined : selectedInternalStatus,
+        principal_status:
+          selectedPrincipalStatus === "ALL" ? undefined : selectedPrincipalStatus,
+        q: search.trim() || undefined,
+      });
+    } catch (err) {
+      console.error("Export klaim failed:", err);
+    } finally {
+      setIsExporting(false);
+    }
+  };
 
   const kpis = useMemo(() => {
     const list = data?.data || [];
@@ -92,20 +120,26 @@ export default function ClaimListPage() {
   const columns = useMemo<DataTableColumn<Claim>[]>(
     () => [
       {
+        key: "tgl_claim",
+        header: "Tanggal Claim",
+        accessor: (r) => r.tgl_claim || "-",
+        width: "120px",
+        cell: (r) => (
+          <span className="text-xs text-neutral-600 dark:text-neutral-400">
+            {r.tgl_claim || "-"}
+          </span>
+        ),
+      },
+      {
         key: "no_claim",
         header: "No Claim",
         primary: true,
         accessor: (r) => r.no_claim,
         width: "160px",
         cell: (r) => (
-          <div>
-            <div className="font-mono text-xs font-bold text-neutral-900 dark:text-neutral-100">
-              {r.no_claim}
-            </div>
-            {r.surat_tugas_no && (
-              <div className="text-[11px] text-neutral-500">ST: {r.surat_tugas_no}</div>
-            )}
-          </div>
+          <span className="font-mono text-xs font-bold text-neutral-900 dark:text-neutral-100">
+            {r.no_claim}
+          </span>
         ),
       },
       {
@@ -207,20 +241,6 @@ export default function ClaimListPage() {
           </span>
         ),
       },
-      {
-        key: "action",
-        header: "Aksi",
-        width: "90px",
-        align: "center",
-        cell: (r) => (
-          <Link to={`/claim/${r.id}`}>
-            <Button variant="ghost" size="sm" className="h-7 gap-1 px-2 text-xs">
-              <Eye className="size-3.5" />
-              <span>Detail</span>
-            </Button>
-          </Link>
-        ),
-      },
     ],
     []
   );
@@ -232,10 +252,21 @@ export default function ClaimListPage() {
           title="Klaim Principal (Tahap 4)"
           description="Formula D7 (Total Claim = DPP + PPN - PPh), dukungan multi-program, dan penautan ke realisasi."
         />
-        <Button onClick={() => setIsCreateOpen(true)} className="flex items-center gap-2 shadow-xs">
-          <Plus className="size-4" />
-          <span>Buat Pengajuan Klaim Baru</span>
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            onClick={handleExport}
+            disabled={isExporting || !activeDivisionId}
+            className="flex items-center gap-2 shadow-xs"
+          >
+            <Download className="size-4" />
+            <span>Export</span>
+          </Button>
+          <Button onClick={() => setIsCreateOpen(true)} className="flex items-center gap-2 shadow-xs">
+            <Plus className="size-4" />
+            <span>Buat Pengajuan Klaim Baru</span>
+          </Button>
+        </div>
       </div>
 
       {/* KPI Cards */}
@@ -295,7 +326,7 @@ export default function ClaimListPage() {
           <div className="relative min-w-[220px] flex-1 max-w-sm">
             <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-neutral-400" />
             <Input
-              placeholder="Cari no claim atau surat tugas..."
+              placeholder="Cari no claim..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="pl-9 text-xs"
@@ -337,10 +368,6 @@ export default function ClaimListPage() {
             <option value="DITOLAK">Ditolak</option>
           </select>
         </div>
-
-        <div className="text-xs text-neutral-500">
-          Menampilkan <span className="font-semibold text-neutral-800 dark:text-neutral-200">{rows.length}</span> klaim
-        </div>
       </div>
 
       {/* Content */}
@@ -361,14 +388,24 @@ export default function ClaimListPage() {
           }
         />
       ) : (
-        <div className="rounded-xl border border-neutral-200 bg-white shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
-          <DataTable
-            rows={rows}
-            columns={columns}
-            selectable={false}
-            searchable={false}
-            pageSize={Infinity}
-          />
+        <div className="space-y-2">
+          <div className="rounded-xl border border-neutral-200 bg-white shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
+            <DataTable
+              rows={rows}
+              columns={columns}
+              selectable={false}
+              searchable={false}
+              pageSize={Infinity}
+              onRowClick={(r) => navigate(`/claim/${r.id}`)}
+            />
+          </div>
+          <div className="px-1 text-xs text-neutral-500">
+            Menampilkan{" "}
+            <span className="font-semibold text-neutral-800 dark:text-neutral-200">
+              {rows.length}
+            </span>{" "}
+            data
+          </div>
         </div>
       )}
 
