@@ -14,7 +14,7 @@ from app.models.audit import PromoAudit
 from app.models.document import Document
 from app.models.promo import Promo, PromoEntri
 from app.models.user import AppUser, Division
-from app.services.promo_service import PromoService
+from app.services.promo_service import PromoService, _compute_pph
 from app.utils.money import calculate_dpp, normalize_promo_code
 from app.utils.security import require_auth, require_permission
 from app.utils.upload import render_preview_png
@@ -226,6 +226,16 @@ def submit_manual_entry():
     initial_status = "SUBMITTED" if submit_now else "DRAFT"
     submitted_at = datetime.now(timezone.utc) if submit_now else None
 
+    pph_rate = payload.get("pph_rate")
+    pph_amount = payload.get("pph_amount")
+    if pph_rate is not None and pph_amount is None:
+        pph_amount = _compute_pph(
+            float(nominal),
+            bool(payload.get("is_ppn_included", True)),
+            float(payload.get("ppn_rate", 11.0)),
+            float(pph_rate),
+        )
+
     new_entri = PromoEntri(
         promo_id=promo_id,
         division_id=division_id,
@@ -239,6 +249,8 @@ def submit_manual_entry():
         source="MANUAL",
         status=initial_status,
         submitted_at=submitted_at,
+        pph_rate=float(pph_rate) if pph_rate is not None else None,
+        pph_amount=float(pph_amount) if pph_amount is not None else None,
         created_by=g.user.id,
         provenance={"source": "HUMAN", "note": "Input manual tanpa scan"},
     )
@@ -294,6 +306,19 @@ def update_entri(entri_id):
         entri.is_ppn_included = bool(payload["is_ppn_included"])
     if "kriteria" in payload:
         entri.kriteria = payload["kriteria"]
+
+    if "pph_rate" in payload:
+        entri.pph_rate = float(payload["pph_rate"]) if payload["pph_rate"] is not None else None
+    if "pph_amount" in payload:
+        entri.pph_amount = float(payload["pph_amount"]) if payload["pph_amount"] is not None else None
+    # Auto-compute pph_amount from rate if rate changed but amount was not supplied
+    if "pph_rate" in payload and "pph_amount" not in payload and payload.get("pph_rate") is not None:
+        entri.pph_amount = _compute_pph(
+            float(entri.nominal),
+            bool(entri.is_ppn_included),
+            11.0,
+            float(payload["pph_rate"]),
+        )
 
     submit_now = bool(payload.get("submit_now") or payload.get("status") == "SUBMITTED")
     if submit_now:
@@ -508,6 +533,8 @@ def list_entri():
                     entri.tgl_dokumen.isoformat() if entri.tgl_dokumen else None
                 ),
                 "nominal": float(entri.nominal),
+                "pph_rate": float(entri.pph_rate) if entri.pph_rate is not None else None,
+                "pph_amount": float(entri.pph_amount) if entri.pph_amount is not None else None,
                 "status": entri.status,
                 "source": entri.source,
                 "created_at": entri.created_at.isoformat(),
@@ -589,6 +616,8 @@ def get_entri_detail(entri_id):
                 "no_dokumen": entri.no_dokumen,
                 "tgl_dokumen": entri.tgl_dokumen.isoformat() if entri.tgl_dokumen else None,
                 "nominal": float(entri.nominal),
+                "pph_rate": float(entri.pph_rate) if entri.pph_rate is not None else None,
+                "pph_amount": float(entri.pph_amount) if entri.pph_amount is not None else None,
                 "is_ppn_included": entri.is_ppn_included,
                 "kriteria": entri.kriteria,
                 "status": entri.status,
@@ -689,6 +718,8 @@ def export_promo_excel():
         "Kriteria",
         "Nominal (Gross)",
         "PPN Terhitung",
+        "PPH Rate (%)",
+        "PPH Amount",
         "Nominal (DPP)",
         "Status",
         "Sumber Entri",
@@ -735,13 +766,15 @@ def export_promo_excel():
             entri.kriteria or "-",
             gross,
             ppn,
+            float(entri.pph_rate) if entri.pph_rate is not None else "",
+            float(entri.pph_amount) if entri.pph_amount is not None else "",
             dpp,
             entri.status,
             entri.source,
         ]
         ws.append(row)
 
-    for row in ws.iter_rows(min_row=2, min_col=11, max_col=13):
+    for row in ws.iter_rows(min_row=2, min_col=11, max_col=15):
         for cell in row:
             cell.number_format = "#,##0.00"
 

@@ -1,11 +1,17 @@
+import io
 import uuid
+from datetime import datetime
 from decimal import Decimal
-from flask import Blueprint, current_app, g, jsonify, request
+from flask import Blueprint, current_app, g, jsonify, request, send_file
 from werkzeug.exceptions import BadRequest, Forbidden, NotFound
 
 from app.core.security import require_auth, require_permission, assert_division_access
 from app.services.allocation_service import AllocationService
 from app.services.claim_service import ClaimService
+from app.models.claim import Claim, ClaimProgram
+from app.models.promo import Promo
+from openpyxl import Workbook
+from openpyxl.styles import Font, PatternFill
 
 claim_bp = Blueprint("claim", __name__, url_prefix="/api/claim")
 
@@ -26,6 +32,83 @@ def _get_division_id() -> uuid.UUID:
     if hasattr(g, "user") and g.user:
         assert_division_access(g.user, div_id)
     return div_id
+
+
+@claim_bp.route("/export.xlsx", methods=["GET"])
+@require_auth
+@require_permission("claim.export")
+def export_claims():
+    division_id = _get_division_id()
+    status = request.args.get("status")
+    principal_status = request.args.get("principal_status")
+    periode_from = request.args.get("periode_from")
+    periode_to = request.args.get("periode_to")
+    q = request.args.get("q")
+
+    query = Claim.query.filter_by(division_id=division_id)
+    if status:
+        query = query.filter(Claim.status == status)
+    if principal_status:
+        query = query.filter(Claim.principal_status == principal_status)
+    if periode_from:
+        from datetime import date as _date
+        query = query.filter(Claim.tgl_claim >= datetime.strptime(periode_from, "%Y-%m-%d").date())
+    if periode_to:
+        from datetime import date as _date2
+        query = query.filter(Claim.tgl_claim <= datetime.strptime(periode_to, "%Y-%m-%d").date())
+    if q:
+        term = f"%{q.strip()}%"
+        query = query.filter(Claim.no_claim.ilike(term))
+    rows = query.order_by(Claim.tgl_claim.desc()).all()
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Data Claim"
+    headers = [
+        "Tanggal Claim", "No Claim", "Periode", "DPP", "PPN", "PPh",
+        "Total Claim", "Status Internal", "Status Principal",
+        "Disetujui Principal", "Program", "Catatan",
+    ]
+    ws.append(headers)
+    hfont = Font(bold=True, color="FFFFFF")
+    hfill = PatternFill(start_color="4F81BD", end_color="4F81BD", fill_type="solid")
+    for cell in ws[1]:
+        cell.font = hfont
+        cell.fill = hfill
+        ws.column_dimensions[cell.column_letter].width = 18
+    for c in rows:
+        kode_list = ", ".join(
+            cp.promo.kode_promo for cp in c.programs if cp.promo
+        ) or "-"
+        ws.append([
+            c.tgl_claim.isoformat() if c.tgl_claim else "",
+            c.no_claim,
+            c.tgl_claim.strftime("%Y-%m") if c.tgl_claim else "",
+            float(c.dpp) if c.dpp is not None else "",
+            float(c.ppn_amount) if c.ppn_amount is not None else "",
+            float(c.pph_amount) if c.pph_amount is not None else "",
+            float(c.total_claim),
+            c.status,
+            c.principal_status or "",
+            float(c.amount_approved) if c.amount_approved is not None else "",
+            kode_list,
+            c.catatan or "",
+        ])
+    money_cols = [4, 5, 6, 7, 10]
+    for row in ws.iter_rows(min_row=2):
+        for idx in money_cols:
+            row[idx - 1].number_format = "#,##0.00"
+    ws.freeze_panes = "A2"
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    filename = f"Export_Claim_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx"
+    return send_file(
+        buf,
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        as_attachment=True,
+        download_name=filename,
+    )
 
 
 @claim_bp.route("", methods=["GET"])

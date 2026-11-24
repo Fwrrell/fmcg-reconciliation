@@ -1,5 +1,6 @@
 import uuid
 from datetime import date, datetime, timezone
+from decimal import Decimal, ROUND_HALF_UP
 
 from werkzeug.exceptions import Conflict, UnprocessableEntity
 
@@ -17,6 +18,21 @@ def _to_date(value):
         return date.fromisoformat(str(value))
     except ValueError:
         return None
+
+
+def _compute_pph(gross: float, is_ppn_included: bool, ppn_rate: float, pph_rate: float) -> float:
+    """Hitung PPh dari gross.
+
+    DPP = gross / (1 + PPN/100) bila PPN sudah termasuk; DPP = gross bila belum.
+    PPh = DPP * pph_rate / 100, dibulatkan 2 desimal.
+    """
+    dpp = Decimal(str(gross)) / (Decimal("1") + Decimal(str(ppn_rate)) / Decimal("100")) \
+        if is_ppn_included \
+        else Decimal(str(gross))
+    pph = (dpp * Decimal(str(pph_rate)) / Decimal("100")).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+    return float(pph)
 
 
 class PromoService:
@@ -115,7 +131,7 @@ class PromoService:
         return PromoService.create_master_promo(data, user_id)
 
     @staticmethod
-    def create_entri_from_draft(draft: dict, division_id, user_id, source="SCAN"):
+    def create_entri_from_draft(draft: dict, division_id, user_id, source="SCAN", status="SUBMITTED"):
         """Ubah draft hasil scan menjadi Master Promo + Entri Promo.
 
         Melempar ValueError kalau data wajib tidak lengkap.
@@ -140,6 +156,15 @@ class PromoService:
         }
         promo = PromoService.get_or_create_promo(promo_data, user_id)
 
+        pph_rate = draft.get("pph_rate")
+        pph_amount = draft.get("pph_amount")
+
+        # Compute pph_amount from rate when only rate is provided
+        if pph_rate is not None and pph_amount is None:
+            is_ppn = draft.get("is_ppn_included", True)
+            ppn_rate = float(draft.get("ppn_rate", 11.0))
+            pph_amount = _compute_pph(float(nominal), bool(is_ppn), ppn_rate, float(pph_rate))
+
         entri = PromoEntri(
             promo_id=promo.id,
             division_id=division_id,
@@ -151,11 +176,13 @@ class PromoService:
             is_ppn_included=draft.get("is_ppn_included", True),
             kriteria=draft.get("kriteria") or "UMUM",
             source=source,
-            status="SUBMITTED",
+            status=status,
+            pph_rate=float(pph_rate) if pph_rate is not None else None,
+            pph_amount=float(pph_amount) if pph_amount is not None else None,
             confidence_min=None,
             provenance=draft.get("provenance") or {},
             created_by=user_id,
-            submitted_at=datetime.now(timezone.utc),
+            submitted_at=datetime.now(timezone.utc) if status == "SUBMITTED" else None,
         )
 
         db.session.add(entri)

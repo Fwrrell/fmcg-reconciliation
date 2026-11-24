@@ -103,6 +103,12 @@ class Realisasi(db.Model):
     baris = relationship(
         "RealisasiBaris", backref="realisasi", cascade="all, delete-orphan", lazy="dynamic"
     )
+    programs = relationship(
+        "RealisasiProgram",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+        order_by="RealisasiProgram.is_primary.desc()",
+    )
     promo = relationship("Promo", foreign_keys=[promo_id])
     creator = relationship("AppUser", foreign_keys=[created_by])
     approver = relationship("AppUser", foreign_keys=[approved_by])
@@ -200,6 +206,42 @@ class RealisasiBaris(db.Model):
         CheckConstraint(
             "basis_realisasi IN ('KWITANSI','ADJUSTMENT','DISKON','MANUAL')",
             name="realisasi_baris_basis_check",
+        ),
+    )
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+
+
+class RealisasiProgram(db.Model):
+    __tablename__ = "realisasi_program"
+
+    id: Mapped[uuid.UUID] = mapped_column(db.Uuid, primary_key=True, default=uuid.uuid4)
+    realisasi_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("realisasi.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    division_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("division.id"), nullable=False, index=True
+    )
+    promo_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("promo.id"), nullable=False, index=True
+    )
+
+    nominal: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
+    is_primary: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
+
+    promo = relationship("Promo", foreign_keys=[promo_id])
+
+    __table_args__ = (
+        CheckConstraint("nominal > 0", name="realisasi_program_nominal_check"),
+        UniqueConstraint(
+            "realisasi_id",
+            "promo_id",
+            name="uq_realisasi_program_realisasi_promo",
         ),
     )
 

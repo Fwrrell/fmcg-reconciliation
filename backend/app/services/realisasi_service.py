@@ -1,15 +1,48 @@
+import io
 import uuid
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
+from openpyxl import Workbook
+from openpyxl.styles import Font, PatternFill
 from sqlalchemy import or_
 
 from app import db
 from app.models.audit import PromoAudit
 from app.models.promo import Promo, PromoEntri
-from app.models.realisasi import Realisasi, RealisasiBaris
+from app.models.realisasi import Realisasi, RealisasiBaris, RealisasiProgram
 from app.models.user import AppUser
+
+
+def _compute_taxes(
+    total_bruto: Decimal,
+    is_ppn_included: bool,
+    ppn_rate: Decimal,
+    pph_rate: Decimal,
+) -> Tuple[Decimal, Decimal, Decimal, Decimal]:
+    """Return (dpp, ppn_amount, pph_amount, total_net)."""
+    if is_ppn_included:
+        dpp = round(total_bruto / (Decimal("1") + ppn_rate / Decimal("100")), 2)
+        ppn_amount = total_bruto - dpp
+    else:
+        dpp = total_bruto
+        ppn_amount = round(dpp * ppn_rate / Decimal("100"), 2)
+    pph_amount = round(dpp * pph_rate / Decimal("100"), 2)
+    total_net = dpp + ppn_amount - pph_amount
+    return dpp, ppn_amount, pph_amount, total_net
+
+
+def _serialize_program(rp: RealisasiProgram) -> Dict[str, Any]:
+    p = rp.promo
+    return {
+        "id": str(rp.id),
+        "promo_id": str(rp.promo_id),
+        "kode_promo": p.kode_promo if p else None,
+        "nama_promo": p.nama_promo if p else None,
+        "nominal": float(rp.nominal),
+        "is_primary": rp.is_primary,
+    }
 
 
 class RealisasiService:
@@ -74,9 +107,27 @@ class RealisasiService:
             .all()
         )
 
+        # Collect user labels for created_by / approved_by
+        user_map = {
+            u.id: (u.full_name or u.username)
+            for u in db.session.query(AppUser).all()
+        }
+
         data = []
         for r in items:
             p = r.promo
+            # Compute total_pembanding and selisih from baris
+            baris_list = RealisasiBaris.query.filter_by(realisasi_id=r.id).all()
+            total_pembanding = sum(
+                float(b.nilai_pembanding) for b in baris_list if b.nilai_pembanding is not None
+            )
+            selisih = sum(
+                float(b.nilai_realisasi) - float(b.nilai_pembanding)
+                for b in baris_list if b.nilai_pembanding is not None
+            )
+
+            programs = [_serialize_program(rp) for rp in r.programs]
+
             data.append({
                 "id": str(r.id),
                 "division_id": str(r.division_id),
@@ -100,8 +151,13 @@ class RealisasiService:
                 "status": r.status,
                 "catatan": r.catatan,
                 "created_by": str(r.created_by),
+                "created_by_name": user_map.get(r.created_by),
+                "approved_by_name": user_map.get(r.approved_by) if r.approved_by else None,
                 "created_at": r.created_at.isoformat() if r.created_at else None,
                 "approved_at": r.approved_at.isoformat() if r.approved_at else None,
+                "programs": programs,
+                "total_pembanding": total_pembanding,
+                "selisih": selisih,
             })
 
         meta = {
@@ -128,7 +184,14 @@ class RealisasiService:
         )
 
         baris_data = []
+        total_pembanding = Decimal("0")
+        total_selisih = Decimal("0")
         for b in baris_items:
+            selisih_baris = None
+            if b.nilai_pembanding is not None:
+                selisih_baris = float(b.nilai_realisasi) - float(b.nilai_pembanding)
+                total_pembanding += b.nilai_pembanding
+                total_selisih += b.nilai_realisasi - b.nilai_pembanding
             baris_data.append({
                 "id": str(b.id),
                 "promo_entri_id": str(b.promo_entri_id) if b.promo_entri_id else None,
@@ -144,10 +207,17 @@ class RealisasiService:
                 "nilai_realisasi": float(b.nilai_realisasi),
                 "nilai_pembanding": float(b.nilai_pembanding) if b.nilai_pembanding is not None else None,
                 "nilai_adjustment": float(b.nilai_adjustment) if b.nilai_adjustment is not None else None,
-                "selisih_pembanding": (float(b.nilai_realisasi) - float(b.nilai_pembanding)) if b.nilai_pembanding is not None else None,
+                "selisih_pembanding": selisih_baris,
                 "basis_realisasi": b.basis_realisasi,
                 "catatan": b.catatan,
             })
+
+        user_map = {
+            u.id: (u.full_name or u.username)
+            for u in db.session.query(AppUser).all()
+        }
+
+        programs = [_serialize_program(rp) for rp in r.programs]
 
         return {
             "id": str(r.id),
@@ -176,9 +246,14 @@ class RealisasiService:
             "catatan": r.catatan,
             "reject_reason": r.reject_reason,
             "created_by": str(r.created_by),
+            "created_by_name": user_map.get(r.created_by),
             "created_at": r.created_at.isoformat() if r.created_at else None,
             "approved_by": str(r.approved_by) if r.approved_by else None,
+            "approved_by_name": user_map.get(r.approved_by) if r.approved_by else None,
             "approved_at": r.approved_at.isoformat() if r.approved_at else None,
+            "programs": programs,
+            "total_pembanding": float(total_pembanding),
+            "selisih": float(total_selisih),
             "baris": baris_data,
         }
 
@@ -190,11 +265,11 @@ class RealisasiService:
         promo_ids: Optional[List[uuid.UUID]] = None,
         dry_run: bool = False,
     ) -> Dict[str, Any]:
-        """Rollup kwitansi (promo_entri berstatus APPROVED) menjadi draft Realisasi per program.
-        
+        """Rollup kwitansi (promo_entri berstatus APPROVED) menjadi satu draft Realisasi per periode.
+
         Keputusan Terkunci D4: Nilai realisasi = nominal kwitansi (promo_entri.nominal).
+        Satu header Realisasi per periode; satu RealisasiProgram per promo dalam periode tersebut.
         """
-        # 1. Cari seluruh kwitansi APPROVED di divisi ini
         query = PromoEntri.query.filter_by(
             division_id=division_id,
             status="APPROVED",
@@ -203,7 +278,6 @@ class RealisasiService:
         if promo_ids:
             query = query.filter(PromoEntri.promo_id.in_(promo_ids))
 
-        # Dapatkan ID kwitansi yang sudah pernah masuk ke realisasi_baris aktif (abaikan yang REJECTED/CANCELLED)
         used_entri_ids = set(
             row[0] for row in db.session.query(RealisasiBaris.promo_entri_id)
             .join(Realisasi, RealisasiBaris.realisasi_id == Realisasi.id)
@@ -215,7 +289,6 @@ class RealisasiService:
 
         all_approved = query.all()
 
-        # Kelompokkan kwitansi per promo_id
         grouped: Dict[uuid.UUID, List[PromoEntri]] = {}
         skipped_count = 0
 
@@ -224,13 +297,10 @@ class RealisasiService:
                 skipped_count += 1
                 continue
 
-            # Periksa kecocokan periode kwitansi bila ada
-            # Jika tgl_dokumen ada, ekstrak 'YYYY-MM', jika tidak gunakan periode_month aktif
             entri_periode = periode_month
             if entri.tgl_dokumen:
                 entri_periode = entri.tgl_dokumen.strftime("%Y-%m")
-            
-            # Jika periode kwitansi berbeda dengan periode_month target, lewati
+
             if entri_periode != periode_month:
                 continue
 
@@ -264,44 +334,67 @@ class RealisasiService:
                 "kwitansi_sudah_terpakai": skipped_count,
             }
 
-        # Eksekusi pembuatan draft realisasi
-        created_realisasi_list = []
+        if not grouped:
+            db.session.commit()
+            return {
+                "dry_run": False,
+                "created_count": 0,
+                "created_ids": [],
+                "created_program_count": 0,
+                "skipped_already_used": skipped_count,
+            }
+
+        # Build ONE Realisasi header for the whole period
+        combined_total = sum(
+            sum(e.nominal for e in entries) for entries in grouped.values()
+        )
+        ppn_rate = Decimal("11.00")
+        pph_rate = Decimal("2.00")
+        dpp, ppn_amount, pph_amount, total_net = _compute_taxes(
+            Decimal(str(combined_total)), True, ppn_rate, pph_rate
+        )
+
+        # Primary promo = first grouped promo
+        primary_promo_id = next(iter(grouped))
+
+        realisasi = Realisasi(
+            division_id=division_id,
+            promo_id=primary_promo_id,
+            periode_month=periode_month,
+            tgl_input=date.today(),
+            kategori="KWITANSI",
+            sumber="KWITANSI",
+            total_bruto=Decimal(str(combined_total)),
+            porsi_principal=Decimal(str(combined_total)),
+            porsi_distributor=Decimal("0.00"),
+            is_ppn_included=True,
+            ppn_rate=ppn_rate,
+            dpp=dpp,
+            ppn_amount=ppn_amount,
+            pph_rate=pph_rate,
+            pph_amount=pph_amount,
+            total_net=total_net,
+            has_baris=True,
+            status="DRAFT",
+            catatan=f"Generated otomatis periode {periode_month}",
+            created_by=user_id,
+        )
+        db.session.add(realisasi)
+        db.session.flush()
+
+        program_count = 0
         for p_id, entries in grouped.items():
             promo = db.session.get(Promo, p_id)
-            total_nominal = sum(e.nominal for e in entries)
-
-            # Hitung perpajakan standar
-            ppn_rate = Decimal("11.00")
-            pph_rate = Decimal("2.00")
-            dpp = round(total_nominal / (Decimal("1") + ppn_rate / Decimal("100")), 2)
-            ppn_amount = total_nominal - dpp
-            pph_amount = round(dpp * pph_rate / Decimal("100"), 2)
-            total_net = dpp + ppn_amount - pph_amount
-
-            realisasi = Realisasi(
+            group_total = sum(e.nominal for e in entries)
+            rp = RealisasiProgram(
+                realisasi_id=realisasi.id,
                 division_id=division_id,
                 promo_id=p_id,
-                periode_month=periode_month,
-                tgl_input=date.today(),
-                kategori="KWITANSI",
-                sumber="KWITANSI",
-                total_bruto=total_nominal,
-                porsi_principal=total_nominal,
-                porsi_distributor=Decimal("0.00"),
-                is_ppn_included=True,
-                ppn_rate=ppn_rate,
-                dpp=dpp,
-                ppn_amount=ppn_amount,
-                pph_rate=pph_rate,
-                pph_amount=pph_amount,
-                total_net=total_net,
-                has_baris=True,
-                status="DRAFT",
-                catatan=f"Generated otomatis dari {len(entries)} kwitansi periode {periode_month}",
-                created_by=user_id,
+                nominal=Decimal(str(group_total)),
+                is_primary=(p_id == primary_promo_id),
             )
-            db.session.add(realisasi)
-            db.session.flush()
+            db.session.add(rp)
+            program_count += 1
 
             for e in entries:
                 baris = RealisasiBaris(
@@ -324,20 +417,20 @@ class RealisasiService:
                 )
                 db.session.add(baris)
 
-            RealisasiService.log_audit(
-                entity_id=realisasi.id,
-                action="GENERATE_FROM_KWITANSI",
-                actor_id=user_id,
-                division_id=division_id,
-                new_val={"total_nominal": float(total_nominal), "kwitansi_count": len(entries)},
-            )
-            created_realisasi_list.append(str(realisasi.id))
+        RealisasiService.log_audit(
+            entity_id=realisasi.id,
+            action="GENERATE_FROM_KWITANSI",
+            actor_id=user_id,
+            division_id=division_id,
+            new_val={"total_nominal": float(combined_total), "program_count": program_count},
+        )
 
         db.session.commit()
         return {
             "dry_run": False,
-            "created_count": len(created_realisasi_list),
-            "created_ids": created_realisasi_list,
+            "created_count": 1,
+            "created_ids": [str(realisasi.id)],
+            "created_program_count": program_count,
             "skipped_already_used": skipped_count,
         }
 
@@ -347,30 +440,50 @@ class RealisasiService:
         user_id: uuid.UUID,
         data: Dict[str, Any],
     ) -> Dict[str, Any]:
-        promo_id = uuid.UUID(data["promo_id"])
-        total_bruto = Decimal(str(data["total_bruto"]))
+        programs_input = data.get("programs") or []
+
+        if programs_input:
+            # Validate every program belongs to this division and has positive nominal
+            validated_programs = []
+            for item in programs_input:
+                promo_id = uuid.UUID(str(item["promo_id"]))
+                nominal = Decimal(str(item["nominal"]))
+                if nominal <= 0:
+                    raise ValueError(f"Nominal program harus lebih besar dari 0.")
+                promo = db.session.get(Promo, promo_id)
+                if not promo or promo.division_id != division_id:
+                    raise ValueError(f"Promo {promo_id} tidak ditemukan atau bukan milik divisi ini.")
+                validated_programs.append({"promo_id": promo_id, "nominal": nominal})
+
+            total_bruto = sum(p["nominal"] for p in validated_programs)
+            primary_promo_id = validated_programs[0]["promo_id"]
+        else:
+            promo_id_raw = data.get("promo_id")
+            if not promo_id_raw:
+                raise ValueError("promo_id atau programs wajib diisi.")
+            primary_promo_id = uuid.UUID(str(promo_id_raw))
+            total_bruto = Decimal(str(data["total_bruto"]))
+            validated_programs = [{"promo_id": primary_promo_id, "nominal": total_bruto}]
+
         porsi_p = Decimal(str(data.get("porsi_principal", total_bruto)))
         porsi_d = Decimal(str(data.get("porsi_distributor", 0)))
         periode_month = data.get("periode_month", datetime.now().strftime("%Y-%m"))
-        tgl_input = datetime.strptime(data["tgl_input"], "%Y-%m-%d").date() if "tgl_input" in data else date.today()
+        tgl_input = (
+            datetime.strptime(data["tgl_input"], "%Y-%m-%d").date()
+            if "tgl_input" in data else date.today()
+        )
 
         ppn_rate = Decimal(str(data.get("ppn_rate", "11.00")))
         pph_rate = Decimal(str(data.get("pph_rate", "2.00")))
         is_ppn_included = data.get("is_ppn_included", True)
 
-        if is_ppn_included:
-            dpp = round(total_bruto / (Decimal("1") + ppn_rate / Decimal("100")), 2)
-            ppn_amount = total_bruto - dpp
-        else:
-            dpp = total_bruto
-            ppn_amount = round(dpp * ppn_rate / Decimal("100"), 2)
-
-        pph_amount = round(dpp * pph_rate / Decimal("100"), 2)
-        total_net = dpp + ppn_amount - pph_amount
+        dpp, ppn_amount, pph_amount, total_net = _compute_taxes(
+            total_bruto, is_ppn_included, ppn_rate, pph_rate
+        )
 
         r = Realisasi(
             division_id=division_id,
-            promo_id=promo_id,
+            promo_id=primary_promo_id,
             periode_month=periode_month,
             tgl_input=tgl_input,
             kategori=data.get("kategori", "KWITANSI"),
@@ -393,6 +506,16 @@ class RealisasiService:
         db.session.add(r)
         db.session.flush()
 
+        for idx, prog in enumerate(validated_programs):
+            rp = RealisasiProgram(
+                realisasi_id=r.id,
+                division_id=division_id,
+                promo_id=prog["promo_id"],
+                nominal=prog["nominal"],
+                is_primary=(idx == 0),
+            )
+            db.session.add(rp)
+
         RealisasiService.log_audit(
             entity_id=r.id,
             action="CREATE_MANUAL",
@@ -402,6 +525,167 @@ class RealisasiService:
         )
         db.session.commit()
         return RealisasiService.get_realisasi_detail(r.id)
+
+    @staticmethod
+    def update_realisasi(
+        realisasi_id: uuid.UUID,
+        user_id: uuid.UUID,
+        data: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        r = db.session.get(Realisasi, realisasi_id)
+        if not r:
+            raise ValueError("Realisasi tidak ditemukan.")
+        if r.status not in ("DRAFT", "REJECTED"):
+            raise ValueError(f"Realisasi berstatus {r.status} tidak dapat diubah.")
+        if r.is_locked:
+            raise ValueError("Data ini terkunci dan tidak dapat diubah.")
+
+        editable = (
+            "periode_month", "tgl_input", "kategori", "catatan",
+            "porsi_principal", "porsi_distributor", "is_ppn_included",
+            "ppn_rate", "pph_rate",
+        )
+        for field in editable:
+            if field in data:
+                val = data[field]
+                if field == "tgl_input" and isinstance(val, str):
+                    val = datetime.strptime(val, "%Y-%m-%d").date()
+                elif field in ("porsi_principal", "porsi_distributor", "ppn_rate", "pph_rate"):
+                    val = Decimal(str(val))
+                elif field == "is_ppn_included":
+                    val = bool(val)
+                setattr(r, field, val)
+
+        programs_input = data.get("programs")
+        if programs_input is not None:
+            # Validate programs
+            validated = []
+            for item in programs_input:
+                promo_id = uuid.UUID(str(item["promo_id"]))
+                nominal = Decimal(str(item["nominal"]))
+                if nominal <= 0:
+                    raise ValueError("Nominal program harus lebih besar dari 0.")
+                promo = db.session.get(Promo, promo_id)
+                if not promo or promo.division_id != r.division_id:
+                    raise ValueError(f"Promo {promo_id} tidak ditemukan atau bukan milik divisi ini.")
+                validated.append({"promo_id": promo_id, "nominal": nominal})
+
+            new_total = sum(p["nominal"] for p in validated)
+
+            if "total_bruto" in data:
+                supplied = Decimal(str(data["total_bruto"]))
+                if abs(new_total - supplied) > Decimal("0.01"):
+                    raise ValueError(
+                        f"Jumlah nominal program ({new_total}) tidak sesuai dengan total_bruto ({supplied})."
+                    )
+            r.total_bruto = new_total
+
+            # Replace program rows
+            RealisasiProgram.query.filter_by(realisasi_id=r.id).delete()
+            db.session.flush()
+            for idx, prog in enumerate(validated):
+                rp = RealisasiProgram(
+                    realisasi_id=r.id,
+                    division_id=r.division_id,
+                    promo_id=prog["promo_id"],
+                    nominal=prog["nominal"],
+                    is_primary=(idx == 0),
+                )
+                db.session.add(rp)
+
+            r.promo_id = validated[0]["promo_id"]
+        elif "total_bruto" in data:
+            r.total_bruto = Decimal(str(data["total_bruto"]))
+
+        # Recompute taxes
+        dpp, ppn_amount, pph_amount, total_net = _compute_taxes(
+            r.total_bruto,
+            bool(r.is_ppn_included),
+            Decimal(str(r.ppn_rate)),
+            Decimal(str(r.pph_rate)),
+        )
+        r.dpp = dpp
+        r.ppn_amount = ppn_amount
+        r.pph_amount = pph_amount
+        r.total_net = total_net
+
+        RealisasiService.log_audit(
+            entity_id=r.id,
+            action="UPDATE",
+            actor_id=user_id,
+            division_id=r.division_id,
+            new_val={"total_bruto": float(r.total_bruto)},
+        )
+        db.session.commit()
+        return RealisasiService.get_realisasi_detail(r.id)
+
+    @staticmethod
+    def export_to_xlsx(
+        division_id: uuid.UUID,
+        periode_month: Optional[str] = None,
+        status: Optional[str] = None,
+        q: Optional[str] = None,
+    ) -> bytes:
+        """Build an XLSX export of Realisasi rows and return the bytes."""
+        query = Realisasi.query.filter_by(division_id=division_id)
+        if periode_month:
+            query = query.filter_by(periode_month=periode_month)
+        if status:
+            query = query.filter_by(status=status)
+        if q:
+            term = f"%{q.strip()}%"
+            query = query.join(Promo, Realisasi.promo_id == Promo.id).filter(
+                or_(Promo.kode_promo.ilike(term), Promo.nama_promo.ilike(term))
+            )
+        rows = query.order_by(Realisasi.created_at.desc()).all()
+
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Data Realisasi"
+
+        headers = [
+            "Tanggal Input", "Periode", "Program", "Total Bruto",
+            "DPP", "PPN", "PPh", "Total Net", "Status", "Sumber", "Catatan",
+        ]
+        ws.append(headers)
+
+        header_font = Font(bold=True, color="FFFFFF")
+        header_fill = PatternFill(start_color="4F81BD", end_color="4F81BD", fill_type="solid")
+        for cell in ws[1]:
+            cell.font = header_font
+            cell.fill = header_fill
+            ws.column_dimensions[cell.column_letter].width = 18
+
+        for r in rows:
+            programs = r.programs
+            kode_list = ", ".join(
+                rp.promo.kode_promo for rp in programs if rp.promo
+            ) or (r.promo.kode_promo if r.promo else "-")
+            ws.append([
+                r.tgl_input.isoformat() if r.tgl_input else "",
+                r.periode_month or "",
+                kode_list,
+                float(r.total_bruto),
+                float(r.dpp) if r.dpp is not None else "",
+                float(r.ppn_amount) if r.ppn_amount is not None else "",
+                float(r.pph_amount) if r.pph_amount is not None else "",
+                float(r.total_net) if r.total_net is not None else "",
+                r.status,
+                r.sumber,
+                r.catatan or "",
+            ])
+
+        money_cols = [4, 5, 6, 7, 8]
+        for row in ws.iter_rows(min_row=2):
+            for idx in money_cols:
+                row[idx - 1].number_format = "#,##0.00"
+
+        ws.freeze_panes = "A2"
+
+        buf = io.BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+        return buf.read()
 
     @staticmethod
     def submit_realisasi(realisasi_id: uuid.UUID, user_id: uuid.UUID) -> Dict[str, Any]:
@@ -431,8 +715,7 @@ class RealisasiService:
             raise ValueError("Realisasi tidak ditemukan.")
         if r.status != "SUBMITTED":
             raise ValueError(f"Hanya realisasi berstatus SUBMITTED yang dapat disetujui (status saat ini: {r.status}).")
-        
-        # Maker-checker rule: pembuat tidak boleh approve record sendiri
+
         if r.created_by == user_id:
             raise PermissionError("Maker-checker violation: Anda tidak dapat menyetujui realisasi yang Anda buat sendiri.")
 
@@ -456,7 +739,7 @@ class RealisasiService:
         if not r:
             raise ValueError("Realisasi tidak ditemukan.")
         if r.status != "SUBMITTED":
-            raise ValueError(f"Hanya realisasi berstatus SUBMITTED yang dapat ditolak.")
+            raise ValueError("Hanya realisasi berstatus SUBMITTED yang dapat ditolak.")
         if not reason or len(reason.strip()) < 10:
             raise ValueError("Alasan penolakan wajib diisi minimal 10 karakter.")
 

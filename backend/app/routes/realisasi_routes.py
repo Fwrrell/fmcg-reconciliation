@@ -1,5 +1,8 @@
+import io
 import uuid
-from flask import Blueprint, current_app, g, jsonify, request
+from datetime import datetime
+
+from flask import Blueprint, g, jsonify, request, send_file
 from werkzeug.exceptions import BadRequest, Forbidden, NotFound
 
 from app.core.security import require_auth, require_permission, assert_division_access
@@ -55,6 +58,30 @@ def list_realisasi():
     return jsonify({"data": data, "meta": meta}), 200
 
 
+@realisasi_bp.route("/export.xlsx", methods=["GET"])
+@require_auth
+@require_permission("realisasi.export")
+def export_realisasi():
+    division_id = _get_division_id()
+    periode_month = request.args.get("periode_month")
+    status = request.args.get("status")
+    q = request.args.get("q")
+
+    xlsx_bytes = RealisasiService.export_to_xlsx(
+        division_id=division_id,
+        periode_month=periode_month,
+        status=status,
+        q=q,
+    )
+    filename = f"Export_Realisasi_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx"
+    return send_file(
+        io.BytesIO(xlsx_bytes),
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        as_attachment=True,
+        download_name=filename,
+    )
+
+
 @realisasi_bp.route("/<uuid:realisasi_id>", methods=["GET"])
 @require_auth
 @require_permission("realisasi.read")
@@ -104,9 +131,10 @@ def create_realisasi():
     if not payload:
         raise BadRequest("Payload request harus berformat JSON.")
 
-    if not payload.get("promo_id"):
-        raise BadRequest("promo_id wajib diisi.")
-    if "total_bruto" not in payload:
+    has_programs = bool(payload.get("programs"))
+    if not has_programs and not payload.get("promo_id"):
+        raise BadRequest("promo_id wajib diisi (atau gunakan programs).")
+    if not has_programs and "total_bruto" not in payload:
         raise BadRequest("total_bruto wajib diisi.")
 
     try:
@@ -116,7 +144,31 @@ def create_realisasi():
             data=payload,
         )
         return jsonify({"message": "Realisasi berhasil dibuat.", "data": result}), 201
+    except ValueError as e:
+        raise BadRequest(str(e))
     except Exception as e:
+        raise BadRequest(str(e))
+
+
+@realisasi_bp.route("/<uuid:realisasi_id>", methods=["PATCH"])
+@require_auth
+@require_permission("realisasi.create")
+def update_realisasi(realisasi_id):
+    division_id = _get_division_id()
+    payload = request.get_json(silent=True)
+    if not payload:
+        raise BadRequest("Payload request harus berformat JSON.")
+
+    try:
+        result = RealisasiService.update_realisasi(
+            realisasi_id=realisasi_id,
+            user_id=g.user.id,
+            data=payload,
+        )
+        return jsonify({"message": "Realisasi berhasil diperbarui.", "data": result}), 200
+    except PermissionError as e:
+        raise Forbidden(str(e))
+    except ValueError as e:
         raise BadRequest(str(e))
 
 

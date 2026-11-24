@@ -8,6 +8,7 @@ from werkzeug.exceptions import BadRequest
 from app import db
 from app.models.document import Document
 from app.models.intake import IntakeItem, IntakeJob
+from app.models.promo import PromoEntri
 from app.parsers.values import parse_amount
 from app.services.intake_queue import process_batch, refresh_job
 from app.services.intake_service import evaluate_status
@@ -177,6 +178,25 @@ def submit_all_job(job_id):
     for item in items:
         try:
             with db.session.begin_nested():
+                # If item already has a DRAFT entri, update it and submit
+                if item.promo_entri_id:
+                    existing = db.session.get(PromoEntri, item.promo_entri_id)
+                    if existing and existing.status == "DRAFT":
+                        draft = item.draft or {}
+                        if draft.get("nominal") and float(draft["nominal"]) > 0:
+                            existing.nominal = float(draft["nominal"])
+                        for field in ("outlet_name", "no_dokumen", "periode_month", "kriteria"):
+                            if draft.get(field) is not None:
+                                setattr(existing, field, draft[field])
+                        from datetime import datetime, timezone as tz
+                        existing.status = "SUBMITTED"
+                        existing.submitted_at = datetime.now(tz.utc)
+                        item.status = "SUBMITTED"
+                        PromoService.log_audit(
+                            "promo_entri", existing.id, "SUBMIT", g.user.id, job.division_id
+                        )
+                        submitted += 1
+                        continue
                 entri = PromoService.create_entri_from_draft(
                     item.draft or {}, job.division_id, g.user.id
                 )
@@ -201,6 +221,60 @@ def submit_all_job(job_id):
             "skipped": skipped,
         }
     ), 200
+
+
+@intake_bp.route("/jobs/<uuid:job_id>/drafts", methods=["POST"])
+@require_auth
+@require_permission("promo.create")
+def save_job_drafts(job_id):
+    job = db.session.get(IntakeJob, job_id)
+    if not job:
+        return jsonify({"error": "Job tidak ditemukan."}), 404
+    if not _can_access_job(job):
+        return jsonify({"error": "Job ini milik divisi lain."}), 403
+
+    items = IntakeItem.query.filter(
+        IntakeItem.job_id == job.id,
+        IntakeItem.status.in_(["EXTRACTED", "NEED_REVIEW"]),
+    ).all()
+
+    created_count = 0
+    updated_count = 0
+    skipped_count = 0
+
+    for item in items:
+        draft = item.draft or {}
+        kode_promo = draft.get("kode_promo")
+        nominal = draft.get("nominal")
+        if not kode_promo or not nominal or float(nominal) <= 0:
+            skipped_count += 1
+            continue
+        try:
+            with db.session.begin_nested():
+                # Update existing DRAFT entri instead of creating a duplicate
+                if item.promo_entri_id:
+                    existing = db.session.get(PromoEntri, item.promo_entri_id)
+                    if existing and existing.status == "DRAFT":
+                        existing.nominal = float(nominal)
+                        for field in ("outlet_name", "no_dokumen", "periode_month", "kriteria"):
+                            if draft.get(field) is not None:
+                                setattr(existing, field, draft[field])
+                        updated_count += 1
+                        continue
+                entri = PromoService.create_entri_from_draft(
+                    draft, job.division_id, g.user.id, status="DRAFT"
+                )
+                item.promo_entri_id = entri.id
+                PromoService.log_audit(
+                    "promo_entri", entri.id, "CREATE", g.user.id, job.division_id
+                )
+                created_count += 1
+        except Exception as exc:
+            skipped_count += 1
+            item.last_error = str(exc)
+
+    db.session.commit()
+    return jsonify({"created": created_count, "updated": updated_count, "skipped": skipped_count}), 200
 
 
 @intake_bp.route("/jobs/<uuid:job_id>", methods=["GET"])

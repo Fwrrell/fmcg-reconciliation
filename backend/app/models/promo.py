@@ -142,6 +142,9 @@ class PromoEntri(db.Model):
     )
     reject_reason: Mapped[str | None] = mapped_column(db.Text, nullable=True)
 
+    pph_rate: Mapped[float | None] = mapped_column(Numeric(5, 2), nullable=True)
+    pph_amount: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
     )
