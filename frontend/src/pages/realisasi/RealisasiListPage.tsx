@@ -26,6 +26,12 @@ import { useAuthStore } from "@/store/useAuthStore";
 import { RealisasiGenerateModal } from "./RealisasiGenerateModal";
 import { RealisasiCreateModal } from "./RealisasiCreateModal";
 
+function formatDateTime(value?: string | null) {
+  if (!value) return "-";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString("id-ID");
+}
+
 export default function RealisasiListPage() {
   const navigate = useNavigate();
   const activeDivisionId = useAuthStore((s) => s.activeDivisionId);
@@ -117,6 +123,17 @@ export default function RealisasiListPage() {
         cell: (r) => (
           <span className="text-xs text-neutral-600 dark:text-neutral-400">
             {r.tgl_input || "-"}
+          </span>
+        ),
+      },
+      {
+        key: "created_at",
+        header: "Dibuat",
+        accessor: (r) => formatDateTime(r.created_at),
+        width: "150px",
+        cell: (r) => (
+          <span className="text-xs text-neutral-600 dark:text-neutral-400">
+            {formatDateTime(r.created_at)}
           </span>
         ),
       },

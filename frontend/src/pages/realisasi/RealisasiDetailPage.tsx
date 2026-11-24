@@ -320,7 +320,12 @@ export default function RealisasiDetailPage() {
             {realisasi.tgl_input || "-"}
           </div>
           <div className="mt-1 text-xs text-neutral-500">
-            Sumber: {realisasi.sumber}
+            Sumber:{" "}
+            {realisasi.sumber === "KWITANSI"
+              ? "Kwitansi"
+              : realisasi.sumber === "ROLLUP_KWITANSI"
+              ? "Rollup Kwitansi"
+              : realisasi.sumber}
           </div>
         </div>
 
@@ -348,15 +353,21 @@ export default function RealisasiDetailPage() {
           <div className="text-xs text-neutral-500">Selisih Pembanding</div>
           <div
             className={`mt-1 font-mono text-xl font-bold ${
-              realisasi.selisih === 0
+              !realisasi.total_pembanding
+                ? "text-neutral-400 dark:text-neutral-500"
+                : realisasi.selisih === 0
                 ? "text-success-600 dark:text-success-400"
                 : "text-amber-600 dark:text-amber-400"
             }`}
           >
-            {formatRupiah(realisasi.selisih)}
+            {!realisasi.total_pembanding ? "-" : formatRupiah(realisasi.selisih)}
           </div>
           <div className="mt-1 text-xs text-neutral-500">
-            {realisasi.selisih === 0 ? "Seimbang 100%" : "Perlu verifikasi klaim"}
+            {!realisasi.total_pembanding
+              ? "Belum ada pembanding"
+              : realisasi.selisih === 0
+              ? "Seimbang 100%"
+              : "Perlu verifikasi klaim"}
           </div>
         </div>
       </div>
