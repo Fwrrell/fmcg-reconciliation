@@ -132,6 +132,10 @@ api.interceptors.request.use((config) => {
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
+  const activeDiv = useAuthStore.getState().activeDivisionId;
+  if (activeDiv && !config.headers["X-Division-Id"]) {
+    config.headers["X-Division-Id"] = activeDiv;
+  }
   return config;
 });
 

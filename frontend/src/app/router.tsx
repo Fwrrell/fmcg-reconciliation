@@ -32,6 +32,11 @@ import PlatformDivisionsPage from "@/pages/platform/PlatformDivisionsPage";
 import PlatformDivisionDetailPage from "@/pages/platform/PlatformDivisionDetailPage";
 import PlatformAuditPage from "@/pages/platform/PlatformAuditPage";
 import PlatformSessionsPage from "@/pages/platform/PlatformSessionsPage";
+import RealisasiListPage from "@/pages/realisasi/RealisasiListPage";
+import RealisasiDetailPage from "@/pages/realisasi/RealisasiDetailPage";
+import ClaimListPage from "@/pages/claim/ClaimListPage";
+import ClaimDetailPage from "@/pages/claim/ClaimDetailPage";
+import RekapProgramPage from "@/pages/rekap/RekapProgramPage";
 
 export default function AppRouter() {
   return (
@@ -65,6 +70,11 @@ export default function AppRouter() {
               <Route element={<RequireAction action="monitoring.read" />}>
                 <Route path="/promo/monitoring" element={<MonitoringPage />} />
                 <Route path="/promo/entri/:id" element={<EntriDetailPage />} />
+                <Route path="/realisasi" element={<RealisasiListPage />} />
+                <Route path="/realisasi/:id" element={<RealisasiDetailPage />} />
+                <Route path="/claim" element={<ClaimListPage />} />
+                <Route path="/claim/:id" element={<ClaimDetailPage />} />
+                <Route path="/rekap/program" element={<RekapProgramPage />} />
                 <Route path="/laporan" element={<LaporanPage />} />
                 <Route path="/dokumen/:documentId" element={<DocumentViewerPage />} />
               </Route>

@@ -1,0 +1,364 @@
+import { useState, useMemo } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { X, Plus, Trash2, Calculator, AlertCircle, Loader2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/form";
+import { createClaim, type CreateClaimPayload } from "@/services/claim";
+import { searchMasterPromos } from "@/services/promo";
+import { formatRupiah } from "@/lib/promo";
+import { useAuthStore } from "@/store/useAuthStore";
+import { getApiErrorMessage } from "@/lib/errors";
+
+interface ClaimCreateModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onSuccess: () => void;
+}
+
+export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModalProps) {
+  const activeDivisionId = useAuthStore((s) => s.activeDivisionId) ?? "";
+
+  const [noClaim, setNoClaim] = useState("");
+  const [tglClaim, setTglClaim] = useState(new Date().toISOString().slice(0, 10));
+  const [periodeClaim, setPeriodeClaim] = useState(new Date().toISOString().slice(0, 7));
+  const [suratTugasNo, setSuratTugasNo] = useState("");
+  const [dpp, setDpp] = useState<number>(0);
+  const [ppn, setPpn] = useState<number>(0);
+  const [pph, setPph] = useState<number>(0);
+  const [bankTujuan, setBankTujuan] = useState("");
+  const [noRekening, setNoRekening] = useState("");
+  const [namaRekening, setNamaRekening] = useState("");
+
+  // Program links (D5 Multi-promo support)
+  const [selectedPrograms, setSelectedPrograms] = useState<{ promo_id: string; nominal: number }[]>([]);
+
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Fetch promos for division
+  const { data: promos } = useQuery({
+    queryKey: ["promo-options", activeDivisionId],
+    queryFn: () => searchMasterPromos(activeDivisionId, ""),
+    enabled: Boolean(activeDivisionId) && isOpen,
+  });
+
+  // Calculate DPP, PPN, PPh and formula D7
+  const handleDppChange = (val: number) => {
+    setDpp(val);
+    setPpn(Math.round(val * 0.11)); // standard PPN 11%
+    setPph(Math.round(val * 0.02)); // standard PPh 2%
+  };
+
+  const totalClaim = useMemo(() => {
+    return Math.max(0, dpp + ppn - pph);
+  }, [dpp, ppn, pph]);
+
+  if (!isOpen) return null;
+
+  const handleAddProgram = () => {
+    if (promos && promos.length > 0) {
+      setSelectedPrograms([...selectedPrograms, { promo_id: promos[0].id, nominal: 0 }]);
+    }
+  };
+
+  const handleRemoveProgram = (idx: number) => {
+    setSelectedPrograms(selectedPrograms.filter((_, i) => i !== idx));
+  };
+
+  const handleProgramChange = (idx: number, field: "promo_id" | "nominal", val: any) => {
+    const updated = [...selectedPrograms];
+    updated[idx] = { ...updated[idx], [field]: val };
+    setSelectedPrograms(updated);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!noClaim.trim()) {
+      setErrorMsg("Nomor claim wajib diisi.");
+      return;
+    }
+    if (dpp <= 0) {
+      setErrorMsg("DPP harus lebih besar dari 0.");
+      return;
+    }
+
+    setErrorMsg(null);
+    setIsSubmitting(true);
+    try {
+      const payload: CreateClaimPayload = {
+        division_id: activeDivisionId,
+        no_claim: noClaim.trim(),
+        tgl_claim: tglClaim,
+        periode_claim: periodeClaim,
+        surat_tugas_no: suratTugasNo.trim() || undefined,
+        dpp,
+        ppn,
+        pph,
+        ppn_amount: ppn,
+        pph_amount: pph,
+        bank_tujuan: bankTujuan.trim() || undefined,
+        no_rekening_tujuan: noRekening.trim() || undefined,
+        nama_rekening_tujuan: namaRekening.trim() || undefined,
+        programs: selectedPrograms.map((p) => ({
+          promo_id: p.promo_id,
+          nominal_diajukan: p.nominal,
+          nominal: p.nominal,
+        })),
+      };
+
+      await createClaim(payload);
+      onSuccess();
+      onClose();
+    } catch (err) {
+      setErrorMsg(getApiErrorMessage(err, "Gagal membuat klaim baru."));
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+      <div className="relative max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-neutral-200 bg-white p-6 shadow-2xl dark:border-neutral-800 dark:bg-neutral-900">
+        <div className="flex items-center justify-between border-b border-neutral-100 pb-4 dark:border-neutral-800">
+          <div>
+            <h2 className="text-lg font-bold text-neutral-900 dark:text-white">
+              Buat Pengajuan Klaim Baru
+            </h2>
+            <p className="text-xs text-neutral-500">
+              Formula D7 terstandarisasi: Total Claim = DPP + PPN - PPh.
+            </p>
+          </div>
+          <button
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700 dark:hover:bg-neutral-800 dark:hover:text-neutral-200"
+          >
+            <X className="size-5" />
+          </button>
+        </div>
+
+        {errorMsg && (
+          <div className="mt-4 flex items-center gap-2 rounded-xl bg-danger-50 p-3 text-xs text-danger-700 dark:bg-danger-950/30 dark:text-danger-300">
+            <AlertCircle className="size-4 shrink-0" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                Nomor Claim *
+              </label>
+              <Input
+                placeholder="Contoh: CLM-KINO-2026-001"
+                value={noClaim}
+                onChange={(e) => setNoClaim(e.target.value)}
+                required
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                Nomor Surat Tugas (Opsional)
+              </label>
+              <Input
+                placeholder="Contoh: ST/001/VIII/2026"
+                value={suratTugasNo}
+                onChange={(e) => setSuratTugasNo(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                Tanggal Claim *
+              </label>
+              <Input
+                type="date"
+                value={tglClaim}
+                onChange={(e) => setTglClaim(e.target.value)}
+                required
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                Periode Claim (YYYY-MM) *
+              </label>
+              <Input
+                type="month"
+                value={periodeClaim}
+                onChange={(e) => setPeriodeClaim(e.target.value)}
+                required
+              />
+            </div>
+          </div>
+
+          {/* D7 Financial Breakdown */}
+          <div className="rounded-xl border border-primary-200 bg-primary-50/50 p-4 dark:border-primary-900/50 dark:bg-primary-950/20">
+            <div className="flex items-center gap-2 text-xs font-bold text-primary-800 dark:text-primary-300">
+              <Calculator className="size-4" />
+              <span>Komponen Finansial (Formula D7: DPP + PPN - PPh)</span>
+            </div>
+
+            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div>
+                <label className="mb-1 block text-xs text-neutral-600 dark:text-neutral-400">
+                  DPP (Dasar Pengenaan Pajak) *
+                </label>
+                <Input
+                  type="number"
+                  min="0"
+                  step="1000"
+                  placeholder="0"
+                  value={dpp || ""}
+                  onChange={(e) => handleDppChange(parseFloat(e.target.value) || 0)}
+                  required
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-neutral-600 dark:text-neutral-400">
+                  PPN (11%)
+                </label>
+                <Input
+                  type="number"
+                  min="0"
+                  step="1000"
+                  value={ppn || ""}
+                  onChange={(e) => setPpn(parseFloat(e.target.value) || 0)}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-neutral-600 dark:text-neutral-400">
+                  PPh (2%)
+                </label>
+                <Input
+                  type="number"
+                  min="0"
+                  step="1000"
+                  value={pph || ""}
+                  onChange={(e) => setPph(parseFloat(e.target.value) || 0)}
+                />
+              </div>
+            </div>
+
+            <div className="mt-4 flex items-center justify-between rounded-lg bg-white p-3 shadow-xs dark:bg-neutral-900">
+              <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                Total Claim Terhitung:
+              </span>
+              <span className="font-mono text-lg font-bold text-primary-600 dark:text-primary-400">
+                {formatRupiah(totalClaim)}
+              </span>
+            </div>
+          </div>
+
+          {/* Multi-Program Links (D5) */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                Program Terkait (D5 Multi-Program)
+              </label>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleAddProgram}
+                className="h-7 gap-1 px-2 text-xs"
+              >
+                <Plus className="size-3.5" />
+                <span>Tambah Program</span>
+              </Button>
+            </div>
+
+            {selectedPrograms.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-neutral-200 p-3 text-center text-xs text-neutral-500 dark:border-neutral-700">
+                Belum ada program yang ditautkan. Klik "Tambah Program" untuk memilih promo.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {selectedPrograms.map((prog, idx) => (
+                  <div key={idx} className="flex items-center gap-2">
+                    <select
+                      value={prog.promo_id}
+                      onChange={(e) => handleProgramChange(idx, "promo_id", e.target.value)}
+                      className="flex-1 rounded-lg border border-neutral-200 bg-white p-2 text-xs text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
+                    >
+                      {promos?.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.kode_promo} - {p.nama_promo}
+                        </option>
+                      ))}
+                    </select>
+                    <Input
+                      type="number"
+                      placeholder="Nominal dialokasikan"
+                      value={prog.nominal || ""}
+                      onChange={(e) =>
+                        handleProgramChange(idx, "nominal", parseFloat(e.target.value) || 0)
+                      }
+                      className="w-40 text-xs"
+                    />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => handleRemoveProgram(idx)}
+                      className="text-danger-600 hover:bg-danger-50"
+                    >
+                      <Trash2 className="size-4" />
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Rekening Bank */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-xs text-neutral-600 dark:text-neutral-400">
+                Nama Bank
+              </label>
+              <Input
+                placeholder="BCA / Mandiri / BRI"
+                value={bankTujuan}
+                onChange={(e) => setBankTujuan(e.target.value)}
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs text-neutral-600 dark:text-neutral-400">
+                Nomor Rekening
+              </label>
+              <Input
+                placeholder="1234567890"
+                value={noRekening}
+                onChange={(e) => setNoRekening(e.target.value)}
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs text-neutral-600 dark:text-neutral-400">
+                Atas Nama
+              </label>
+              <Input
+                placeholder="PT Distributor Jaya"
+                value={namaRekening}
+                onChange={(e) => setNamaRekening(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-3 border-t border-neutral-100 pt-4 dark:border-neutral-800">
+            <Button type="button" variant="outline" onClick={onClose} disabled={isSubmitting}>
+              Batal
+            </Button>
+            <Button type="submit" variant="default" disabled={isSubmitting}>
+              {isSubmitting ? (
+                <Loader2 className="mr-2 size-4 animate-spin" />
+              ) : null}
+              <span>Simpan Draf Claim</span>
+            </Button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
