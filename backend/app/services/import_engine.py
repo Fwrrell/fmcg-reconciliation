@@ -90,14 +90,15 @@ def create_staging_batch(
     division = db.session.get(Division, division_id)
     division_code = division.code if division else "DIV"
 
-    # Parse berdasarkan jenis file (kanonikal)
+    # Only Excel types are accepted in the active upload flow
     parsed_payload: Dict[str, Any] = {}
-    if file_type == "PROMO_VERMIS":
-        parsed_payload = parse_vermis_zip(file_bytes, filename)
-    elif file_type in ["PROMO_FCID", "PROMO_BP"]:
+    if file_type in ["PROMO_FCID", "PROMO_BP"]:
         parsed_payload = parse_fcid_excel(file_bytes, filename)
-    elif file_type == "NOTA_RETUR":
-        parsed_payload = parse_retur_pdf(file_bytes, filename, division_code)
+    elif file_type in ["PROMO_VERMIS", "NOTA_RETUR"]:
+        raise ValueError(
+            f"Tipe file '{file_type}' tidak diizinkan pada alur upload ini. "
+            "Hanya file Excel (FCID_MONITORING atau PROMO_FCID) yang dapat diimpor."
+        )
     else:
         parsed_payload = parse_fcid_excel(file_bytes, filename)
 

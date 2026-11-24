@@ -40,12 +40,37 @@ def upload_and_stage():
 
     assert_division_access(g.user, division_id)
 
-    assert_division_access(g.user, division_id)
+    # Validate file extension: only xlsx/xls accepted
+    fname_lower = (file.filename or "").lower()
+    if not (fname_lower.endswith(".xlsx") or fname_lower.endswith(".xls")):
+        raise BadRequest(
+            "Hanya file Excel (.xlsx atau .xls) yang dapat diunggah. "
+            "File ZIP, PDF, dan format lain tidak diterima."
+        )
 
     forced_type = request.form.get("file_type")
+    # Accept only FCID_MONITORING or PROMO_FCID; default to FCID_MONITORING
+    allowed_types = {"FCID_MONITORING", "PROMO_FCID"}
+    if forced_type and forced_type not in allowed_types:
+        raise BadRequest(
+            f"Tipe file '{forced_type}' tidak diizinkan. "
+            "Gunakan FCID_MONITORING atau PROMO_FCID."
+        )
+    if not forced_type:
+        forced_type = "FCID_MONITORING"
+
     file_bytes = file.read()
     if len(file_bytes) == 0:
         raise BadRequest("File yang diunggah kosong.")
+
+    # Validate magic bytes: must start with PK (XLSX/ZIP) or OLE signature (legacy XLS)
+    is_valid_xlsx = file_bytes[:2] == b"PK"
+    is_valid_xls = file_bytes[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"  # OLE2
+    if not (is_valid_xlsx or is_valid_xls):
+        raise BadRequest(
+            "File yang diunggah bukan Excel yang valid. "
+            "Pastikan file adalah .xlsx atau .xls asli, bukan PDF atau file lain yang diubah ekstensinya."
+        )
 
     try:
         batch = create_staging_batch(
