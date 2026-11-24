@@ -86,7 +86,7 @@ export function RealisasiGenerateModal({
                 Generate Realisasi dari Kwitansi (Rollup)
               </h2>
               <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                Mengagregasikan kwitansi berstatus APPROVED menjadi realisasi resmi per promo.
+                Mengagregasikan kwitansi berstatus APPROVED menjadi satu draf realisasi per periode yang dapat mencakup beberapa program promo.
               </p>
             </div>
           </div>

@@ -52,13 +52,26 @@ export interface GenerateDryRunSummary {
   }[];
 }
 
+export interface RealisasiProgramInput {
+  promo_id: string;
+  nominal: number;
+}
+
 export interface CreateManualRealisasiPayload {
   division_id?: string;
-  promo_id: string;
+  promo_id?: string;
   periode_month: string;
-  total_bruto: number;
+  tgl_input?: string;
+  kategori?: string;
+  catatan?: string | null;
+  total_bruto?: number;
   total_pembanding?: number;
-  catatan?: string;
+  porsi_principal?: number;
+  porsi_distributor?: number;
+  is_ppn_included?: boolean;
+  ppn_rate?: number;
+  pph_rate?: number;
+  programs?: RealisasiProgramInput[];
   items?: {
     outlet_name?: string;
     no_dokumen?: string;
@@ -67,6 +80,20 @@ export interface CreateManualRealisasiPayload {
     nilai_pembanding?: number;
     keterangan?: string;
   }[];
+}
+
+export interface UpdateRealisasiPayload {
+  periode_month?: string;
+  tgl_input?: string;
+  kategori?: string;
+  catatan?: string | null;
+  total_bruto?: number;
+  porsi_principal?: number;
+  porsi_distributor?: number;
+  is_ppn_included?: boolean;
+  ppn_rate?: number;
+  pph_rate?: number;
+  programs?: RealisasiProgramInput[];
 }
 
 export async function listRealisasi(params?: ListRealisasiParams): Promise<ListRealisasiResponse> {
@@ -125,6 +152,14 @@ export async function createManualRealisasi(
   return resp.data.data;
 }
 
+export async function updateRealisasi(
+  id: string,
+  payload: UpdateRealisasiPayload
+): Promise<Realisasi> {
+  const resp = await api.patch<{ message: string; data: Realisasi }>(`/realisasi/${id}`, payload);
+  return resp.data.data;
+}
+
 export async function submitRealisasi(id: string): Promise<void> {
   await api.post(`/realisasi/${id}/submit`);
 }
@@ -135,4 +170,43 @@ export async function approveRealisasi(id: string): Promise<void> {
 
 export async function rejectRealisasi(id: string, catatan: string): Promise<void> {
   await api.post(`/realisasi/${id}/reject`, { reason: catatan, catatan });
+}
+
+function filenameFromDisposition(header: string | undefined, fallback: string): string {
+  if (!header) return fallback;
+  const utf8 = /filename\*=UTF-8''([^;]+)/i.exec(header);
+  if (utf8) return decodeURIComponent(utf8[1].trim());
+  const plain = /filename="?([^";]+)"?/i.exec(header);
+  return plain ? plain[1].trim() : fallback;
+}
+
+export async function downloadRealisasiExport(
+  divisionId: string,
+  filters?: {
+    periode_month?: string;
+    status?: string;
+    q?: string;
+  }
+): Promise<void> {
+  const response = await api.get("/realisasi/export.xlsx", {
+    params: {
+      division_id: divisionId,
+      periode_month: filters?.periode_month || undefined,
+      status: filters?.status === "ALL" ? undefined : filters?.status || undefined,
+      q: filters?.q || undefined,
+    },
+    responseType: "blob",
+  });
+
+  const url = URL.createObjectURL(response.data as Blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filenameFromDisposition(
+    response.headers["content-disposition"] as string | undefined,
+    "Export_Realisasi.xlsx"
+  );
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
 }

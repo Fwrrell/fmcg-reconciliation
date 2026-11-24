@@ -7,19 +7,38 @@ export type PrincipalStatus =
   | "DISETUJUI"
   | "DITOLAK";
 
+export interface RealisasiProgram {
+  id: string;
+  promo_id: string;
+  kode_promo: string | null;
+  nama_promo: string | null;
+  nominal: number;
+  is_primary: boolean;
+}
+
 export interface RealisasiBaris {
   id: string;
-  realisasi_id: string;
-  promo_entri_id: string;
-  no_dokumen: string | null;
-  tgl_dokumen: string | null;
+  realisasi_id?: string;
+  promo_id?: string;
+  promo_entri_id?: string | null;
+  no_invoice: string | null;
+  tgl_invoice: string | null;
+  outlet_code?: string | null;
   outlet_name: string | null;
-  kategori: string | null;
+  salesman?: string | null;
+  kode_principal?: string | null;
+  jenis_dokumen?: string | null;
+  kategori?: string | null;
+  nilai_bruto?: number;
+  porsi_principal?: number;
+  porsi_distributor?: number;
   nilai_realisasi: number;
   nilai_pembanding: number | null;
-  selisih: number;
-  keterangan: string | null;
-  created_at: string;
+  nilai_adjustment?: number | null;
+  selisih_pembanding?: number | null;
+  basis_realisasi: string;
+  catatan?: string | null;
+  created_at?: string;
 }
 
 export interface Realisasi {
@@ -28,21 +47,36 @@ export interface Realisasi {
   promo_id: string;
   kode_promo: string | null;
   nama_promo: string | null;
-  kategori: string | null;
   periode_month: string;
-  sumber: "ROLLUP_KWITANSI" | "MANUAL" | "IMPORT_EXCEL";
+  tgl_input: string | null;
+  kategori: string | null;
+  sumber: string;
   total_bruto: number;
-  total_pembanding: number;
-  selisih: number;
+  porsi_principal?: number;
+  porsi_distributor?: number;
+  is_ppn_included?: boolean;
+  ppn_rate?: number;
+  dpp?: number | null;
+  ppn_amount?: number | null;
+  pph_rate?: number | null;
+  pph_amount?: number | null;
+  total_net?: number | null;
+  has_baris?: boolean;
+  is_claimable?: boolean;
+  is_locked?: boolean;
   status: RealisasiStatus;
   catatan: string | null;
+  reject_reason?: string | null;
   created_by: string;
   created_by_name: string | null;
   approved_by: string | null;
   approved_by_name: string | null;
-  approved_at: string | null;
   created_at: string;
-  updated_at: string;
+  approved_at: string | null;
+  updated_at?: string;
+  programs: RealisasiProgram[];
+  total_pembanding: number;
+  selisih: number;
   baris_count?: number;
   baris?: RealisasiBaris[];
 }
@@ -52,39 +86,42 @@ export interface ClaimProgram {
   promo_id: string;
   kode_promo: string | null;
   nama_promo: string | null;
-  kategori: string | null;
-  nominal_diajukan: number;
+  nominal: number;
+  is_primary?: boolean;
 }
 
 export interface ClaimBaris {
   id: string;
-  claim_id: string;
-  outlet_id: string | null;
+  claim_id?: string;
+  no_invoice: string | null;
+  tgl_invoice?: string | null;
+  outlet_code?: string | null;
   outlet_name: string | null;
-  invoice_no: string | null;
-  dpc_no: string | null;
-  nd_no: string | null;
-  nominal_baris: number;
-  keterangan: string | null;
+  dpp_distributor: number | null;
+  ppn_distributor: number | null;
+  pph_distributor?: number | null;
+  amount_diajukan: number | null;
+  amount_approved?: number | null;
 }
 
 export interface ClaimNoAlias {
   id: string;
-  alias_type: string;
-  alias_value: string;
+  alias_type?: string;
+  alias_value?: string;
+  code?: string;
+  source?: string;
   keterangan: string | null;
 }
 
 export interface ClaimAlokasi {
   id: string;
-  claim_id: string;
+  claim_id?: string;
   realisasi_baris_id: string;
+  no_invoice: string | null;
   outlet_name: string | null;
-  no_dokumen: string | null;
-  nominal_realisasi: number;
-  nominal_alokasi: number;
-  catatan: string | null;
-  created_at: string;
+  nominal: number;
+  catatan?: string | null;
+  created_at?: string;
 }
 
 export interface Claim {
@@ -93,26 +130,22 @@ export interface Claim {
   no_claim: string;
   tgl_claim: string;
   periode_claim: string;
-  surat_tugas_no: string | null;
   dpp: number;
   ppn: number;
   pph: number;
   total_claim: number;
   status: ClaimStatus;
   status_principal: PrincipalStatus;
-  no_rekening_tujuan: string | null;
-  bank_tujuan: string | null;
-  nama_rekening_tujuan: string | null;
-  tgl_pengajuan_principal: string | null;
-  tgl_persetujuan_principal: string | null;
-  catatan_principal: string | null;
+  tgl_pengajuan_principal?: string | null;
+  tgl_persetujuan_principal?: string | null;
+  catatan_principal?: string | null;
   amount_approved_principal: number | null;
   created_by: string;
-  created_by_name: string | null;
-  approved_by: string | null;
-  approved_by_name: string | null;
+  created_by_name?: string | null;
+  approved_by?: string | null;
+  approved_by_name?: string | null;
   created_at: string;
-  updated_at: string;
+  updated_at?: string;
   programs?: ClaimProgram[];
   baris?: ClaimBaris[];
   aliases?: ClaimNoAlias[];

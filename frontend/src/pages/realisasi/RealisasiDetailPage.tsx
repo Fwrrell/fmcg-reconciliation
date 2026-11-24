@@ -9,6 +9,7 @@ import {
   AlertCircle,
   Info,
   Building,
+  Pencil,
 } from "lucide-react";
 import { StatusBadge } from "@/components/common/StatusBadge";
 import { Button } from "@/components/ui/button";
@@ -25,6 +26,7 @@ import { formatRupiah } from "@/lib/promo";
 import { useAuthStore } from "@/store/useAuthStore";
 import { getApiErrorMessage } from "@/lib/errors";
 import { useRole } from "@/app/guards";
+import { RealisasiCreateModal } from "./RealisasiCreateModal";
 
 export default function RealisasiDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -36,6 +38,7 @@ export default function RealisasiDetailPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [rejectPromptOpen, setRejectPromptOpen] = useState(false);
   const [rejectCatatan, setRejectCatatan] = useState("");
+  const [isEditOpen, setIsEditOpen] = useState(false);
 
   const { data: realisasi, isLoading, isError, error, refetch } = useQuery({
     queryKey: ["realisasi-detail", id],
@@ -45,7 +48,9 @@ export default function RealisasiDetailPage() {
 
   const isMaker = Boolean(currentUser?.id && realisasi?.created_by === currentUser.id);
   const role = useRole();
-  const canApprove = Boolean(role === "ADMIN" || role === "APPROVER" || role === "SUPERADMIN" || currentUser?.is_admin);
+  const canApprove = Boolean(
+    role === "ADMIN" || role === "APPROVER" || role === "SUPERADMIN" || currentUser?.is_admin
+  );
 
   const handleSubmit = async () => {
     if (!id) return;
@@ -96,27 +101,31 @@ export default function RealisasiDetailPage() {
   const columns = useMemo<DataTableColumn<RealisasiBaris>[]>(
     () => [
       {
-        key: "no_dokumen",
-        header: "No Kwitansi",
+        key: "no_invoice",
+        header: "No Invoice",
         primary: true,
-        accessor: (r) => r.no_dokumen || "-",
+        accessor: (r) => r.no_invoice || "-",
         width: "160px",
         cell: (r) => (
           <span className="font-mono text-xs font-bold text-neutral-900 dark:text-neutral-100">
-            {r.no_dokumen || "-"}
+            {r.no_invoice || "-"}
           </span>
         ),
       },
       {
-        key: "tgl_dokumen",
-        header: "Tanggal",
-        accessor: (r) => r.tgl_dokumen || "-",
-        width: "110px",
-        cell: (r) => <span className="text-xs text-neutral-600 dark:text-neutral-400">{r.tgl_dokumen || "-"}</span>,
+        key: "tgl_invoice",
+        header: "Tanggal Invoice",
+        accessor: (r) => r.tgl_invoice || "-",
+        width: "130px",
+        cell: (r) => (
+          <span className="text-xs text-neutral-600 dark:text-neutral-400">
+            {r.tgl_invoice || "-"}
+          </span>
+        ),
       },
       {
         key: "outlet_name",
-        header: "Outlet / Toko",
+        header: "Outlet",
         accessor: (r) => r.outlet_name || "-",
         width: "200px",
         cell: (r) => (
@@ -129,22 +138,11 @@ export default function RealisasiDetailPage() {
         ),
       },
       {
-        key: "kategori",
-        header: "Kategori",
-        accessor: (r) => r.kategori || "-",
-        width: "130px",
-        cell: (r) => (
-          <span className="rounded-md bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
-            {r.kategori || "UMUM"}
-          </span>
-        ),
-      },
-      {
         key: "nilai_realisasi",
-        header: "Nilai Realisasi (Kwitansi)",
+        header: "Nilai Realisasi",
         accessor: (r) => r.nilai_realisasi,
         align: "right",
-        width: "170px",
+        width: "160px",
         cell: (r) => (
           <span className="font-mono text-xs font-bold text-neutral-900 dark:text-neutral-100">
             {formatRupiah(r.nilai_realisasi)}
@@ -153,25 +151,30 @@ export default function RealisasiDetailPage() {
       },
       {
         key: "nilai_pembanding",
-        header: "Pembanding DPC/ND",
-        accessor: (r) => r.nilai_pembanding || 0,
+        header: "Pembanding",
+        accessor: (r) => r.nilai_pembanding ?? 0,
         align: "right",
-        width: "160px",
+        width: "150px",
         cell: (r) => (
           <span className="font-mono text-xs text-neutral-600 dark:text-neutral-400">
-            {r.nilai_pembanding ? formatRupiah(r.nilai_pembanding) : "-"}
+            {r.nilai_pembanding !== null && r.nilai_pembanding !== undefined
+              ? formatRupiah(r.nilai_pembanding)
+              : "-"}
           </span>
         ),
       },
       {
-        key: "selisih",
-        header: "Selisih Variance",
-        accessor: (r) => r.selisih,
+        key: "selisih_pembanding",
+        header: "Selisih",
+        accessor: (r) => r.selisih_pembanding ?? 0,
         align: "right",
         width: "140px",
         cell: (r) => {
-          if (!r.nilai_pembanding) return <span className="text-xs text-neutral-400">-</span>;
-          const isZero = r.selisih === 0;
+          if (r.nilai_pembanding === null || r.nilai_pembanding === undefined) {
+            return <span className="text-xs text-neutral-400">-</span>;
+          }
+          const val = r.selisih_pembanding ?? 0;
+          const isZero = val === 0;
           return (
             <span
               className={`font-mono text-xs font-semibold ${
@@ -180,7 +183,7 @@ export default function RealisasiDetailPage() {
                   : "text-amber-600 dark:text-amber-400"
               }`}
             >
-              {formatRupiah(r.selisih)}
+              {formatRupiah(val)}
             </span>
           );
         },
@@ -212,6 +215,8 @@ export default function RealisasiDetailPage() {
     );
   }
 
+  const canEdit = realisasi.status === "DRAFT" || realisasi.status === "REJECTED";
+
   return (
     <div className="space-y-6">
       {/* Top Breadcrumb & Actions */}
@@ -233,13 +238,24 @@ export default function RealisasiDetailPage() {
               <StatusBadge status={realisasi.status} />
             </div>
             <p className="text-xs text-neutral-500">
-              Periode {realisasi.periode_month} • {realisasi.nama_promo}
+              Periode {realisasi.periode_month} • {realisasi.nama_promo || "Realisasi Promo"}
             </p>
           </div>
         </div>
 
-        {/* Action Buttons for Maker-Checker */}
-        <div className="flex items-center gap-2">
+        {/* Action Buttons */}
+        <div className="flex flex-wrap items-center gap-2">
+          {canEdit && (
+            <Button
+              variant="outline"
+              onClick={() => setIsEditOpen(true)}
+              className="flex items-center gap-2 shadow-xs"
+            >
+              <Pencil className="size-4" />
+              <span>Edit Draf</span>
+            </Button>
+          )}
+
           {realisasi.status === "DRAFT" && (
             <Button
               onClick={handleSubmit}
@@ -299,27 +315,39 @@ export default function RealisasiDetailPage() {
       {/* Header Info Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-neutral-200/80 bg-white p-4 shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
-          <div className="text-xs text-neutral-500">Nilai Realisasi Bruto</div>
-          <div className="mt-1 font-mono text-2xl font-bold text-neutral-900 dark:text-white">
-            {formatRupiah(realisasi.total_bruto)}
+          <div className="text-xs text-neutral-500">Tanggal Input</div>
+          <div className="mt-1 text-sm font-semibold text-neutral-900 dark:text-white">
+            {realisasi.tgl_input || "-"}
           </div>
           <div className="mt-1 text-xs text-neutral-500">
-            D4 Rule: Nominal Kwitansi Resmi
+            Sumber: {realisasi.sumber}
           </div>
         </div>
 
         <div className="rounded-xl border border-neutral-200/80 bg-white p-4 shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
-          <div className="text-xs text-neutral-500">Total Pembanding DPC / ND</div>
-          <div className="mt-1 font-mono text-2xl font-bold text-neutral-700 dark:text-neutral-300">
-            {realisasi.total_pembanding > 0 ? formatRupiah(realisasi.total_pembanding) : "-"}
+          <div className="text-xs text-neutral-500">Dibuat Oleh</div>
+          <div className="mt-1 text-sm font-semibold text-neutral-900 dark:text-white">
+            {realisasi.created_by_name || "Sistem"}
           </div>
-          <div className="mt-1 text-xs text-neutral-500">Nilai dokumen laporan distributor</div>
+          <div className="mt-1 text-xs text-neutral-500">
+            {realisasi.created_at ? new Date(realisasi.created_at).toLocaleDateString("id-ID") : "-"}
+          </div>
         </div>
 
         <div className="rounded-xl border border-neutral-200/80 bg-white p-4 shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
-          <div className="text-xs text-neutral-500">Selisih Variance Pembanding</div>
+          <div className="text-xs text-neutral-500">Disetujui Oleh</div>
+          <div className="mt-1 text-sm font-semibold text-neutral-900 dark:text-white">
+            {realisasi.approved_by_name || "Belum disetujui"}
+          </div>
+          <div className="mt-1 text-xs text-neutral-500">
+            {realisasi.approved_at ? new Date(realisasi.approved_at).toLocaleDateString("id-ID") : "-"}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-neutral-200/80 bg-white p-4 shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
+          <div className="text-xs text-neutral-500">Selisih Pembanding</div>
           <div
-            className={`mt-1 font-mono text-2xl font-bold ${
+            className={`mt-1 font-mono text-xl font-bold ${
               realisasi.selisih === 0
                 ? "text-success-600 dark:text-success-400"
                 : "text-amber-600 dark:text-amber-400"
@@ -331,29 +359,123 @@ export default function RealisasiDetailPage() {
             {realisasi.selisih === 0 ? "Seimbang 100%" : "Perlu verifikasi klaim"}
           </div>
         </div>
+      </div>
 
-        <div className="rounded-xl border border-neutral-200/80 bg-white p-4 shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
-          <div className="text-xs text-neutral-500">Maker & Checker</div>
-          <div className="mt-1 text-sm font-semibold text-neutral-900 dark:text-white">
-            Pembuat: {realisasi.created_by_name || "Sistem"}
+      {/* Financial Details Cards */}
+      <div className="grid grid-cols-2 gap-3 rounded-xl border border-neutral-200/80 bg-white p-4 shadow-xs sm:grid-cols-3 lg:grid-cols-5 dark:border-neutral-800 dark:bg-neutral-900">
+        <div>
+          <div className="text-[11px] font-medium text-neutral-500">Total Bruto</div>
+          <div className="mt-1 font-mono text-base font-bold text-neutral-900 dark:text-white">
+            {formatRupiah(realisasi.total_bruto)}
           </div>
-          <div className="text-xs text-neutral-500">
-            Penyetuju: {realisasi.approved_by_name || "Belum disetujui"}
+        </div>
+        <div>
+          <div className="text-[11px] font-medium text-neutral-500">DPP</div>
+          <div className="mt-1 font-mono text-base font-semibold text-neutral-800 dark:text-neutral-200">
+            {realisasi.dpp !== null && realisasi.dpp !== undefined ? formatRupiah(realisasi.dpp) : "-"}
+          </div>
+        </div>
+        <div>
+          <div className="text-[11px] font-medium text-neutral-500">
+            PPN ({realisasi.ppn_rate ?? 11}%)
+          </div>
+          <div className="mt-1 font-mono text-base font-semibold text-neutral-800 dark:text-neutral-200">
+            {realisasi.ppn_amount !== null && realisasi.ppn_amount !== undefined
+              ? formatRupiah(realisasi.ppn_amount)
+              : "-"}
+          </div>
+        </div>
+        <div>
+          <div className="text-[11px] font-medium text-neutral-500">
+            PPh ({realisasi.pph_rate ?? 2}%)
+          </div>
+          <div className="mt-1 font-mono text-base font-semibold text-neutral-800 dark:text-neutral-200">
+            {realisasi.pph_amount !== null && realisasi.pph_amount !== undefined
+              ? formatRupiah(realisasi.pph_amount)
+              : "-"}
+          </div>
+        </div>
+        <div>
+          <div className="text-[11px] font-medium text-neutral-500">Total Net</div>
+          <div className="mt-1 font-mono text-base font-bold text-primary-600 dark:text-primary-400">
+            {realisasi.total_net !== null && realisasi.total_net !== undefined
+              ? formatRupiah(realisasi.total_net)
+              : "-"}
           </div>
         </div>
       </div>
 
-      {/* Kwitansi Baris Table */}
+      {/* Program Terkait Section */}
       <div className="rounded-xl border border-neutral-200 bg-white p-5 shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
-        <div className="mb-4 flex items-center justify-between">
+        <div className="mb-3 flex items-center justify-between">
           <div>
             <h2 className="text-base font-bold text-neutral-900 dark:text-white">
-              Daftar Baris Kwitansi Terhubung ({realisasi.baris?.length || 0})
+              Program Terkait ({realisasi.programs?.length || 0})
             </h2>
             <p className="text-xs text-neutral-500">
-              Setiap baris merupakan kwitansi fisik/digital yang telah divalidasi dan dikunci dalam realisasi ini.
+              Alokasi nilai realisasi berdasarkan program promo yang tercakup dalam realisasi ini.
             </p>
           </div>
+        </div>
+
+        {!realisasi.programs || realisasi.programs.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-neutral-200 p-4 text-center text-xs text-neutral-500 dark:border-neutral-800">
+            Tidak ada program promo terhubung.
+          </div>
+        ) : (
+          <div className="overflow-x-auto rounded-lg border border-neutral-200/80 dark:border-neutral-800">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-neutral-50 text-neutral-600 dark:bg-neutral-800/60 dark:text-neutral-300">
+                <tr>
+                  <th className="p-3">Kode Promo</th>
+                  <th className="p-3">Nama Promo</th>
+                  <th className="p-3 text-center">Status Program</th>
+                  <th className="p-3 text-right">Nominal Realisasi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
+                {realisasi.programs.map((prog) => (
+                  <tr
+                    key={prog.id}
+                    className="hover:bg-neutral-50/50 dark:hover:bg-neutral-800/30"
+                  >
+                    <td className="p-3 font-mono font-bold text-neutral-900 dark:text-white">
+                      {prog.kode_promo || "-"}
+                    </td>
+                    <td className="p-3 text-neutral-700 dark:text-neutral-300">
+                      {prog.nama_promo || "-"}
+                    </td>
+                    <td className="p-3 text-center">
+                      {prog.is_primary ? (
+                        <span className="rounded-md bg-primary-50 px-2 py-0.5 text-[11px] font-medium text-primary-700 dark:bg-primary-950/50 dark:text-primary-300">
+                          Program Utama
+                        </span>
+                      ) : (
+                        <span className="rounded-md bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400">
+                          Program Pendukung
+                        </span>
+                      )}
+                    </td>
+                    <td className="p-3 text-right font-mono font-semibold text-neutral-900 dark:text-white">
+                      {formatRupiah(prog.nominal)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Baris Table */}
+      <div className="space-y-3 rounded-xl border border-neutral-200 bg-white p-5 shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
+        <div>
+          <h2 className="text-base font-bold text-neutral-900 dark:text-white">
+            Daftar Baris Realisasi ({realisasi.baris?.length || 0})
+          </h2>
+          <p className="text-xs text-neutral-500">
+            Daftar transaksi realisasi beserta nilai pembanding dan selisihnya.
+          </p>
         </div>
 
         <DataTable
@@ -363,6 +485,14 @@ export default function RealisasiDetailPage() {
           searchable={false}
           pageSize={Infinity}
         />
+
+        <div className="text-xs text-neutral-500">
+          Menampilkan{" "}
+          <span className="font-semibold text-neutral-800 dark:text-neutral-200">
+            {realisasi.baris?.length || 0}
+          </span>{" "}
+          data
+        </div>
       </div>
 
       {/* Reject Modal */}
@@ -378,7 +508,7 @@ export default function RealisasiDetailPage() {
             <textarea
               value={rejectCatatan}
               onChange={(e) => setRejectCatatan(e.target.value)}
-              placeholder="Contoh: Nominal kwitansi Toko Rejeki 2 tidak sesuai bukti fisik..."
+              placeholder="Contoh: Nominal kwitansi tidak sesuai bukti fisik..."
               className="mt-3 w-full rounded-xl border border-neutral-200 p-3 text-xs dark:border-neutral-700 dark:bg-neutral-800 dark:text-white"
               rows={4}
             />
@@ -399,6 +529,14 @@ export default function RealisasiDetailPage() {
           </div>
         </div>
       )}
+
+      {/* Edit Draft Modal */}
+      <RealisasiCreateModal
+        isOpen={isEditOpen}
+        onClose={() => setIsEditOpen(false)}
+        onSuccess={() => refetch()}
+        initial={realisasi}
+      />
     </div>
   );
 }

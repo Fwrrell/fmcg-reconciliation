@@ -1,6 +1,6 @@
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import {
   Layers,
   Search,
@@ -9,7 +9,8 @@ import {
   Clock,
   AlertTriangle,
   Coins,
-  Eye,
+  Download,
+  Plus,
 } from "lucide-react";
 import { PageHeader } from "@/components/common/PageHeader";
 import { EmptyState } from "@/components/common/EmptyState";
@@ -18,18 +19,22 @@ import { DataTable, type DataTableColumn } from "@/components/easyui/data-table"
 import { StatusBadge } from "@/components/common/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/form";
-import { listRealisasi } from "@/services/realisasi";
+import { listRealisasi, downloadRealisasiExport } from "@/services/realisasi";
 import type { Realisasi, RealisasiStatus } from "@/types/finance";
 import { formatRupiah } from "@/lib/promo";
 import { useAuthStore } from "@/store/useAuthStore";
 import { RealisasiGenerateModal } from "./RealisasiGenerateModal";
+import { RealisasiCreateModal } from "./RealisasiCreateModal";
 
 export default function RealisasiListPage() {
+  const navigate = useNavigate();
   const activeDivisionId = useAuthStore((s) => s.activeDivisionId);
   const [search, setSearch] = useState("");
   const [periodeMonth, setPeriodeMonth] = useState("");
   const [selectedStatus, setSelectedStatus] = useState<RealisasiStatus | "ALL">("ALL");
   const [isGenerateOpen, setIsGenerateOpen] = useState(false);
+  const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
 
   const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ["realisasi-list", activeDivisionId, periodeMonth, selectedStatus],
@@ -42,16 +47,41 @@ export default function RealisasiListPage() {
       }),
   });
 
+  const handleExport = async () => {
+    if (!activeDivisionId) return;
+    setIsExporting(true);
+    try {
+      await downloadRealisasiExport(activeDivisionId, {
+        periode_month: periodeMonth || undefined,
+        status: selectedStatus === "ALL" ? undefined : selectedStatus,
+        q: search || undefined,
+      });
+    } catch (err) {
+      console.error("Export failed:", err);
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
   const rows = useMemo(() => {
     let list = data?.data || [];
     if (search.trim()) {
       const q = search.toLowerCase();
-      list = list.filter(
-        (r) =>
+      list = list.filter((r) => {
+        const matchHeader =
           r.kode_promo?.toLowerCase().includes(q) ||
           r.nama_promo?.toLowerCase().includes(q) ||
-          r.periode_month.includes(q)
-      );
+          r.periode_month.includes(q);
+        if (matchHeader) return true;
+        if (r.programs) {
+          return r.programs.some(
+            (p) =>
+              p.kode_promo?.toLowerCase().includes(q) ||
+              p.nama_promo?.toLowerCase().includes(q)
+          );
+        }
+        return false;
+      });
     }
     return list;
   }, [data?.data, search]);
@@ -80,6 +110,17 @@ export default function RealisasiListPage() {
   const columns = useMemo<DataTableColumn<Realisasi>[]>(
     () => [
       {
+        key: "tgl_input",
+        header: "Tanggal Input",
+        accessor: (r) => r.tgl_input || "-",
+        width: "120px",
+        cell: (r) => (
+          <span className="text-xs text-neutral-600 dark:text-neutral-400">
+            {r.tgl_input || "-"}
+          </span>
+        ),
+      },
+      {
         key: "periode_month",
         header: "Periode",
         accessor: (r) => r.periode_month,
@@ -91,19 +132,35 @@ export default function RealisasiListPage() {
         ),
       },
       {
-        key: "kode_promo",
-        header: "Kode Promo",
+        key: "program",
+        header: "Program",
         primary: true,
-        accessor: (r) => r.kode_promo || "-",
-        width: "160px",
-        cell: (r) => (
-          <div>
-            <div className="font-mono text-xs font-bold text-neutral-900 dark:text-neutral-100">
-              {r.kode_promo || "Tanpa Kode"}
+        accessor: (r) => {
+          const primary = r.programs?.find((p) => p.is_primary) || r.programs?.[0];
+          return primary?.kode_promo || r.kode_promo || "-";
+        },
+        width: "220px",
+        cell: (r) => {
+          const primary = r.programs?.find((p) => p.is_primary) || r.programs?.[0];
+          const kode = primary?.kode_promo || r.kode_promo || "Tanpa Kode";
+          const nama = primary?.nama_promo || r.nama_promo;
+          const extra = (r.programs?.length || 0) > 1 ? r.programs.length - 1 : 0;
+          return (
+            <div>
+              <div className="flex items-center gap-1.5">
+                <span className="font-mono text-xs font-bold text-neutral-900 dark:text-neutral-100">
+                  {kode}
+                </span>
+                {extra > 0 && (
+                  <span className="rounded-md bg-primary-50 px-1.5 py-0.5 text-[10px] font-medium text-primary-700 dark:bg-primary-950/50 dark:text-primary-300">
+                    +{extra} program
+                  </span>
+                )}
+              </div>
+              {nama && <div className="line-clamp-1 text-xs text-neutral-500">{nama}</div>}
             </div>
-            <div className="line-clamp-1 text-xs text-neutral-500">{r.nama_promo}</div>
-          </div>
-        ),
+          );
+        },
       },
       {
         key: "sumber",
@@ -169,20 +226,6 @@ export default function RealisasiListPage() {
         width: "120px",
         cell: (r) => <StatusBadge status={r.status} />,
       },
-      {
-        key: "action",
-        header: "Aksi",
-        width: "90px",
-        align: "center",
-        cell: (r) => (
-          <Link to={`/realisasi/${r.id}`}>
-            <Button variant="ghost" size="sm" className="h-7 gap-1 px-2 text-xs">
-              <Eye className="size-3.5" />
-              <span>Detail</span>
-            </Button>
-          </Link>
-        ),
-      },
     ],
     []
   );
@@ -194,7 +237,24 @@ export default function RealisasiListPage() {
           title="Realisasi Promo (Tahap 3)"
           description="Konsolidasi kwitansi terverifikasi menjadi angka realisasi resmi dan verifikasi pembanding DPC/ND."
         />
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            onClick={handleExport}
+            disabled={isExporting || !activeDivisionId}
+            className="flex items-center gap-2 shadow-xs"
+          >
+            <Download className="size-4" />
+            <span>Export</span>
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => setIsCreateOpen(true)}
+            className="flex items-center gap-2 shadow-xs"
+          >
+            <Plus className="size-4" />
+            <span>Buat Realisasi</span>
+          </Button>
           <Button
             onClick={() => setIsGenerateOpen(true)}
             className="flex items-center gap-2 shadow-xs"
@@ -292,10 +352,6 @@ export default function RealisasiListPage() {
             <option value="REJECTED">Ditolak</option>
           </select>
         </div>
-
-        <div className="text-xs text-neutral-500">
-          Menampilkan <span className="font-semibold text-neutral-800 dark:text-neutral-200">{rows.length}</span> data
-        </div>
       </div>
 
       {/* Content */}
@@ -307,25 +363,52 @@ export default function RealisasiListPage() {
       ) : rows.length === 0 && !isLoading ? (
         <EmptyState
           title="Belum Ada Realisasi Promo"
-          description="Gunakan tombol 'Generate dari Kwitansi (Rollup)' untuk mengumpulkan kwitansi berstatus APPROVED menjadi realisasi periode ini."
+          description="Gunakan tombol 'Generate dari Kwitansi (Rollup)' atau 'Buat Realisasi' untuk membuat realisasi baru periode ini."
           action={
-            <Button onClick={() => setIsGenerateOpen(true)} className="flex items-center gap-2">
-              <Layers className="size-4" />
-              <span>Generate Realisasi Sekarang</span>
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                onClick={() => setIsCreateOpen(true)}
+                className="flex items-center gap-2"
+              >
+                <Plus className="size-4" />
+                <span>Buat Realisasi</span>
+              </Button>
+              <Button onClick={() => setIsGenerateOpen(true)} className="flex items-center gap-2">
+                <Layers className="size-4" />
+                <span>Generate Realisasi Sekarang</span>
+              </Button>
+            </div>
           }
         />
       ) : (
-        <div className="rounded-xl border border-neutral-200 bg-white shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
-          <DataTable
-            rows={rows}
-            columns={columns}
-            selectable={false}
-            searchable={false}
-            pageSize={Infinity}
-          />
+        <div className="space-y-2">
+          <div className="rounded-xl border border-neutral-200 bg-white shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
+            <DataTable
+              rows={rows}
+              columns={columns}
+              selectable={false}
+              searchable={false}
+              pageSize={Infinity}
+              onRowClick={(r) => navigate(`/realisasi/${r.id}`)}
+            />
+          </div>
+          <div className="px-1 text-xs text-neutral-500">
+            Menampilkan{" "}
+            <span className="font-semibold text-neutral-800 dark:text-neutral-200">
+              {rows.length}
+            </span>{" "}
+            data
+          </div>
         </div>
       )}
+
+      {/* Manual Create Modal */}
+      <RealisasiCreateModal
+        isOpen={isCreateOpen}
+        onClose={() => setIsCreateOpen(false)}
+        onSuccess={() => refetch()}
+      />
 
       {/* Rollup Generator Modal */}
       <RealisasiGenerateModal
