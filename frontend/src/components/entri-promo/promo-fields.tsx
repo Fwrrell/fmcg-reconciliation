@@ -8,10 +8,10 @@ import {
   Switch,
   Textarea,
 } from "@/components/ui/form";
-import { cn } from "@/lib/utils";
 import {
   LOW_CONFIDENCE_THRESHOLD,
   PROMO_TYPE_OPTIONS,
+  computePph,
   computeTax,
   formatRupiah,
   parseNumericInput,
@@ -53,6 +53,23 @@ export function PromoFields({
   const grossAmount = parseNumericInput(values.grossAmount);
   const taxRate = parseTaxRate(values.taxRate);
   const tax = computeTax(grossAmount, values.useTax, taxRate);
+
+  const pphRateNum = values.pphRate ? parseTaxRate(values.pphRate) : 0;
+  const computedPph = computePph(tax.dpp, pphRateNum);
+  const pphAmountNum =
+    values.pphAmount.trim() !== ""
+      ? parseNumericInput(values.pphAmount)
+      : computedPph;
+  const ppnAmount = values.useTax ? tax.taxAmount : 0;
+  const netto = tax.dpp + ppnAmount - pphAmountNum;
+
+  const handlePphRateChange = (raw: string) => {
+    onChange({ pphRate: sanitizeTaxRate(raw) }, "manual");
+  };
+
+  const handlePphAmountChange = (raw: string) => {
+    onChange({ pphAmount: sanitizeNumericInput(raw) }, "manual");
+  };
   // Low confidence is a ring, not a fill: the field keeps reading as a well.
   const warningClassName =
     "ring-1 ring-[var(--status-review-edge)] focus:ring-[var(--status-review-edge)]";
@@ -274,36 +291,78 @@ export function PromoFields({
         </FormItem>
       </div>
 
-      <div className="rounded-xl bg-ink-2 p-4">
-        <Switch
-          checked={values.useTax}
-          disabled={disabled}
-          label="Nominal sudah termasuk PPN"
-          onChange={(checked) => onChange({ useTax: checked }, "manual")}
-        />
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="rounded-xl bg-ink-2 p-4">
+          <Switch
+            checked={values.useTax}
+            disabled={disabled}
+            label="Nominal sudah termasuk PPN"
+            onChange={(checked) => onChange({ useTax: checked }, "manual")}
+          />
 
-        {values.useTax && (
-          <FormItem className="mt-3">
-            <FormLabel htmlFor="promo-tax-rate" required>
-              Tarif PPN
-            </FormLabel>
-            <Input
-              id="promo-tax-rate"
-              inputMode="decimal"
-              value={values.taxRate}
-              disabled={disabled}
-              error={Boolean(errors?.taxRate)}
-              placeholder="11"
-              rightIcon={
-                <span className="text-xs font-medium text-ink-11">%</span>
-              }
-              onChange={(event) =>
-                onChange({ taxRate: sanitizeTaxRate(event.target.value) })
-              }
-            />
-            <FormMessage error={errors?.taxRate} />
-          </FormItem>
-        )}
+          {values.useTax && (
+            <FormItem className="mt-3">
+              <FormLabel htmlFor="promo-tax-rate" required>
+                Tarif PPN
+              </FormLabel>
+              <Input
+                id="promo-tax-rate"
+                inputMode="decimal"
+                value={values.taxRate}
+                disabled={disabled}
+                error={Boolean(errors?.taxRate)}
+                placeholder="11"
+                rightIcon={
+                  <span className="text-xs font-medium text-ink-11">%</span>
+                }
+                onChange={(event) =>
+                  onChange(
+                    { taxRate: sanitizeTaxRate(event.target.value) },
+                    "manual",
+                  )
+                }
+              />
+              <FormMessage error={errors?.taxRate} />
+            </FormItem>
+          )}
+        </div>
+
+        <div className="rounded-xl bg-ink-2 p-4 space-y-3">
+          <span className="text-xs font-medium text-ink-12">
+            Pajak Penghasilan (PPh)
+          </span>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormItem>
+              <FormLabel htmlFor="promo-pph-rate">Tarif PPh</FormLabel>
+              <Input
+                id="promo-pph-rate"
+                inputMode="decimal"
+                value={values.pphRate}
+                disabled={disabled}
+                placeholder="2"
+                rightIcon={
+                  <span className="text-xs font-medium text-ink-11">%</span>
+                }
+                onChange={(event) => handlePphRateChange(event.target.value)}
+              />
+            </FormItem>
+
+            <FormItem>
+              <FormLabel htmlFor="promo-pph-amount">Nominal PPh</FormLabel>
+              <Input
+                id="promo-pph-amount"
+                inputMode="numeric"
+                value={values.pphAmount}
+                disabled={disabled}
+                placeholder="0"
+                leftIcon={
+                  <span className="text-xs font-medium text-ink-11">Rp</span>
+                }
+                onChange={(event) => handlePphAmountChange(event.target.value)}
+              />
+            </FormItem>
+          </div>
+        </div>
       </div>
 
       <div className="rounded-xl border border-line bg-panel p-4">
@@ -311,30 +370,39 @@ export function PromoFields({
           <ReceiptText className="h-3.5 w-3.5" />
           Ringkasan nilai
         </div>
-        <dl
-          className={cn(
-            "mt-3 grid gap-3",
-            values.useTax ? "sm:grid-cols-3" : "sm:grid-cols-2",
-          )}
-        >
+        <dl className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
           <div>
             <dt className="text-[11px] text-ink-10">DPP</dt>
-            <dd className="tabular mt-0.5 text-sm text-ink-12">
+            <dd className="tabular mt-0.5 text-sm font-medium text-ink-12">
               {formatRupiah(tax.dpp)}
             </dd>
           </div>
           {values.useTax && (
             <div>
               <dt className="text-[11px] text-ink-10">PPN ({tax.rate}%)</dt>
-              <dd className="tabular mt-0.5 text-sm text-ink-12">
+              <dd className="tabular mt-0.5 text-sm font-medium text-ink-12">
                 {formatRupiah(tax.taxAmount)}
               </dd>
             </div>
           )}
           <div>
+            <dt className="text-[11px] text-ink-10">
+              PPh ({values.pphRate ? `${values.pphRate}%` : "0%"})
+            </dt>
+            <dd className="tabular mt-0.5 text-sm font-medium text-ink-12">
+              {formatRupiah(pphAmountNum)}
+            </dd>
+          </div>
+          <div>
             <dt className="text-[11px] text-ink-10">Bruto</dt>
-            <dd className="tabular mt-0.5 text-sm text-ink-12">
+            <dd className="tabular mt-0.5 text-sm font-medium text-ink-12">
               {formatRupiah(grossAmount)}
+            </dd>
+          </div>
+          <div className="col-span-2 sm:col-span-1">
+            <dt className="text-[11px] text-ink-10">Netto (DPP + PPN - PPh)</dt>
+            <dd className="tabular mt-0.5 text-sm font-semibold text-ink-12">
+              {formatRupiah(netto)}
             </dd>
           </div>
         </dl>

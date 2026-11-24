@@ -28,6 +28,12 @@ export function EditPromoEntryModal({
     entry.periode && entry.periode.length === 7 ? entry.periode : "",
   );
   const [kriteria, setKriteria] = useState(entry.kriteria || "UMUM");
+  const [pphRate, setPphRate] = useState<string>(
+    entry.pph_rate != null ? String(entry.pph_rate) : "2",
+  );
+  const [pphAmount, setPphAmount] = useState<string>(
+    entry.pph_amount != null ? String(entry.pph_amount) : "",
+  );
 
   const [saving, setSaving] = useState(false);
   const [submittingNow, setSubmittingNow] = useState(false);
@@ -44,6 +50,8 @@ export function EditPromoEntryModal({
         entry.periode && entry.periode.length === 7 ? entry.periode : "",
       );
       setKriteria(entry.kriteria || "UMUM");
+      setPphRate(entry.pph_rate != null ? String(entry.pph_rate) : "2");
+      setPphAmount(entry.pph_amount != null ? String(entry.pph_amount) : "");
       setError(null);
     }
   }, [open, entry]);
@@ -60,6 +68,9 @@ export function EditPromoEntryModal({
       setSaving(true);
     }
 
+    const parsedPphRate = pphRate ? parseFloat(pphRate) : null;
+    const parsedPphAmount = pphAmount ? parseFloat(pphAmount) : null;
+
     try {
       await updatePromoEntry(entry.id, {
         nominal,
@@ -69,6 +80,8 @@ export function EditPromoEntryModal({
         tgl_dokumen: tglDokumen || null,
         periode_month: periodeMonth.trim() || null,
         kriteria: kriteria.trim() || "UMUM",
+        pph_rate: parsedPphRate != null && !Number.isNaN(parsedPphRate) ? parsedPphRate : null,
+        pph_amount: parsedPphAmount != null && !Number.isNaN(parsedPphAmount) ? parsedPphAmount : null,
         submit_now: submitNow,
       });
       onSuccess();
@@ -235,6 +248,37 @@ export function EditPromoEntryModal({
               type="month"
               value={periodeMonth}
               onChange={(e) => setPeriodeMonth(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-line bg-panel p-2 text-sm text-ink-12 outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
+            />
+          </div>
+
+          <div>
+            <label className="text-xs font-medium text-ink-11">
+              Tarif PPh (%)
+            </label>
+            <input
+              type="number"
+              min="0"
+              max="100"
+              step="any"
+              value={pphRate}
+              onChange={(e) => setPphRate(e.target.value)}
+              placeholder="2"
+              className="mt-1 w-full rounded-lg border border-line bg-panel p-2 text-sm text-ink-12 outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
+            />
+          </div>
+
+          <div>
+            <label className="text-xs font-medium text-ink-11">
+              Nominal PPh (Rp)
+            </label>
+            <input
+              type="number"
+              min="0"
+              step="any"
+              value={pphAmount}
+              onChange={(e) => setPphAmount(e.target.value)}
+              placeholder="0"
               className="mt-1 w-full rounded-lg border border-line bg-panel p-2 text-sm text-ink-12 outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
             />
           </div>

@@ -32,6 +32,8 @@ export const EMPTY_PROMO_VALUES: PromoFormValues = {
   grossAmount: "",
   useTax: false,
   taxRate: "11",
+  pphRate: "2",
+  pphAmount: "",
   notes: "",
 };
 
@@ -97,6 +99,13 @@ export function computeTax(
     dpp,
     taxAmount: grossAmount - dpp,
   };
+}
+
+export function computePph(dpp: number, rate: number): number {
+  if (!Number.isFinite(dpp) || dpp <= 0 || !Number.isFinite(rate) || rate <= 0) {
+    return 0;
+  }
+  return Math.round(((dpp * rate) / 100) * 100) / 100;
 }
 
 export function getMissingFields(values: PromoFormValues) {
@@ -241,6 +250,8 @@ export function formValuesFromDraft(draft: IntakeDraftPayload): PromoFormValues 
     grossAmount: draft.nominal ? String(draft.nominal) : "",
     useTax: draft.is_ppn_included !== false,
     taxRate: "11",
+    pphRate: draft.pph_rate != null ? String(draft.pph_rate) : "2",
+    pphAmount: draft.pph_amount != null ? String(draft.pph_amount) : "",
     notes: "",
   };
 }
@@ -256,5 +267,7 @@ export function draftFieldsPatch(draft: PromoDraft) {
     no_dokumen: draft.noDokumen.trim() || null,
     nominal: parseNumericInput(draft.grossAmount),
     is_ppn_included: draft.useTax,
+    pph_rate: draft.pphRate ? parseTaxRate(draft.pphRate) : null,
+    pph_amount: draft.pphAmount ? parseNumericInput(draft.pphAmount) : null,
   };
 }

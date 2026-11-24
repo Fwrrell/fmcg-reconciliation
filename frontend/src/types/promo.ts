@@ -34,6 +34,8 @@ export interface PromoFormValues {
   grossAmount: string;
   useTax: boolean;
   taxRate: string;
+  pphRate: string;
+  pphAmount: string;
   notes: string;
 }
 
@@ -48,7 +50,7 @@ export type PromoFormField =
   | "grossAmount";
 
 export type PromoFieldErrors = Partial<
-  Record<PromoFormField | "taxRate", string>
+  Record<PromoFormField | "taxRate" | "pphRate" | "pphAmount", string>
 >;
 
 export interface Provenance {
@@ -69,6 +71,8 @@ export interface IntakeDraftPayload {
   no_dokumen?: string | null;
   nominal?: number | null;
   is_ppn_included?: boolean | null;
+  pph_rate?: number | null;
+  pph_amount?: number | null;
 }
 
 export interface IntakeJobItem {

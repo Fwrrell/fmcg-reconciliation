@@ -84,6 +84,15 @@ export async function submitAllIntake(jobId: string): Promise<{
   return response.data;
 }
 
+export async function saveIntakeDrafts(jobId: string): Promise<{
+  created: number;
+  updated: number;
+  skipped: number;
+}> {
+  const response = await api.post(`/promo/intake/jobs/${jobId}/drafts`);
+  return response.data;
+}
+
 export async function getIntakeItem(
   itemId: string,
 ): Promise<IntakeItemDetail> {
@@ -121,6 +130,8 @@ export interface ManualEntryPayload {
   kriteria?: string | null;
   is_ppn_included?: boolean;
   tgl_dokumen?: string | null;
+  pph_rate?: number | null;
+  pph_amount?: number | null;
   submit_now?: boolean;
 }
 
@@ -156,6 +167,8 @@ export interface PromoEntryRow {
   created_at: string;
   created_by: string | null;
   reject_reason: string | null;
+  pph_rate?: number | null;
+  pph_amount?: number | null;
 }
 
 export interface PromoEntryList {
@@ -270,6 +283,8 @@ export async function updatePromoEntry(
     periode_month?: string | null;
     is_ppn_included?: boolean;
     kriteria?: string | null;
+    pph_rate?: number | null;
+    pph_amount?: number | null;
     submit_now?: boolean;
   },
 ): Promise<{ id: string; status: string }> {
@@ -457,5 +472,21 @@ export async function cancelImportBatch(
   batchId: string,
 ): Promise<{ batch_id: string; status: string }> {
   const response = await api.post(`/imports/${batchId}/cancel`);
+  return response.data.data;
+}
+
+export async function uploadExcelImport(
+  file: File,
+  divisionId: string,
+  jenisPromo?: string,
+): Promise<{ batch_id: string; file_type: string; filename: string; total_rows: number }> {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("division_id", divisionId);
+  form.append("file_type", "FCID_MONITORING");
+  if (jenisPromo) {
+    form.append("jenis_promo", jenisPromo);
+  }
+  const response = await api.post("/imports", form);
   return response.data.data;
 }

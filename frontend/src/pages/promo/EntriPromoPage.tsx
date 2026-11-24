@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { Download, Plus, RefreshCw, Search } from "lucide-react";
 import { PageHeader } from "@/components/common/PageHeader";
 import { StatusBadge } from "@/components/common/StatusBadge";
@@ -27,18 +27,21 @@ const STATUS_FILTERS = [
   { value: "REJECTED", label: "Ditolak" },
 ];
 
-function formatDate(value: string | null) {
+function formatDateTime(value: string | null) {
   if (!value) return "-";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleDateString("id-ID", {
+  return date.toLocaleString("id-ID", {
     day: "2-digit",
     month: "short",
     year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
   });
 }
 
 export default function EntriPromoPage() {
+  const navigate = useNavigate();
   const divisionId = useAuthStore((state) => state.activeDivisionId) ?? "";
   const divisions = useAuthStore((state) => state.divisions);
   const openEntriPromoModal = usePromoStore((state) => state.openEntriPromoModal);
@@ -113,14 +116,14 @@ export default function EntriPromoPage() {
     () => [
       {
         key: "created_at",
-        header: "Tanggal",
-        accessor: (r) => r.tgl_dokumen ?? r.created_at,
+        header: "Tanggal Input",
+        accessor: (r) => r.created_at,
         cell: (r) => (
           <span className="whitespace-nowrap text-neutral-500">
-            {formatDate(r.tgl_dokumen ?? r.created_at)}
+            {formatDateTime(r.created_at)}
           </span>
         ),
-        width: "105px",
+        width: "140px",
       },
       {
         key: "kode_promo",
@@ -128,13 +131,12 @@ export default function EntriPromoPage() {
         accessor: (r) => r.kode_promo,
         primary: true,
         cell: (r) => (
-          <Link
-            to={`/promo/entri/${r.id}`}
-            state={{ row: r }}
-            className="whitespace-nowrap font-medium text-neutral-900 underline-offset-4 hover:underline dark:text-neutral-100"
+          <span
+            className="block truncate font-medium text-neutral-900 dark:text-neutral-100"
+            title={r.kode_promo}
           >
             {r.kode_promo}
-          </Link>
+          </span>
         ),
         width: "130px",
       },
@@ -302,6 +304,7 @@ export default function EntriPromoPage() {
               searchable={false}
               pageSize={Infinity}
               minWidth="1050px"
+              onRowClick={(row) => navigate(`/promo/entri/${row.id}`, { state: { row } })}
               emptyState={
                 <div className="py-12 text-center">
                   <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">

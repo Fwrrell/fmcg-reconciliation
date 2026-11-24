@@ -163,9 +163,15 @@ export default function EntriDetailPage() {
     { label: "Kriteria", value: entry.kriteria || "UMUM" },
     { label: "Dibuat Oleh", value: entry.created_by || "–" },
     {
-      label: "Waktu Dibuat",
+      label: "Tanggal Input",
       value: entry.created_at ? new Date(entry.created_at).toLocaleString("id-ID") : "–",
     },
+    ...(entry.pph_rate != null
+      ? [{ label: "PPH Rate", value: `${entry.pph_rate}%` }]
+      : []),
+    ...(entry.pph_amount != null
+      ? [{ label: "PPH", value: `Rp ${entry.pph_amount.toLocaleString("id-ID")}` }]
+      : []),
   ];
 
   return (
@@ -208,11 +214,18 @@ export default function EntriDetailPage() {
               Rp {entry.nominal.toLocaleString("id-ID")}
             </span>
           </div>
-          {entry.submitted_at && (
-            <span className="text-xs text-ink-10">
-              Diajukan: {new Date(entry.submitted_at).toLocaleString("id-ID")}
-            </span>
-          )}
+          <div className="flex flex-wrap items-center gap-4 text-xs text-ink-10">
+            {entry.created_at && (
+              <span>
+                Tanggal Input: {new Date(entry.created_at).toLocaleString("id-ID")}
+              </span>
+            )}
+            {entry.submitted_at && (
+              <span>
+                Diajukan: {new Date(entry.submitted_at).toLocaleString("id-ID")}
+              </span>
+            )}
+          </div>
         </div>
 
         {entry.reject_reason && (

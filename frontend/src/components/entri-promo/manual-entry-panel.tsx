@@ -86,6 +86,8 @@ export function ManualEntryPanel({ divisionId, onSaved }: ManualEntryPanelProps)
         no_dokumen: values.noDokumen.trim() || null,
         kriteria: values.criteria.trim() || null,
         is_ppn_included: values.useTax,
+        pph_rate: values.pphRate ? parseTaxRate(values.pphRate) : null,
+        pph_amount: values.pphAmount ? parseNumericInput(values.pphAmount) : null,
         submit_now: submitNow,
       });
 

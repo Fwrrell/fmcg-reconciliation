@@ -51,6 +51,8 @@ export interface DataTableColumn<T> {
   mobileLabel?: string;
   /** On mobile cards, give this cell the whole row width (great for sparklines) */
   fullWidthOnMobile?: boolean;
+  /** Allow multi-line cell content instead of single-line truncate */
+  multiline?: boolean;
 }
 
 export type SortState = { key: string; dir: "asc" | "desc" } | null;
@@ -694,20 +696,29 @@ export function DataTable<T extends { id: Id }>({
             <Checkbox checked={isSel} onToggle={(e) => toggleRow(row.id, index, e)} label={`Select ${label}`} />
           </div>
         )}
-        {cols.map((c) => (
-          <div
-            key={c.key}
-            role="cell"
-            className={cx(
-              "flex min-w-0 items-center px-3 text-[13.5px]",
-              rowPad,
-              alignClass[c.align ?? "left"],
-              c === primary ? "font-medium text-neutral-900 dark:text-neutral-100" : "text-neutral-700 dark:text-neutral-300",
-            )}
-          >
-            <div className="min-w-0 max-w-full">{renderCell(row, c)}</div>
-          </div>
-        ))}
+        {cols.map((c) => {
+          const rawVal = read(row, c);
+          const titleText = typeof rawVal === "string" ? rawVal : undefined;
+          return (
+            <div
+              key={c.key}
+              role="cell"
+              className={cx(
+                "flex min-w-0 items-center px-3 text-[13.5px]",
+                rowPad,
+                alignClass[c.align ?? "left"],
+                c === primary ? "font-medium text-neutral-900 dark:text-neutral-100" : "text-neutral-700 dark:text-neutral-300",
+              )}
+            >
+              <div
+                title={titleText}
+                className={c.multiline ? "min-w-0 max-w-full" : "min-w-0 max-w-full truncate"}
+              >
+                {renderCell(row, c)}
+              </div>
+            </div>
+          );
+        })}
       </motion.div>
     );
   });
