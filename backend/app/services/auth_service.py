@@ -108,12 +108,17 @@ def authenticate_user(
         )
         raise AuthError("AUTH_INVALID_CREDENTIALS", GENERIC_LOGIN_ERROR, 401)
 
+    _unlock_if_expired(user)
+
+    if user.status == "SUSPENDED":
+        record_auth_event("LOGIN_SUSPENDED", "FAILURE", ip, user_agent, user_id=user.id)
+        raise AuthError("AUTH_ACCOUNT_SUSPENDED", "Akun Anda telah ditangguhkan (SUSPENDED). Hubungi administrator.", 403)
+
     if not verify_password(user.password_hash, password):
         record_ip_login_attempt(ip, "FAILURE")
         _register_failed_attempt(user, ip, user_agent)
         raise AuthError("AUTH_INVALID_CREDENTIALS", GENERIC_LOGIN_ERROR, 401)
 
-    _unlock_if_expired(user)
     _ensure_account_can_login(user, ip, user_agent)
 
     record_ip_login_attempt(ip, "SUCCESS")
@@ -126,6 +131,9 @@ def authenticate_user(
 
 
 def _register_failed_attempt(user: AppUser, ip: str, user_agent: str) -> None:
+    if user.status != "ACTIVE":
+        return
+
     user.failed_login_count += 1
 
     if user.failed_login_count >= MAX_FAILED_ATTEMPTS:
