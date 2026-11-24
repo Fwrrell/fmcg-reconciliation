@@ -5,6 +5,9 @@ import {
   AlertCircle,
   ArrowLeft,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
   FileCheck2,
   Loader2,
   Send,
@@ -28,6 +31,8 @@ export default function ImportReviewPage() {
   const [activeTab, setActiveTab] = useState<
     "ALL" | "VALID" | "WARNING" | "ERROR" | "IGNORED"
   >("ALL");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [posting, setPosting] = useState(false);
@@ -46,14 +51,22 @@ export default function ImportReviewPage() {
   });
 
   const {
-    data: rows = [],
+    data: rowsResponse,
     isLoading: loadingRows,
     refetch: refetchRows,
-  } = useQuery<ImportRowItem[]>({
-    queryKey: ["import-batch-rows", batchId],
+  } = useQuery({
+    queryKey: ["import-batch-rows", batchId, page, pageSize],
     enabled: Boolean(batchId),
-    queryFn: () => listImportBatchRows(batchId!).then((res) => res.data),
+    queryFn: () => listImportBatchRows(batchId!, page, pageSize),
   });
+
+  const rows = rowsResponse?.data ?? [];
+  const meta = rowsResponse?.meta ?? {
+    page: 1,
+    size: pageSize,
+    total: batch?.total_rows ?? 0,
+    total_pages: 1,
+  };
 
   const handleToggleIgnore = async (row: ImportRowItem) => {
     if (!batchId) return;
@@ -142,9 +155,21 @@ export default function ImportReviewPage() {
 
   const isStaged = batch.status === "STAGED";
   const isPosted = batch.status === "POSTED";
-  const profileName = (batch as any).file_type || (batch as any).source_profile || "Dokumen";
+  const createdPromos = (batch.summary as any)?.created_promos ?? 0;
+  const createdEntries = (batch.summary as any)?.created_entries ?? 0;
+  const isZeroPosted = isPosted && createdPromos === 0 && createdEntries === 0;
+  const canEditRows = isStaged || isZeroPosted;
 
-  // Filter rows by tab
+  const profileName =
+    batch.file_type === "FCID_MONITORING" || batch.file_type === "PROMO_FCID"
+      ? "Monitoring FCID"
+      : batch.file_type === "VERMIS_GT" || batch.file_type === "PROMO_VERMIS"
+      ? "Vermis GT"
+      : batch.file_type === "RETUR_DIGITAL" || batch.file_type === "NOTA_RETUR"
+      ? "Nota Retur / Removal"
+      : batch.file_type || (batch as any).source_profile || "Dokumen";
+
+  // Filter rows by tab (on the currently loaded page)
   const filteredRows = rows.filter((r) => {
     if (activeTab === "ALL") return true;
     if (activeTab === "IGNORED") return r.is_ignored;
@@ -152,9 +177,10 @@ export default function ImportReviewPage() {
     return r.validation_status === activeTab;
   });
 
-  const countValid = rows.filter((r) => !r.is_ignored && r.validation_status === "VALID").length;
-  const countWarning = rows.filter((r) => !r.is_ignored && r.validation_status === "WARNING").length;
-  const countInvalid = rows.filter((r) => !r.is_ignored && (r.validation_status === "ERROR" || (r.validation_status as string) === "INVALID")).length;
+  const totalRows = batch.total_rows ?? 0;
+  const countValid = batch.valid_rows ?? 0;
+  const countWarning = batch.warning_rows ?? 0;
+  const countInvalid = batch.error_rows ?? 0;
   const countIgnored = rows.filter((r) => r.is_ignored).length;
 
   return (
@@ -193,6 +219,17 @@ export default function ImportReviewPage() {
                 </Button>
               </>
             )}
+            {isZeroPosted && (
+              <Button
+                type="button"
+                variant="default"
+                onClick={() => setConfirmPostOpen(true)}
+                disabled={posting}
+              >
+                <FileCheck2 className="mr-1.5 size-4" />
+                Posting Ulang (Batch Belum Masuk)
+              </Button>
+            )}
           </div>
         }
       />
@@ -205,9 +242,39 @@ export default function ImportReviewPage() {
       )}
 
       {actionSuccess && (
-        <div className="flex items-center gap-2 rounded-lg border border-[var(--status-approved-border)] bg-[var(--status-approved-tint)] p-3 text-xs text-[var(--status-approved-text)]">
-          <CheckCircle2 className="size-4 shrink-0" />
-          <span>{actionSuccess}</span>
+        <div className="flex flex-col gap-3 rounded-lg border border-[var(--status-approved-border)] bg-[var(--status-approved-tint)] p-4 text-xs text-[var(--status-approved-text)] sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="size-4 shrink-0" />
+            <span>{actionSuccess}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            {(batch.file_type === "PROMO_FCID" || batch.file_type === "PROMO_BP" || batch.file_type === "FCID_MONITORING") && (
+              <Link
+                to="/promo/master"
+                className="inline-flex h-7 items-center gap-1 rounded bg-[var(--status-approved-text)] px-3 text-xs font-semibold text-white shadow-xs hover:opacity-90"
+              >
+                <ExternalLink className="size-3.5" />
+                Buka Master Promo
+              </Link>
+            )}
+            {(batch.file_type === "PROMO_VERMIS" || batch.file_type === "VERMIS_GT" || batch.file_type === "NOTA_RETUR" || batch.file_type === "RETUR_DIGITAL") && (
+              <>
+                <Link
+                  to="/promo/entri"
+                  className="inline-flex h-7 items-center gap-1 rounded bg-[var(--status-approved-text)] px-3 text-xs font-semibold text-white shadow-xs hover:opacity-90"
+                >
+                  <ExternalLink className="size-3.5" />
+                  Buka Entri Promo
+                </Link>
+                <Link
+                  to="/promo/master"
+                  className="inline-flex h-7 items-center gap-1 rounded border border-[var(--status-approved-border)] bg-panel px-3 text-xs font-semibold text-[var(--status-approved-text)] hover:bg-panel/80"
+                >
+                  Buka Master Promo
+                </Link>
+              </>
+            )}
+          </div>
         </div>
       )}
 
@@ -216,7 +283,7 @@ export default function ImportReviewPage() {
         <div className="rounded-xl border border-line bg-panel p-4">
           <span className="text-xs text-ink-10">Total Baris</span>
           <p className="mt-1 text-2xl font-semibold tabular text-ink-12">
-            {batch.total_rows}
+            {totalRows}
           </p>
         </div>
         <div className="rounded-xl border border-[var(--status-approved-border)]/50 bg-[var(--status-approved-tint)]/30 p-4">
@@ -246,10 +313,63 @@ export default function ImportReviewPage() {
       </div>
 
       {isPosted && (
-        <div className="rounded-xl border border-[var(--status-approved-border)] bg-[var(--status-approved-tint)] p-4 text-xs text-[var(--status-approved-text)]">
-          <span className="font-semibold">Batch Telah Diposting: </span>
-          Semua entri valid dalam batch ini telah resmi tersimpan dalam database promo & klaim.
-        </div>
+        isZeroPosted ? (
+          <div className="flex flex-col gap-3 rounded-xl border border-amber-300/60 bg-amber-500/10 p-4 text-xs text-amber-700 dark:text-amber-400 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="size-4 shrink-0 text-amber-500" />
+              <div>
+                <span className="font-semibold">Perhatian (Batch Belum Masuk): </span>
+                Batch ini berstatus POSTED namun belum ada master promo maupun entri promo yang tersimpan (0 master promo, 0 entri). Klik tombol di kanan untuk memposting ulang ke database.
+              </div>
+            </div>
+            <Button
+              type="button"
+              variant="default"
+              size="sm"
+              onClick={() => setConfirmPostOpen(true)}
+              disabled={posting}
+              className="shrink-0"
+            >
+              <FileCheck2 className="mr-1.5 size-3.5" />
+              Posting Ulang (Batch Belum Masuk)
+            </Button>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-3 rounded-xl border border-[var(--status-approved-border)] bg-[var(--status-approved-tint)] p-4 text-xs text-[var(--status-approved-text)] sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <span className="font-semibold">Batch Telah Diposting: </span>
+              Semua entri valid dalam batch ini telah resmi tersimpan dalam database promo & klaim ({createdPromos} master promo, {createdEntries} entri).
+            </div>
+            <div className="flex items-center gap-2">
+              {(batch.file_type === "PROMO_FCID" || batch.file_type === "PROMO_BP" || batch.file_type === "FCID_MONITORING") && (
+                <Link
+                  to="/promo/master"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--status-approved-text)] px-3 text-xs font-semibold text-white shadow-xs hover:opacity-90"
+                >
+                  <ExternalLink className="size-3.5" />
+                  Lihat di Master Promo
+                </Link>
+              )}
+              {(batch.file_type === "PROMO_VERMIS" || batch.file_type === "VERMIS_GT" || batch.file_type === "NOTA_RETUR" || batch.file_type === "RETUR_DIGITAL") && (
+                <>
+                  <Link
+                    to="/promo/entri"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--status-approved-text)] px-3 text-xs font-semibold text-white shadow-xs hover:opacity-90"
+                  >
+                    <ExternalLink className="size-3.5" />
+                    Lihat di Entri Promo
+                  </Link>
+                  <Link
+                    to="/promo/master"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--status-approved-border)] bg-panel px-3 text-xs font-semibold text-[var(--status-approved-text)] hover:bg-panel/80"
+                  >
+                    Lihat di Master Promo
+                  </Link>
+                </>
+              )}
+            </div>
+          </div>
+        )
       )}
 
       {/* Tabs */}
@@ -263,7 +383,7 @@ export default function ImportReviewPage() {
               : "text-ink-10 hover:text-ink-12"
           }`}
         >
-          Semua ({rows.length})
+          Semua ({totalRows})
         </button>
         <button
           type="button"
@@ -333,7 +453,7 @@ export default function ImportReviewPage() {
                 <th className="px-3 py-2.5">No. Dokumen</th>
                 <th className="px-3 py-2.5 text-right">Nominal / Budget</th>
                 <th className="px-3 py-2.5">Catatan / Validasi</th>
-                {isStaged && <th className="px-3 py-2.5 text-right w-24">Aksi</th>}
+                {canEditRows && <th className="px-3 py-2.5 text-right w-24">Aksi</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
@@ -407,7 +527,7 @@ export default function ImportReviewPage() {
                         </span>
                       )}
                     </td>
-                    {isStaged && (
+                    {canEditRows && (
                       <td className="px-3 py-2.5 text-right">
                         <Button
                           type="button"
@@ -426,6 +546,67 @@ export default function ImportReviewPage() {
               })}
             </tbody>
           </table>
+
+          {/* Pagination Toolbar */}
+          <div className="flex flex-col gap-3 border-t border-line bg-ink-1/40 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="text-xs text-ink-10">
+              Menampilkan{" "}
+              <span className="font-semibold text-ink-12">
+                {totalRows === 0 ? 0 : (page - 1) * pageSize + 1}
+              </span>{" "}
+              sampai{" "}
+              <span className="font-semibold text-ink-12">
+                {Math.min(page * pageSize, totalRows)}
+              </span>{" "}
+              dari{" "}
+              <span className="font-semibold text-ink-12">{totalRows}</span> baris
+            </div>
+
+            <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 text-xs text-ink-10 mr-2">
+                <span>Baris per halaman:</span>
+                <select
+                  value={pageSize}
+                  onChange={(e) => {
+                    setPageSize(Number(e.target.value));
+                    setPage(1);
+                  }}
+                  className="h-7 rounded border border-line bg-panel px-1.5 text-xs text-ink-12 focus:outline-hidden"
+                >
+                  <option value={25}>25</option>
+                  <option value={50}>50</option>
+                  <option value={100}>100</option>
+                  <option value={200}>200</option>
+                </select>
+              </div>
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="h-7 px-2 text-xs"
+              >
+                <ChevronLeft className="size-3.5 mr-1" />
+                Sebelumnya
+              </Button>
+              <span className="px-2 text-xs text-ink-11 font-mono">
+                {page} / {meta.total_pages || 1}
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={page >= (meta.total_pages || 1)}
+                onClick={() => setPage((p) => Math.min(meta.total_pages || 1, p + 1))}
+                className="h-7 px-2 text-xs"
+              >
+                Berikutnya
+                <ChevronRight className="size-3.5 ml-1" />
+              </Button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -435,8 +616,12 @@ export default function ImportReviewPage() {
         onClose={() => {
           if (!posting) setConfirmPostOpen(false);
         }}
-        title="Konfirmasi Posting ke Database"
-        description="Semua baris berstatus VALID akan diposting secara atomik ke database promo & klaim."
+        title={isZeroPosted ? "Konfirmasi Posting Ulang ke Database" : "Konfirmasi Posting ke Database"}
+        description={
+          isZeroPosted
+            ? "Batch ini sebelumnya belum tersimpan ke promo. Menjalankan posting ulang sekarang."
+            : "Semua baris berstatus VALID akan diposting secara atomik ke database promo & klaim."
+        }
         size="md"
         footer={
           <div className="flex w-full items-center justify-between">
@@ -462,7 +647,7 @@ export default function ImportReviewPage() {
               ) : (
                 <>
                   <Send className="mr-1.5 size-4" />
-                  Ya, Posting Sekarang
+                  {isZeroPosted ? "Ya, Posting Ulang Sekarang" : "Ya, Posting Sekarang"}
                 </>
               )}
             </Button>
@@ -494,7 +679,12 @@ export default function ImportReviewPage() {
             )}
           </div>
           <p className="text-ink-10">
-            Setelah diposting, status batch akan menjadi <strong>POSTED</strong> dan baris data akan tampil di halaman Monitoring Promo.
+            Setelah diposting, status batch akan menjadi <strong>POSTED</strong> dan data akan tersimpan di{" "}
+            <strong>
+              {batch.file_type === "PROMO_FCID" || batch.file_type === "PROMO_BP" || batch.file_type === "FCID_MONITORING"
+                ? "Master Promo (/promo/master)"
+                : "Entri Promo (/promo/entri) & Master Promo"}
+            </strong>.
           </p>
         </div>
       </SettleModal>

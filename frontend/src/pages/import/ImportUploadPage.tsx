@@ -22,25 +22,29 @@ import {
 
 const IMPORT_PROFILES = [
   {
-    id: "VERMIS_GT",
-    name: "Vermis GT Kino (ZIP)",
-    kategori: "CASH",
-    ext: ".zip",
-    icon: Archive,
-    description:
-      "Arsip ZIP berisi rekap Excel klaim promosi (EXL*.xlsx) dan berkas pendukung BP*.pdf.",
-    accept: ".zip,application/zip,application/x-zip-compressed",
-  },
-  {
     id: "FCID_MONITORING",
     name: "Monitoring FCID (Excel)",
     kategori: "ON INVOICE",
     ext: ".xlsx",
     icon: FileSpreadsheet,
+    targetLabel: "Master Promo",
     description:
       "Rekap program ON INVOICE FCID untuk pendaftaran otomatis Master Promo & alokasi Budget.",
     accept:
       ".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    disabled: false,
+  },
+  {
+    id: "VERMIS_GT",
+    name: "Vermis GT Kino (ZIP)",
+    kategori: "CASH",
+    ext: ".zip",
+    icon: Archive,
+    targetLabel: "Master Promo & Entri Promo",
+    description:
+      "Arsip ZIP berisi rekap Excel klaim promosi (EXL*.xlsx). (Tahap pengembangan / Segera hadir)",
+    accept: ".zip,application/zip,application/x-zip-compressed",
+    disabled: true,
   },
   {
     id: "RETUR_DIGITAL",
@@ -48,9 +52,11 @@ const IMPORT_PROFILES = [
     kategori: "RETUR / REMOVAL",
     ext: ".pdf",
     icon: FileText,
+    targetLabel: "Master Promo & Entri Promo",
     description:
-      "File PDF Nota Retur digital atau bukti sewa rak/display untuk pencatatan ke bucket bulanan.",
+      "File PDF Nota Retur digital atau bukti sewa rak/display. (Tahap pengembangan / Segera hadir)",
     accept: ".pdf,application/pdf",
+    disabled: true,
   },
 ];
 
@@ -58,7 +64,7 @@ export default function ImportUploadPage() {
   const navigate = useNavigate();
   const divisionId = useAuthStore((state) => state.activeDivisionId) ?? "";
 
-  const [selectedProfile, setSelectedProfile] = useState("VERMIS_GT");
+  const [selectedProfile, setSelectedProfile] = useState("FCID_MONITORING");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -147,18 +153,22 @@ export default function ImportUploadPage() {
           {IMPORT_PROFILES.map((prof) => {
             const Icon = prof.icon;
             const isSelected = selectedProfile === prof.id;
+            const isDisabled = Boolean(prof.disabled);
             return (
               <div
                 key={prof.id}
                 onClick={() => {
+                  if (isDisabled) return;
                   setSelectedProfile(prof.id);
                   setSelectedFile(null);
                   setUploadError(null);
                 }}
-                className={`relative flex cursor-pointer flex-col justify-between rounded-xl border p-4 transition-all ${
-                  isSelected
-                    ? "border-primary bg-primary/5 shadow-xs"
-                    : "border-line bg-ink-2/30 hover:border-line-hover hover:bg-ink-2/60"
+                className={`relative flex flex-col justify-between rounded-xl border p-4 transition-all ${
+                  isDisabled
+                    ? "cursor-not-allowed opacity-50 border-line bg-ink-2/10"
+                    : isSelected
+                    ? "cursor-pointer border-primary bg-primary/5 shadow-xs"
+                    : "cursor-pointer border-line bg-ink-2/30 hover:border-line-hover hover:bg-ink-2/60"
                 }`}
               >
                 <div>
@@ -183,8 +193,11 @@ export default function ImportUploadPage() {
                     {prof.description}
                   </p>
                 </div>
-                <div className="mt-3 pt-2 text-[11px] font-medium text-ink-9">
-                  Ekstensi: {prof.ext}
+                <div className="mt-3 flex items-center justify-between border-t border-line/60 pt-2 text-[11px] font-medium text-ink-9">
+                  <span>Ekstensi: {prof.ext}</span>
+                  <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                    Tujuan: {prof.targetLabel}
+                  </span>
                 </div>
               </div>
             );
@@ -338,9 +351,9 @@ export default function ImportUploadPage() {
                         variant="ghost"
                         size="sm"
                         onClick={() => navigate(`/import/${b.id}`)}
-                        className="h-7 text-xs text-primary hover:text-primary"
+                        className="h-7 text-xs text-primary hover:text-primary font-medium"
                       >
-                        Tinjau
+                        {b.status === "STAGED" ? "Tinjau & Posting" : "Detail"}
                       </Button>
                     </td>
                   </tr>

@@ -5,8 +5,9 @@ import { can, canPlatform, roleFor, type Action } from "@/lib/permissions";
 export function RequireDivision() {
   const divisions = useAuthStore((state) => state.divisions);
   const activeDivisionId = useAuthStore((state) => state.activeDivisionId);
+  const isAdmin = useAuthStore((state) => state.isAdmin);
 
-  if (!activeDivisionId) {
+  if (!activeDivisionId && !isAdmin) {
     return <Navigate to={divisions.length > 0 ? "/pilih-divisi" : "/403"} replace />;
   }
 

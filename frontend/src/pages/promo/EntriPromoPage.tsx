@@ -120,7 +120,7 @@ export default function EntriPromoPage() {
             {formatDate(r.tgl_dokumen ?? r.created_at)}
           </span>
         ),
-        width: "110px",
+        width: "105px",
       },
       {
         key: "kode_promo",
@@ -136,7 +136,7 @@ export default function EntriPromoPage() {
             {r.kode_promo}
           </Link>
         ),
-        width: "140px",
+        width: "130px",
       },
       {
         key: "nama_promo",
@@ -150,7 +150,7 @@ export default function EntriPromoPage() {
             {r.nama_promo}
           </span>
         ),
-        width: "minmax(220px, 1.8fr)",
+        width: "minmax(180px, 1.5fr)",
       },
       {
         key: "jenis_promo",
@@ -161,7 +161,7 @@ export default function EntriPromoPage() {
             {r.jenis_promo.toLowerCase().replaceAll("_", " ")}
           </span>
         ),
-        width: "125px",
+        width: "110px",
       },
       {
         key: "periode",
@@ -172,7 +172,7 @@ export default function EntriPromoPage() {
             {r.periode ?? "–"}
           </span>
         ),
-        width: "110px",
+        width: "100px",
       },
       {
         key: "outlet_name",
@@ -186,7 +186,7 @@ export default function EntriPromoPage() {
             {r.outlet_name ?? "–"}
           </span>
         ),
-        width: "150px",
+        width: "140px",
       },
       {
         key: "nominal",
@@ -198,7 +198,7 @@ export default function EntriPromoPage() {
             {formatRupiah(r.nominal)}
           </span>
         ),
-        width: "140px",
+        width: "130px",
       },
       {
         key: "status",
@@ -209,7 +209,7 @@ export default function EntriPromoPage() {
             <StatusBadge status={r.status} />
           </span>
         ),
-        width: "130px",
+        width: "115px",
       },
     ],
     []

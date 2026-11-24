@@ -43,6 +43,7 @@ function formatDate(value: string | null) {
 export default function MonitoringPage() {
   const divisionId = useAuthStore((state) => state.activeDivisionId) ?? "";
   const divisions = useAuthStore((state) => state.divisions);
+  const isAdmin = useAuthStore((state) => state.isAdmin);
 
   const [status, setStatus] = useState("");
   const [search, setSearch] = useState("");
@@ -58,7 +59,10 @@ export default function MonitoringPage() {
   const activeDivision = divisions.find((division) => division.id === divisionId);
   const canApprove =
     activeDivision?.role === "APPROVER" ||
-    activeDivision?.role === "DIVISION_ADMIN";
+    activeDivision?.role === "DIVISION_ADMIN" ||
+    activeDivision?.role === "ADMIN" ||
+    activeDivision?.role === "SUPERADMIN" ||
+    Boolean(isAdmin);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {

@@ -347,6 +347,9 @@ export interface ImportBatchItem {
   filename: string;
   status: string;
   total_rows: number;
+  valid_rows?: number;
+  warning_rows?: number;
+  error_rows?: number;
   created_at: string;
   posted_at: string | null;
   summary: Record<string, unknown> | null;
@@ -426,6 +429,7 @@ export async function listImportBatchRows(
 ): Promise<{
   data: ImportRowItem[];
   meta: { page: number; size: number; total: number; total_pages: number };
+  counts?: { total: number; valid: number; warning: number; error: number };
 }> {
   const response = await api.get(`/imports/${batchId}/rows`, {
     params: { page, size },

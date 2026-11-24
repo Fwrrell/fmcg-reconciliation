@@ -108,7 +108,7 @@ export function EditUserModal({
         status,
         is_admin: isAdmin,
         divisions: isAdmin
-          ? []
+          ? (assignments.length > 0 ? assignments.map((a) => ({ division_id: a.division_id, role: a.role })) : undefined)
           : assignments.map((a) => ({ division_id: a.division_id, role: a.role })),
       });
 
