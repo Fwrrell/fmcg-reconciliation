@@ -157,12 +157,16 @@ class PromoService:
         promo = PromoService.get_or_create_promo(promo_data, user_id)
 
         pph_rate = draft.get("pph_rate")
+        if pph_rate is None or pph_rate == "":
+            pph_rate = 2.0
         pph_amount = draft.get("pph_amount")
+        if pph_amount == "":
+            pph_amount = None
 
-        # Compute pph_amount from rate when only rate is provided
+        # Compute pph_amount when rate is available but amount is not
         if pph_rate is not None and pph_amount is None:
             is_ppn = draft.get("is_ppn_included", True)
-            ppn_rate = float(draft.get("ppn_rate", 11.0))
+            ppn_rate = float(draft.get("ppn_rate", 11.0) or 11.0)
             pph_amount = _compute_pph(float(nominal), bool(is_ppn), ppn_rate, float(pph_rate))
 
         entri = PromoEntri(

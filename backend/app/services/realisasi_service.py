@@ -535,7 +535,7 @@ class RealisasiService:
         r = db.session.get(Realisasi, realisasi_id)
         if not r:
             raise ValueError("Realisasi tidak ditemukan.")
-        if r.status not in ("DRAFT", "REJECTED"):
+        if r.status != "DRAFT":
             raise ValueError(f"Realisasi berstatus {r.status} tidak dapat diubah.")
         if r.is_locked:
             raise ValueError("Data ini terkunci dan tidak dapat diubah.")
