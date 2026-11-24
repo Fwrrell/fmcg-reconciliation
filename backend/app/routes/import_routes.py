@@ -59,6 +59,8 @@ def upload_and_stage():
     if not forced_type:
         forced_type = "FCID_MONITORING"
 
+    forced_jenis_promo = request.form.get("jenis_promo")
+
     file_bytes = file.read()
     if len(file_bytes) == 0:
         raise BadRequest("File yang diunggah kosong.")
@@ -79,6 +81,7 @@ def upload_and_stage():
             filename=file.filename,
             file_bytes=file_bytes,
             forced_file_type=forced_type,
+            forced_jenis_promo=forced_jenis_promo,
         )
     except Exception as e:
         logger.exception("Gagal mem-parse file impor: %s", str(e))

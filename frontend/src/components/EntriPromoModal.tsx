@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Files, PenLine, ScanLine } from "lucide-react";
+import { Files, FileSpreadsheet, PenLine, ScanLine } from "lucide-react";
 import { SettleModal } from "./ui/settle-modal";
 import { AnimatedTabs } from "./ui/animated-tabs";
 import { ScanSinglePanel } from "./entri-promo/scan-single-panel";
 import { ScanBulkPanel } from "./entri-promo/scan-bulk-panel";
+import { ExcelImportPanel } from "./entri-promo/excel-import-panel";
 import { ManualEntryPanel } from "./entri-promo/manual-entry-panel";
 import { useAuthStore } from "@/store/useAuthStore";
 import { usePromoStore } from "@/store/usePromoStore";
@@ -22,6 +23,7 @@ import {
   getIntakeJob,
   patchIntakeItem,
   runIntakeJob,
+  saveIntakeDrafts,
   submitAllIntake,
   uploadPromoDocuments,
 } from "@/services/promo";
@@ -36,7 +38,7 @@ import type {
   PromoSource,
 } from "@/types/promo";
 
-type PromoMethod = "scan" | "bulk" | "manual";
+type PromoMethod = "scan" | "bulk" | "excel" | "manual";
 
 const FORM_FIELDS: PromoFormField[] = [
   "promoCode",
@@ -72,6 +74,7 @@ export default function EntriPromoModal() {
   const pendingFilesRef = useRef<UploadFileItem[]>([]);
   const flushTimerRef = useRef<number | null>(null);
   const previewCacheRef = useRef(new Map<string, string>());
+  const autoDraftedJobsRef = useRef<Set<string>>(new Set());
 
   const toDraft = (item: IntakeJobItem): PromoDraft => {
     const file = filesRef.current[item.seq - 1];
@@ -147,6 +150,26 @@ export default function EntriPromoModal() {
 
         setJob(data);
         applyJob(data);
+
+        if (data.status === "COMPLETED") {
+          if (!autoDraftedJobsRef.current.has(jobId)) {
+            autoDraftedJobsRef.current.add(jobId);
+            try {
+              const res = await saveIntakeDrafts(jobId);
+              if (!cancelled) {
+                const totalCreated = (res.created ?? 0) + (res.updated ?? 0);
+                if (totalCreated > 0) {
+                  setNotice({
+                    tone: "success",
+                    message: `${totalCreated} entri disimpan sebagai draf.`,
+                  });
+                }
+              }
+            } catch {
+              // Ignore background auto-draft error so job viewing is uninterrupted
+            }
+          }
+        }
 
         if (data.status !== "COMPLETED" && data.status !== "CANCELLED") {
           timer = window.setTimeout(tick, 2500);
@@ -459,6 +482,7 @@ export default function EntriPromoModal() {
     });
 
     previewCacheRef.current.clear();
+    autoDraftedJobsRef.current.clear();
     pendingFilesRef.current = [];
     filesRef.current = [];
     setJobId(null);
@@ -500,7 +524,7 @@ export default function EntriPromoModal() {
   const tabs = [
     {
       id: "scan",
-      label: "Scan AI",
+      label: "Scan PDF",
       icon: <ScanLine className="h-3.5 w-3.5" />,
       content: (
         <ScanSinglePanel
@@ -523,7 +547,7 @@ export default function EntriPromoModal() {
     },
     {
       id: "bulk",
-      label: "Scan AI Bulk",
+      label: "Tambah Banyak",
       icon: <Files className="h-3.5 w-3.5" />,
       badge: bulkDrafts.length > 0 ? bulkDrafts.length : undefined,
       content: (
@@ -544,6 +568,20 @@ export default function EntriPromoModal() {
           onSubmitAll={submitAll}
           onRunPending={runPending}
           onCancel={cancelJob}
+        />
+      ),
+    },
+    {
+      id: "excel",
+      label: "Input Excel",
+      icon: <FileSpreadsheet className="h-3.5 w-3.5" />,
+      content: (
+        <ExcelImportPanel
+          divisionId={divisionId}
+          onClose={() => {
+            resetAll();
+            closeEntriPromoModal();
+          }}
         />
       ),
     },

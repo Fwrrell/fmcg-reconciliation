@@ -80,6 +80,7 @@ def create_staging_batch(
     filename: str,
     file_bytes: bytes,
     forced_file_type: Optional[str] = None,
+    forced_jenis_promo: Optional[str] = None,
 ) -> ImportBatch:
     """Mem-parse file ke dalam tabel staging (import_batch dan import_row) sebelum diposting."""
     raw_type = forced_file_type or detect_file_type(filename, file_bytes)
@@ -101,6 +102,18 @@ def create_staging_batch(
         )
     else:
         parsed_payload = parse_fcid_excel(file_bytes, filename)
+
+    if forced_jenis_promo:
+        clean_jenis = forced_jenis_promo.strip()
+        if clean_jenis:
+            if "master_promos" in parsed_payload:
+                for p in parsed_payload["master_promos"]:
+                    p["jenis_promo"] = clean_jenis
+            if "master_promo" in parsed_payload and isinstance(parsed_payload["master_promo"], dict):
+                parsed_payload["master_promo"]["jenis_promo"] = clean_jenis
+            if "entries" in parsed_payload:
+                for e in parsed_payload["entries"]:
+                    e["jenis_promo"] = clean_jenis
 
     # Buat Batch Staging
     batch = ImportBatch(

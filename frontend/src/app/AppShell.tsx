@@ -15,7 +15,6 @@ import {
   Receipt,
   ShieldCheck,
   TrendingUp,
-  UploadCloud,
   User,
   Users,
 } from "lucide-react";
@@ -67,7 +66,6 @@ export default function AppShell() {
     const klaimItems: NavItem[] = [
       { id: "dashboard", label: "Dasbor", path: "/", icon: <LayoutDashboard className="size-4" />, show: true },
       { id: "entri", label: "Entri Promo", path: "/promo/entri", icon: <ClipboardList className="size-4" />, show: can(role, "entri.write") },
-      { id: "import", label: "Impor Dokumen", path: "/import", icon: <UploadCloud className="size-4" />, show: can(role, "entri.write") },
       { id: "realisasi", label: "Realisasi Promo", path: "/realisasi", icon: <Layers className="size-4" />, show: can(role, "monitoring.read") },
       { id: "claim", label: "Klaim Principal", path: "/claim", icon: <Receipt className="size-4" />, show: can(role, "monitoring.read") },
       { id: "rekap-program", label: "Rekap Program", path: "/rekap/program", icon: <TrendingUp className="size-4" />, show: can(role, "monitoring.read") },
@@ -118,7 +116,6 @@ export default function AppShell() {
   const allItems = useMemo<NavItem[]>(() => [
     { id: "dashboard", label: "Dasbor", path: "/", icon: <LayoutDashboard className="size-4" />, show: true },
     { id: "entri", label: "Entri Promo", path: "/promo/entri", icon: <ClipboardList className="size-4" />, show: can(role, "entri.write") },
-    { id: "import", label: "Impor Dokumen", path: "/import", icon: <UploadCloud className="size-4" />, show: can(role, "entri.write") },
     { id: "realisasi", label: "Realisasi Promo", path: "/realisasi", icon: <Layers className="size-4" />, show: can(role, "monitoring.read") },
     { id: "claim", label: "Klaim Principal", path: "/claim", icon: <Receipt className="size-4" />, show: can(role, "monitoring.read") },
     { id: "rekap-program", label: "Rekap Program", path: "/rekap/program", icon: <TrendingUp className="size-4" />, show: can(role, "monitoring.read") },

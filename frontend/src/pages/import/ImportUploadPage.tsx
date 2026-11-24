@@ -3,75 +3,31 @@ import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertCircle,
-  Archive,
   ArrowRight,
   CheckCircle2,
   FileSpreadsheet,
-  FileText,
   Loader2,
   UploadCloud,
 } from "lucide-react";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Button } from "@/components/ui/button";
+import { PROMO_TYPE_OPTIONS } from "@/lib/promo";
 import { useAuthStore } from "@/store/useAuthStore";
 import {
   listImportBatches,
-  uploadImportFile,
+  uploadExcelImport,
   type ImportBatchRow,
 } from "@/services/promo";
-
-const IMPORT_PROFILES = [
-  {
-    id: "FCID_MONITORING",
-    name: "Monitoring FCID (Excel)",
-    kategori: "ON INVOICE",
-    ext: ".xlsx",
-    icon: FileSpreadsheet,
-    targetLabel: "Master Promo",
-    description:
-      "Rekap program ON INVOICE FCID untuk pendaftaran otomatis Master Promo & alokasi Budget.",
-    accept:
-      ".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    disabled: false,
-  },
-  {
-    id: "VERMIS_GT",
-    name: "Vermis GT Kino (ZIP)",
-    kategori: "CASH",
-    ext: ".zip",
-    icon: Archive,
-    targetLabel: "Master Promo & Entri Promo",
-    description:
-      "Arsip ZIP berisi rekap Excel klaim promosi (EXL*.xlsx). (Tahap pengembangan / Segera hadir)",
-    accept: ".zip,application/zip,application/x-zip-compressed",
-    disabled: true,
-  },
-  {
-    id: "RETUR_DIGITAL",
-    name: "Nota Retur / Removal (PDF)",
-    kategori: "RETUR / REMOVAL",
-    ext: ".pdf",
-    icon: FileText,
-    targetLabel: "Master Promo & Entri Promo",
-    description:
-      "File PDF Nota Retur digital atau bukti sewa rak/display. (Tahap pengembangan / Segera hadir)",
-    accept: ".pdf,application/pdf",
-    disabled: true,
-  },
-];
 
 export default function ImportUploadPage() {
   const navigate = useNavigate();
   const divisionId = useAuthStore((state) => state.activeDivisionId) ?? "";
 
-  const [selectedProfile, setSelectedProfile] = useState("FCID_MONITORING");
+  const [category, setCategory] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-
-  const activeProfile =
-    IMPORT_PROFILES.find((p) => p.id === selectedProfile) ?? IMPORT_PROFILES[0];
 
   const {
     data: batches = [],
@@ -83,23 +39,33 @@ export default function ImportUploadPage() {
     queryFn: () => listImportBatches(divisionId),
   });
 
+  const validateAndSetFile = (file: File) => {
+    if (!file.name.match(/\.(xlsx|xls)$/i)) {
+      setUploadError("Hanya file Excel (.xlsx atau .xls) yang diperbolehkan.");
+      return;
+    }
+    setSelectedFile(file);
+    setUploadError(null);
+  };
+
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
-      setSelectedFile(e.target.files[0]);
-      setUploadError(null);
+      validateAndSetFile(e.target.files[0]);
     }
   };
 
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      const file = e.dataTransfer.files[0];
-      setSelectedFile(file);
-      setUploadError(null);
+      validateAndSetFile(e.dataTransfer.files[0]);
     }
   };
 
   const handleUpload = async () => {
+    if (!category) {
+      setUploadError("Silakan pilih kategori promo terlebih dahulu.");
+      return;
+    }
     if (!selectedFile) {
       setUploadError("Silakan pilih file terlebih dahulu.");
       return;
@@ -113,10 +79,10 @@ export default function ImportUploadPage() {
     setUploadError(null);
 
     try {
-      const res = await uploadImportFile(
+      const res = await uploadExcelImport(
         selectedFile,
-        selectedProfile,
         divisionId,
+        category,
       );
       void refetchBatches();
       navigate(`/import/${res.batch_id}`);
@@ -136,92 +102,64 @@ export default function ImportUploadPage() {
     <div className="space-y-8">
       <PageHeader
         title="Impor Dokumen Promo & Klaim"
-        description="Unggah file batch rekonsiliasi dari principal (Vermis GT, Monitoring FCID, Nota Retur) ke staging area untuk verifikasi sebelum diposting."
+        description="Unggah file batch Excel dari principal ke staging area untuk verifikasi sebelum diposting."
       />
 
       {/* Upload Box Card */}
       <div className="rounded-2xl border border-line bg-panel p-6 shadow-xs">
         <h3 className="text-base font-semibold text-ink-12">
-          Pilih Format & Unggah File
+          Unggah File Excel
         </h3>
         <p className="mt-1 text-xs text-ink-10">
-          Pilih profil berkas yang sesuai dengan format dokumen yang akan diimpor.
+          Pilih kategori promo dan unggah berkas Excel (.xlsx / .xls) untuk diverifikasi di staging area.
         </p>
 
-        {/* Profile Selector Cards */}
-        <div className="mt-4 grid gap-3 sm:grid-cols-3">
-          {IMPORT_PROFILES.map((prof) => {
-            const Icon = prof.icon;
-            const isSelected = selectedProfile === prof.id;
-            const isDisabled = Boolean(prof.disabled);
-            return (
-              <div
-                key={prof.id}
-                onClick={() => {
-                  if (isDisabled) return;
-                  setSelectedProfile(prof.id);
-                  setSelectedFile(null);
-                  setUploadError(null);
-                }}
-                className={`relative flex flex-col justify-between rounded-xl border p-4 transition-all ${
-                  isDisabled
-                    ? "cursor-not-allowed opacity-50 border-line bg-ink-2/10"
-                    : isSelected
-                    ? "cursor-pointer border-primary bg-primary/5 shadow-xs"
-                    : "cursor-pointer border-line bg-ink-2/30 hover:border-line-hover hover:bg-ink-2/60"
-                }`}
-              >
-                <div>
-                  <div className="flex items-center justify-between">
-                    <span
-                      className={`inline-flex rounded-md p-2 ${
-                        isSelected
-                          ? "bg-primary text-primary-foreground"
-                          : "bg-ink-3 text-ink-11"
-                      }`}
-                    >
-                      <Icon className="size-5" />
-                    </span>
-                    <span className="rounded bg-ink-3 px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-ink-11">
-                      {prof.kategori}
-                    </span>
-                  </div>
-                  <h4 className="mt-3 text-sm font-semibold text-ink-12">
-                    {prof.name}
-                  </h4>
-                  <p className="mt-1 text-xs text-ink-10 leading-relaxed">
-                    {prof.description}
-                  </p>
-                </div>
-                <div className="mt-3 flex items-center justify-between border-t border-line/60 pt-2 text-[11px] font-medium text-ink-9">
-                  <span>Ekstensi: {prof.ext}</span>
-                  <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
-                    Tujuan: {prof.targetLabel}
-                  </span>
-                </div>
-              </div>
-            );
-          })}
+        {/* Category Select */}
+        <div className="mt-4 max-w-sm space-y-1.5">
+          <label
+            htmlFor="import-category-select"
+            className="block text-xs font-medium text-ink-11"
+          >
+            Kategori Promo <span className="text-red-500">*</span>
+          </label>
+          <select
+            id="import-category-select"
+            value={category}
+            onChange={(e) => {
+              setCategory(e.target.value);
+              setUploadError(null);
+            }}
+            className="w-full rounded-lg border border-line bg-panel px-3 py-2 text-xs text-ink-12 transition-colors focus:border-primary focus:outline-none"
+          >
+            <option value="" disabled>
+              Pilih kategori promo
+            </option>
+            {PROMO_TYPE_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
         </div>
 
         {/* Dropzone */}
         <div
           onDragOver={(e) => e.preventDefault()}
           onDrop={handleDrop}
-          className="mt-6 flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-line bg-ink-2/20 p-8 text-center transition-colors hover:border-primary/50"
+          className="mt-5 flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-line bg-ink-2/20 p-8 text-center transition-colors hover:border-primary/50"
         >
-          <UploadCloud className="size-10 text-ink-8" />
+          <FileSpreadsheet className="size-10 text-ink-8" />
           <p className="mt-2 text-sm font-medium text-ink-12">
-            Tarik & jatuhkan file {activeProfile.ext} di sini, atau klik untuk memilih
+            Tarik & jatuhkan file Excel (.xlsx / .xls) di sini, atau klik untuk memilih
           </p>
           <p className="mt-1 text-xs text-ink-9">
-            Mendukung format {activeProfile.name} (maksimal 50 MB)
+            Hanya format .xlsx atau .xls (maksimal 50 MB)
           </p>
 
           <input
             ref={fileInputRef}
             type="file"
-            accept={activeProfile.accept}
+            accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
             onChange={handleFileChange}
             className="hidden"
           />
@@ -233,6 +171,7 @@ export default function ImportUploadPage() {
             className="mt-4"
             onClick={() => fileInputRef.current?.click()}
           >
+            <UploadCloud className="mr-1.5 size-4" />
             Pilih Berkas
           </Button>
 
@@ -258,7 +197,7 @@ export default function ImportUploadPage() {
           <Button
             type="button"
             variant="default"
-            disabled={!selectedFile || uploading}
+            disabled={!selectedFile || !category || uploading}
             onClick={handleUpload}
             className="min-w-[140px]"
           >
