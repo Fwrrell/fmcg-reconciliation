@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Pencil, RefreshCw } from "lucide-react";
+import { Pencil, Plus, RefreshCw } from "lucide-react";
 import { PageHeader } from "@/components/common/PageHeader";
 import { listAllDivisions, type DivisionItem } from "@/services/admin";
 import { EditDivisionModal } from "@/components/divisions/EditDivisionModal";
+import { CreateDivisionModal } from "@/components/divisions/CreateDivisionModal";
 import {
+  BTN_PRIMARY,
   BTN_SECONDARY,
   PlatformTable,
   type PlatformColumn,
@@ -13,6 +15,7 @@ export default function PlatformDivisionsPage() {
   const [divisions, setDivisions] = useState<DivisionItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [editingDivision, setEditingDivision] = useState<DivisionItem | null>(null);
 
   const loadData = useCallback(async () => {
@@ -82,15 +85,25 @@ export default function PlatformDivisionsPage() {
         title="Divisi"
         description="Daftar seluruh divisi operasional PT Pintu Tiga Raharja beserta principal pendukungnya."
         actions={
-          <button
-            type="button"
-            onClick={() => void loadData()}
-            className={BTN_SECONDARY}
-            title="Muat ulang"
-          >
-            <RefreshCw className="size-4" aria-hidden="true" />
-            Muat ulang
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={() => setIsCreateOpen(true)}
+              className={BTN_PRIMARY}
+            >
+              <Plus className="size-4" aria-hidden="true" />
+              Tambah Divisi
+            </button>
+            <button
+              type="button"
+              onClick={() => void loadData()}
+              className={BTN_SECONDARY}
+              title="Muat ulang"
+            >
+              <RefreshCw className="size-4" aria-hidden="true" />
+              Muat ulang
+            </button>
+          </>
         }
       />
 
@@ -104,6 +117,13 @@ export default function PlatformDivisionsPage() {
             ? { kind: "error", message: error, onRetry: () => void loadData() }
             : { kind: "ready", rows: divisions }
         }
+      />
+
+      {/* Create Division Modal */}
+      <CreateDivisionModal
+        open={isCreateOpen}
+        onClose={() => setIsCreateOpen(false)}
+        onSuccess={loadData}
       />
 
       {/* Edit Division Modal */}

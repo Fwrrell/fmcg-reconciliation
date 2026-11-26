@@ -9,6 +9,14 @@ export interface DivisionItem {
   is_active: boolean;
 }
 
+export interface CreateDivisionPayload {
+  code: string;
+  label: string;
+  principal?: string;
+  sort_order?: number;
+  is_active?: boolean;
+}
+
 export interface UserDivisionAssignment {
   id: string;
   code: string;
@@ -138,6 +146,13 @@ export async function unlockUser(userId: string): Promise<{ message: string }> {
 export async function listAllDivisions(): Promise<DivisionItem[]> {
   const response = await api.get("/divisions");
   return response.data.data;
+}
+
+export async function createDivision(
+  payload: CreateDivisionPayload
+): Promise<{ message: string; data: DivisionItem }> {
+  const response = await api.post("/divisions", payload);
+  return response.data;
 }
 
 export async function getDivision(divisionId: string): Promise<DivisionItem> {
