@@ -112,13 +112,16 @@ def generate_realisasi():
 
     dry_run = bool(payload.get("dry_run", False))
 
-    result = RealisasiService.generate_from_kwitansi(
-        division_id=division_id,
-        periode_month=periode_month,
-        user_id=g.user.id,
-        promo_ids=promo_ids,
-        dry_run=dry_run,
-    )
+    try:
+        result = RealisasiService.generate_from_kwitansi(
+            division_id=division_id,
+            periode_month=periode_month,
+            user_id=g.user.id,
+            promo_ids=promo_ids,
+            dry_run=dry_run,
+        )
+    except ValueError as e:
+        raise BadRequest(str(e))
     return jsonify({"data": result}), 200
 
 
@@ -205,5 +208,20 @@ def reject_realisasi(realisasi_id):
     try:
         res = RealisasiService.reject_realisasi(realisasi_id, g.user.id, reason)
         return jsonify({"message": "Realisasi ditolak.", "data": res}), 200
+    except ValueError as e:
+        raise BadRequest(str(e))
+
+
+@realisasi_bp.route("/<uuid:realisasi_id>/void", methods=["POST"])
+@require_auth
+@require_permission("realisasi.approve")
+def void_realisasi(realisasi_id):
+    payload = request.get_json(silent=True) or {}
+    reason = payload.get("reason") or ""
+    try:
+        result = RealisasiService.void_realisasi(realisasi_id, g.user.id, reason)
+        return jsonify({"message": "Realisasi berhasil dibatalkan (CANCELLED).", "data": result}), 200
+    except PermissionError as e:
+        raise Forbidden(str(e))
     except ValueError as e:
         raise BadRequest(str(e))

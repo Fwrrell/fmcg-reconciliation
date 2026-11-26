@@ -10,9 +10,11 @@ from sqlalchemy import or_
 
 from app import db
 from app.models.audit import PromoAudit
+from app.models.claim import ClaimAlokasi
 from app.models.promo import Promo, PromoEntri
 from app.models.realisasi import Realisasi, RealisasiBaris, RealisasiProgram
 from app.models.user import AppUser
+from app.services.budget_service import get_budget_errors, validate_budget
 
 
 def _compute_taxes(
@@ -158,6 +160,9 @@ class RealisasiService:
                 "programs": programs,
                 "total_pembanding": total_pembanding,
                 "selisih": selisih,
+                "void_reason": r.void_reason,
+                "voided_by_name": user_map.get(r.voided_by) if r.voided_by else None,
+                "voided_at": r.voided_at.isoformat() if r.voided_at else None,
             })
 
         meta = {
@@ -255,6 +260,9 @@ class RealisasiService:
             "total_pembanding": float(total_pembanding),
             "selisih": float(total_selisih),
             "baris": baris_data,
+            "void_reason": r.void_reason,
+            "voided_by_name": user_map.get(r.voided_by) if r.voided_by else None,
+            "voided_at": r.voided_at.isoformat() if r.voided_at else None,
         }
 
     @staticmethod
@@ -323,6 +331,11 @@ class RealisasiService:
                 })
             total_nom = sum(p["total_nominal"] for p in programs_summary)
             total_kw = sum(len(v) for v in grouped.values())
+            programs_for_budget = [
+                {"promo_id": p_id, "nominal": Decimal(str(sum(e.nominal for e in entries)))}
+                for p_id, entries in grouped.items()
+            ]
+            budget_errors = get_budget_errors(programs_for_budget)
             return {
                 "dry_run": True,
                 "periode_month": periode_month,
@@ -332,6 +345,8 @@ class RealisasiService:
                 "total_kwitansi_tersedia": total_kw,
                 "total_nominal": float(total_nom),
                 "kwitansi_sudah_terpakai": skipped_count,
+                "budget_errors": budget_errors,
+                "budget_ok": not budget_errors,
             }
 
         if not grouped:
@@ -348,6 +363,14 @@ class RealisasiService:
         combined_total = sum(
             sum(e.nominal for e in entries) for entries in grouped.values()
         )
+
+        # Enforce budget per promo before creating
+        programs_for_budget = [
+            {"promo_id": p_id, "nominal": Decimal(str(sum(e.nominal for e in entries)))}
+            for p_id, entries in grouped.items()
+        ]
+        validate_budget(programs_for_budget)
+
         ppn_rate = Decimal("11.00")
         pph_rate = Decimal("2.00")
         dpp, ppn_amount, pph_amount, total_net = _compute_taxes(
@@ -465,6 +488,8 @@ class RealisasiService:
             total_bruto = Decimal(str(data["total_bruto"]))
             validated_programs = [{"promo_id": primary_promo_id, "nominal": total_bruto}]
 
+        validate_budget(validated_programs)
+
         porsi_p = Decimal(str(data.get("porsi_principal", total_bruto)))
         porsi_d = Decimal(str(data.get("porsi_distributor", 0)))
         periode_month = data.get("periode_month", datetime.now().strftime("%Y-%m"))
@@ -580,6 +605,8 @@ class RealisasiService:
                     )
             r.total_bruto = new_total
 
+            validate_budget(validated, exclude_realisasi_id=r.id)
+
             # Replace program rows
             RealisasiProgram.query.filter_by(realisasi_id=r.id).delete()
             db.session.flush()
@@ -596,6 +623,17 @@ class RealisasiService:
             r.promo_id = validated[0]["promo_id"]
         elif "total_bruto" in data:
             r.total_bruto = Decimal(str(data["total_bruto"]))
+            # Validate budget using existing program rows with the unchanged nominals
+            existing_programs = RealisasiProgram.query.filter_by(realisasi_id=r.id).all()
+            if not existing_programs:
+                raise ValueError(
+                    "Tidak ada program yang terdaftar; gunakan field 'programs' untuk memperbarui."
+                )
+            programs_for_budget = [
+                {"promo_id": rp.promo_id, "nominal": rp.nominal}
+                for rp in existing_programs
+            ]
+            validate_budget(programs_for_budget, exclude_realisasi_id=r.id)
 
         # Recompute taxes
         dpp, ppn_amount, pph_amount, total_net = _compute_taxes(
@@ -645,7 +683,7 @@ class RealisasiService:
 
         headers = [
             "Tanggal Input", "Periode", "Program", "Total Bruto",
-            "DPP", "PPN", "PPh", "Total Net", "Status", "Sumber", "Catatan",
+            "DPP", "PPN", "PPh", "Total Net", "Status", "Sumber", "Catatan", "Alasan Void",
         ]
         ws.append(headers)
 
@@ -673,6 +711,7 @@ class RealisasiService:
                 r.status,
                 r.sumber,
                 r.catatan or "",
+                r.void_reason or "",
             ])
 
         money_cols = [4, 5, 6, 7, 8]
@@ -755,3 +794,48 @@ class RealisasiService:
         )
         db.session.commit()
         return {"status": "REJECTED", "id": str(r.id), "reason": reason}
+
+    @staticmethod
+    def void_realisasi(
+        realisasi_id: uuid.UUID,
+        user_id: uuid.UUID,
+        reason: str,
+    ) -> Dict[str, Any]:
+        r = db.session.get(Realisasi, realisasi_id)
+        if not r:
+            raise ValueError("Realisasi tidak ditemukan.")
+        if r.status not in ("SUBMITTED", "APPROVED"):
+            raise ValueError(
+                f"Hanya realisasi berstatus SUBMITTED atau APPROVED yang dapat dibatalkan (status saat ini: {r.status})."
+            )
+        if not reason or len(reason.strip()) < 5:
+            raise ValueError("Alasan pembatalan wajib diisi minimal 5 karakter.")
+
+        # Block void when any claim allocation references a baris of this realisasi
+        alloc_count = (
+            db.session.query(ClaimAlokasi)
+            .join(RealisasiBaris, ClaimAlokasi.realisasi_baris_id == RealisasiBaris.id)
+            .filter(RealisasiBaris.realisasi_id == realisasi_id)
+            .count()
+        )
+        if alloc_count > 0:
+            raise ValueError(
+                "Realisasi sudah dialokasikan ke claim dan tidak dapat dibatalkan."
+            )
+
+        old_status = r.status
+        r.status = "CANCELLED"
+        r.void_reason = reason.strip()
+        r.voided_by = user_id
+        r.voided_at = datetime.now(timezone.utc)
+
+        RealisasiService.log_audit(
+            entity_id=r.id,
+            action="VOID",
+            actor_id=user_id,
+            division_id=r.division_id,
+            old_val={"status": old_status},
+            new_val={"status": "CANCELLED", "reason": reason.strip()},
+        )
+        db.session.commit()
+        return RealisasiService.get_realisasi_detail(r.id)

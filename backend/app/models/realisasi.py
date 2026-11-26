@@ -70,12 +70,21 @@ class Realisasi(db.Model):
 
     status: Mapped[str] = mapped_column(
         String(20), default="DRAFT", nullable=False
-    )  # 'DRAFT','SUBMITTED','APPROVED','REJECTED'
+    )  # 'DRAFT','SUBMITTED','APPROVED','REJECTED','CANCELLED'
 
     catatan: Mapped[str | None] = mapped_column(Text, nullable=True)
     reject_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     koreksi_dari_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("realisasi.id"), nullable=True
+    )
+
+    # Void / cancellation fields
+    void_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    voided_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("app_user.id"), nullable=True
+    )
+    voided_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
 
     created_by: Mapped[uuid.UUID] = mapped_column(
@@ -112,6 +121,7 @@ class Realisasi(db.Model):
     promo = relationship("Promo", foreign_keys=[promo_id])
     creator = relationship("AppUser", foreign_keys=[created_by])
     approver = relationship("AppUser", foreign_keys=[approved_by])
+    voider = relationship("AppUser", foreign_keys=[voided_by])
 
     __table_args__ = (
         CheckConstraint(
@@ -123,7 +133,7 @@ class Realisasi(db.Model):
             name="realisasi_sumber_check",
         ),
         CheckConstraint(
-            "status IN ('DRAFT','SUBMITTED','APPROVED','REJECTED')",
+            "status IN ('DRAFT','SUBMITTED','APPROVED','REJECTED','CANCELLED')",
             name="realisasi_status_check",
         ),
     )

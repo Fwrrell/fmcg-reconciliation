@@ -14,6 +14,7 @@ from app.models.audit import PromoAudit
 from app.models.document import Document
 from app.models.promo import Promo, PromoEntri
 from app.models.user import AppUser, Division
+from app.services.budget_service import get_budget_usage
 from app.services.promo_service import PromoService, _compute_pph
 from app.utils.money import calculate_dpp, normalize_promo_code
 from app.utils.security import require_auth, require_permission
@@ -79,6 +80,9 @@ def search_master():
         .all()
     )
 
+    promo_ids = [p.id for p in results]
+    usage_map = get_budget_usage(promo_ids)
+
     data = [
         {
             "id": str(p.id),
@@ -89,6 +93,12 @@ def search_master():
             "periode_month": p.periode_month,
             "budget_dpp": float(p.budget_dpp) if p.budget_dpp else None,
             "budget_gross": float(p.budget_gross) if p.budget_gross else None,
+            "budget_soft": float(p.budget_soft) if p.budget_soft else None,
+            "budget_used": float(usage_map.get(p.id, 0)),
+            "budget_remaining": (
+                float(float(p.budget_gross) - float(usage_map.get(p.id, 0)))
+                if p.budget_gross is not None else None
+            ),
             "is_claimable": p.is_claimable,
             "status": p.status,
             "created_at": p.created_at.isoformat() if p.created_at else None,
