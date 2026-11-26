@@ -371,6 +371,7 @@ export default function RealisasiListPage() {
             <option value="SUBMITTED">Menunggu Persetujuan</option>
             <option value="APPROVED">Disetujui</option>
             <option value="REJECTED">Ditolak</option>
+            <option value="CANCELLED">Dibatalkan</option>
           </select>
         </div>
       </div>

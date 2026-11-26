@@ -30,12 +30,25 @@ export interface GenerateRealisasiPayload {
   dry_run?: boolean;
 }
 
+export interface BudgetError {
+  promo_id: string;
+  kode_promo: string;
+  budget: number;
+  used: number;
+  remaining: number;
+  requested: number;
+  message: string;
+}
+
 export interface GenerateDryRunSummary {
   division_id?: string;
   periode_month: string;
   total_kwitansi_tersedia: number;
   total_nominal: number;
   total_program_tercakup: number;
+  kwitansi_sudah_terpakai?: number;
+  budget_errors?: BudgetError[];
+  budget_ok?: boolean;
   per_promo: {
     promo_id: string;
     kode_promo: string;
@@ -132,6 +145,8 @@ export async function generateRealisasiPreview(
     total_program_tercakup: totalProgram,
     per_promo: promoList,
     programs: promoList,
+    budget_errors: raw.budget_errors || [],
+    budget_ok: raw.budget_ok ?? !(raw.budget_errors && raw.budget_errors.length > 0),
   };
 }
 
@@ -170,6 +185,11 @@ export async function approveRealisasi(id: string): Promise<void> {
 
 export async function rejectRealisasi(id: string, catatan: string): Promise<void> {
   await api.post(`/realisasi/${id}/reject`, { reason: catatan, catatan });
+}
+
+export async function voidRealisasi(id: string, reason: string): Promise<Realisasi> {
+  const resp = await api.post<{ message: string; data: Realisasi }>(`/realisasi/${id}/void`, { reason });
+  return resp.data.data;
 }
 
 function filenameFromDisposition(header: string | undefined, fallback: string): string {

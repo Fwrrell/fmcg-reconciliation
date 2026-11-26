@@ -20,6 +20,7 @@ import {
   submitRealisasi,
   approveRealisasi,
   rejectRealisasi,
+  voidRealisasi,
 } from "@/services/realisasi";
 import type { RealisasiBaris } from "@/types/finance";
 import { formatRupiah } from "@/lib/promo";
@@ -38,6 +39,8 @@ export default function RealisasiDetailPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [rejectPromptOpen, setRejectPromptOpen] = useState(false);
   const [rejectCatatan, setRejectCatatan] = useState("");
+  const [voidPromptOpen, setVoidPromptOpen] = useState(false);
+  const [voidReason, setVoidReason] = useState("");
   const [isEditOpen, setIsEditOpen] = useState(false);
 
   const { data: realisasi, isLoading, isError, error, refetch } = useQuery({
@@ -93,6 +96,23 @@ export default function RealisasiDetailPage() {
       refetch();
     } catch (err) {
       setActionError(getApiErrorMessage(err, "Gagal menolak realisasi."));
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleVoid = async () => {
+    if (!id || voidReason.trim().length < 5) return;
+    setActionError(null);
+    setIsSubmitting(true);
+    try {
+      await voidRealisasi(id, voidReason.trim());
+      setActionSuccess("Realisasi berhasil dibatalkan (CANCELLED).");
+      setVoidPromptOpen(false);
+      setVoidReason("");
+      refetch();
+    } catch (err) {
+      setActionError(getApiErrorMessage(err, "Gagal membatalkan realisasi."));
     } finally {
       setIsSubmitting(false);
     }
@@ -295,6 +315,21 @@ export default function RealisasiDetailPage() {
               </Button>
             </>
           )}
+
+          {(realisasi.status === "SUBMITTED" || realisasi.status === "APPROVED") && canApprove && (
+            <Button
+              variant="outline"
+              onClick={() => {
+                setVoidReason("");
+                setVoidPromptOpen(true);
+              }}
+              disabled={isSubmitting || (realisasi.status === "SUBMITTED" && isMaker)}
+              className="flex items-center gap-2 border-danger-200 text-danger-700 hover:bg-danger-50 dark:border-danger-900/50 dark:text-danger-400"
+            >
+              <XCircle className="size-4" />
+              <span>Batalkan Realisasi</span>
+            </Button>
+          )}
         </div>
       </div>
 
@@ -309,6 +344,28 @@ export default function RealisasiDetailPage() {
         <div className="flex items-center gap-2 rounded-xl bg-success-50 p-3 text-xs text-success-700 dark:bg-success-950/30 dark:text-success-300">
           <CheckCircle2 className="size-4 shrink-0" />
           <span>{actionSuccess}</span>
+        </div>
+      )}
+
+      {realisasi.void_reason && (
+        <div className="flex items-start gap-2 rounded-xl border border-danger-200 bg-danger-50 p-4 text-xs text-danger-800 dark:border-danger-900/50 dark:bg-danger-950/30 dark:text-danger-300">
+          <AlertCircle className="mt-0.5 size-4 shrink-0 text-danger-600 dark:text-danger-400" />
+          <div className="space-y-1">
+            <div className="font-semibold text-danger-900 dark:text-danger-200">
+              Realisasi Dibatalkan (Void)
+            </div>
+            <div>
+              <span className="font-medium">Alasan: </span>
+              {realisasi.void_reason}
+            </div>
+            {(realisasi.voided_by_name || realisasi.voided_at) && (
+              <div className="text-[11px] text-danger-600 dark:text-danger-400">
+                Dibatalkan oleh {realisasi.voided_by_name || "Pengguna"}
+                {realisasi.voided_at &&
+                  ` pada ${new Date(realisasi.voided_at).toLocaleString("id-ID")}`}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -535,6 +592,49 @@ export default function RealisasiDetailPage() {
                 className="bg-danger-600 hover:bg-danger-700"
               >
                 Konfirmasi Penolakan
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Void Modal */}
+      {voidPromptOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-2xl border border-neutral-200 bg-white p-6 shadow-2xl dark:border-neutral-800 dark:bg-neutral-900">
+            <h3 className="text-base font-bold text-neutral-900 dark:text-white">
+              Batalkan Realisasi Ini?
+            </h3>
+            <p className="mt-1 text-xs text-neutral-500">
+              Membatalkan realisasi akan membebaskan budget promo terkait. Masukkan alasan pembatalan (minimal 5 karakter).
+            </p>
+            <textarea
+              value={voidReason}
+              onChange={(e) => setVoidReason(e.target.value)}
+              placeholder="Contoh: Koreksi nominal alokasi atau dokumen..."
+              className="mt-3 w-full rounded-xl border border-neutral-200 p-3 text-xs dark:border-neutral-700 dark:bg-neutral-800 dark:text-white"
+              rows={4}
+            />
+            <div className="mt-4 flex justify-end gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setVoidPromptOpen(false);
+                  setVoidReason("");
+                }}
+                disabled={isSubmitting}
+              >
+                Batal
+              </Button>
+              <Button
+                variant="default"
+                size="sm"
+                onClick={handleVoid}
+                disabled={voidReason.trim().length < 5 || isSubmitting}
+                className="bg-danger-600 hover:bg-danger-700"
+              >
+                Konfirmasi Pembatalan
               </Button>
             </div>
           </div>

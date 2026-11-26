@@ -32,6 +32,10 @@ export function RealisasiGenerateModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
+  const hasBudgetErrors = Boolean(
+    previewData?.budget_errors && previewData.budget_errors.length > 0
+  );
+
   if (!isOpen) return null;
 
   const handlePreview = async () => {
@@ -199,6 +203,24 @@ export function RealisasiGenerateModal({
                   </table>
                 </div>
               )}
+
+              {hasBudgetErrors && (
+                <div className="mt-3 rounded-lg border border-danger-200 bg-danger-50 p-3 text-xs text-danger-800 dark:border-danger-900/50 dark:bg-danger-950/30 dark:text-danger-300">
+                  <div className="flex items-center gap-1.5 font-semibold text-danger-900 dark:text-danger-200">
+                    <AlertCircle className="size-4 shrink-0 text-danger-600 dark:text-danger-400" />
+                    <span>
+                      Peringatan Budget ({previewData.budget_errors!.length} program melebihi sisa budget):
+                    </span>
+                  </div>
+                  <ul className="mt-2 list-inside list-disc space-y-1">
+                    {previewData.budget_errors!.map((err, idx) => (
+                      <li key={idx}>
+                        <span className="font-semibold">{err.kode_promo}</span>: {err.message}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -210,7 +232,7 @@ export function RealisasiGenerateModal({
           <Button
             variant="default"
             onClick={handleExecute}
-            disabled={!previewData || previewData.total_kwitansi_tersedia === 0 || isGenerating}
+            disabled={!previewData || previewData.total_kwitansi_tersedia === 0 || isGenerating || hasBudgetErrors}
             className="flex items-center gap-2"
           >
             {isGenerating ? (

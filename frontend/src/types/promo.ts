@@ -123,7 +123,10 @@ export interface MasterPromo {
   periode_start?: string | null;
   periode_end?: string | null;
   budget_dpp: number | null;
+  budget_gross?: number | null;
   budget_soft?: number | null;
+  budget_used?: number | null;
+  budget_remaining?: number | null;
 }
 
 export interface PromoDraft extends PromoFormValues {

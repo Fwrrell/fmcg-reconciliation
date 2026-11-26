@@ -1,4 +1,4 @@
-export type RealisasiStatus = "DRAFT" | "SUBMITTED" | "APPROVED" | "REJECTED";
+export type RealisasiStatus = "DRAFT" | "SUBMITTED" | "APPROVED" | "REJECTED" | "CANCELLED";
 export type ClaimStatus = "DRAFT" | "SUBMITTED" | "APPROVED" | "REJECTED";
 export type PrincipalStatus =
   | "BELUM_DIAJUKAN"
@@ -67,6 +67,10 @@ export interface Realisasi {
   status: RealisasiStatus;
   catatan: string | null;
   reject_reason?: string | null;
+  void_reason?: string | null;
+  voided_by?: string | null;
+  voided_by_name?: string | null;
+  voided_at?: string | null;
   created_by: string;
   created_by_name: string | null;
   approved_by: string | null;

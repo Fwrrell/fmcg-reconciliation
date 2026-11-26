@@ -329,46 +329,66 @@ export function RealisasiCreateModal({
             </Button>
           </div>
 
-          <div className="space-y-2">
-            {programs.map((p, idx) => (
-              <div
-                key={idx}
-                className="grid grid-cols-[minmax(0,1fr)_140px_36px] items-center gap-2"
-              >
-                <select
-                  value={p.promo_id}
-                  onChange={(e) => handleProgramChange(idx, "promo_id", e.target.value)}
-                  className="h-9 w-full min-w-0 rounded-lg border border-neutral-200 bg-white px-3 text-xs text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
+          <div className="space-y-3">
+            {programs.map((p, idx) => {
+              const selectedPromo = promos?.find((item) => item.id === p.promo_id);
+              const maxNominal =
+                !initial && typeof selectedPromo?.budget_remaining === "number"
+                  ? selectedPromo.budget_remaining
+                  : undefined;
+
+              return (
+                <div
+                  key={idx}
+                  className="grid grid-cols-[minmax(0,1fr)_140px_36px] items-start gap-2"
                 >
-                  <option value="">Pilih program promo</option>
-                  {promos?.map((promo) => (
-                    <option key={promo.id} value={promo.id}>
-                      {promo.kode_promo} - {promo.nama_promo}
-                    </option>
-                  ))}
-                </select>
-                <Input
-                  type="number"
-                  min="0"
-                  value={p.nominal === 0 && !p.promo_id ? "" : p.nominal}
-                  onChange={(e) =>
-                    handleProgramChange(idx, "nominal", Number(e.target.value))
-                  }
-                  placeholder="Nominal (Rp)"
-                  className="h-9 text-xs"
-                />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => handleRemoveProgram(idx)}
-                  disabled={programs.length <= 1}
-                  className="h-9 w-9 p-0 text-neutral-400 hover:text-danger-600 dark:hover:text-danger-400"
-                >
-                  <Trash2 className="size-4" />
-                </Button>
-              </div>
-            ))}
+                  <div className="min-w-0">
+                    <select
+                      value={p.promo_id}
+                      onChange={(e) => handleProgramChange(idx, "promo_id", e.target.value)}
+                      className="h-9 w-full min-w-0 rounded-lg border border-neutral-200 bg-white px-3 text-xs text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
+                    >
+                      <option value="">Pilih program promo</option>
+                      {promos?.map((promo) => (
+                        <option key={promo.id} value={promo.id}>
+                          {promo.kode_promo} - {promo.nama_promo}
+                        </option>
+                      ))}
+                    </select>
+                    {p.promo_id && (
+                      <div className="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400">
+                        {typeof selectedPromo?.budget_remaining === "number" ? (
+                          <span>Sisa budget: {formatRupiah(selectedPromo.budget_remaining)}</span>
+                        ) : (
+                          <span>Budget belum diset</span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  <Input
+                    type="number"
+                    min="0"
+                    max={maxNominal}
+                    value={p.nominal === 0 && !p.promo_id ? "" : p.nominal}
+                    onChange={(e) =>
+                      handleProgramChange(idx, "nominal", Number(e.target.value))
+                    }
+                    placeholder="Nominal (Rp)"
+                    className="h-9 text-xs"
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => handleRemoveProgram(idx)}
+                    disabled={programs.length <= 1}
+                    className="h-9 w-9 p-0 text-neutral-400 hover:text-danger-600 dark:hover:text-danger-400"
+                  >
+                    <Trash2 className="size-4" />
+                  </Button>
+                </div>
+              );
+            })}
           </div>
         </div>
 
