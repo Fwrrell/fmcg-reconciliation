@@ -598,7 +598,19 @@ def create_division():
     code = (payload.get("code") or "").strip().upper()
     label = (payload.get("label") or "").strip()
     principal = (payload.get("principal") or "").strip()
-    sort_order = int(payload.get("sort_order", 99))
+
+    try:
+        sort_order = int(payload.get("sort_order", 99))
+    except (ValueError, TypeError):
+        sort_order = 99
+
+    is_active_val = payload.get("is_active")
+    if is_active_val is None:
+        is_active = True
+    elif isinstance(is_active_val, str):
+        is_active = is_active_val.lower() not in ("false", "0", "no")
+    else:
+        is_active = bool(is_active_val)
 
     if not code or not label:
         raise BadRequest("Kode dan label divisi wajib diisi.")
@@ -611,7 +623,7 @@ def create_division():
         label=label,
         principal=principal or code,
         sort_order=sort_order,
-        is_active=True,
+        is_active=is_active,
     )
     db.session.add(div)
     db.session.commit()
@@ -624,6 +636,8 @@ def create_division():
                 "code": div.code,
                 "label": div.label,
                 "principal": div.principal,
+                "sort_order": div.sort_order,
+                "is_active": div.is_active,
             },
         }
     ), 201
