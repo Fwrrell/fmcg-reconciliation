@@ -1,5 +1,7 @@
 from app.models.audit import PromoAudit
 from app.models.claim import Claim, ClaimAlokasi, ClaimBaris, ClaimNoAlias, ClaimProgram
+from app.models.cn import CnAlokasi, CnNoAlias, CreditNote
+from app.models.cn_usage import CnUsage, CnUsageCn, CnUsageDo, CnUsageLink
 from app.models.document import Document
 from app.models.import_model import ImportBatch, ImportRow
 from app.models.intake import IntakeItem, IntakeJob, RateBucket
@@ -42,5 +44,12 @@ __all__ = [
     "ClaimBaris",
     "ClaimNoAlias",
     "ClaimAlokasi",
+    "CreditNote",
+    "CnAlokasi",
+    "CnNoAlias",
+    "CnUsage",
+    "CnUsageDo",
+    "CnUsageLink",
+    "CnUsageCn",
     "DivisionSetting",
 ]
