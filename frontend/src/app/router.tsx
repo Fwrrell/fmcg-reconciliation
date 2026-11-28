@@ -36,7 +36,12 @@ import RealisasiListPage from "@/pages/realisasi/RealisasiListPage";
 import RealisasiDetailPage from "@/pages/realisasi/RealisasiDetailPage";
 import ClaimListPage from "@/pages/claim/ClaimListPage";
 import ClaimDetailPage from "@/pages/claim/ClaimDetailPage";
+import CnListPage from "@/pages/cn/CnListPage";
+import CnDetailPage from "@/pages/cn/CnDetailPage";
+import CnUsageListPage from "@/pages/cn/CnUsageListPage";
+import CnUsageDetailPage from "@/pages/cn/CnUsageDetailPage";
 import RekapProgramPage from "@/pages/rekap/RekapProgramPage";
+import RekapAgingPage from "@/pages/rekap/RekapAgingPage";
 
 export default function AppRouter() {
   return (
@@ -75,8 +80,16 @@ export default function AppRouter() {
                 <Route path="/claim" element={<ClaimListPage />} />
                 <Route path="/claim/:id" element={<ClaimDetailPage />} />
                 <Route path="/rekap/program" element={<RekapProgramPage />} />
+                <Route path="/rekap/aging" element={<RekapAgingPage />} />
                 <Route path="/laporan" element={<LaporanPage />} />
                 <Route path="/dokumen/:documentId" element={<DocumentViewerPage />} />
+              </Route>
+
+              <Route element={<RequireAction action="cn.read" />}>
+                <Route path="/cn" element={<CnListPage />} />
+                <Route path="/cn/:id" element={<CnDetailPage />} />
+                <Route path="/cn-terpakai" element={<CnUsageListPage />} />
+                <Route path="/cn-terpakai/:id" element={<CnUsageDetailPage />} />
               </Route>
 
               <Route element={<RequireAction action="master.read" />}>
