@@ -1,4 +1,6 @@
 import io
+import os
+import tempfile
 import uuid
 from datetime import date
 from decimal import Decimal
@@ -22,8 +24,6 @@ from app.services.import_engine import create_staging_batch, post_staging_batch
 from app.services.importers.br4_importer import parse_br4_excel
 from app.services.password_service import hash_password
 from app.utils.normalizer import normalize_cn_no
-
-FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures" / "cn"
 
 
 def _build_br4_8col_bytes() -> bytes:
@@ -164,6 +164,9 @@ def _build_master_perincian_bytes() -> bytes:
 
 
 def _ensure_fixtures() -> dict[str, Path]:
+    # Built fresh each run so the repository never carries binary test output.
+    custom_dir = os.environ.get("PYTEST_FIXTURE_DIR")
+    FIXTURES_DIR = Path(custom_dir) if custom_dir else Path(tempfile.mkdtemp(prefix="cn_fixtures_"))
     FIXTURES_DIR.mkdir(parents=True, exist_ok=True)
     files = {
         "br4_8": FIXTURES_DIR / "br4_8col_demo.xlsx",
