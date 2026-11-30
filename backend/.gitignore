@@ -60,3 +60,6 @@ env/
 .idea/
 *.swp
 *.swo
+
+# Uploaded documents (never commit client files)
+storage/
