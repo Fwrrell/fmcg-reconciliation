@@ -19,7 +19,24 @@ export type Action =
   | "approval.write"
   | "team.read"
   | "team.write"
-  | "audit.read";
+  | "audit.read"
+  | "cn.read"
+  | "cn.write"
+  | "cn.approve"
+  | "cn.usage"
+  | "cn.export"
+  | "realisasi.read"
+  | "realisasi.write"
+  | "realisasi.approve"
+  | "realisasi.export"
+  | "claim.read"
+  | "claim.write"
+  | "claim.approve"
+  | "claim.principal"
+  | "claim.allocate"
+  | "claim.export"
+  | "rekap.read"
+  | "rekap.export";
 
 export const ROLE_OPTIONS = [
   { value: "STAFF", label: "Staff" },
@@ -38,7 +55,24 @@ export const ROLE_LABEL: Record<string, string> = {
 };
 
 const MATRIX: Record<Role, Action[]> = {
-  STAFF: ["entri.write", "monitoring.read", "master.read"],
+  STAFF: [
+    "entri.write",
+    "monitoring.read",
+    "master.read",
+    "cn.read",
+    "cn.write",
+    "cn.usage",
+    "cn.export",
+    "realisasi.read",
+    "realisasi.write",
+    "realisasi.export",
+    "claim.read",
+    "claim.write",
+    "claim.principal",
+    "claim.allocate",
+    "claim.export",
+    "rekap.read",
+  ],
   ADMIN: [
     "entri.write",
     "monitoring.read",
@@ -49,6 +83,23 @@ const MATRIX: Record<Role, Action[]> = {
     "team.read",
     "team.write",
     "audit.read",
+    "cn.read",
+    "cn.write",
+    "cn.approve",
+    "cn.usage",
+    "cn.export",
+    "realisasi.read",
+    "realisasi.write",
+    "realisasi.approve",
+    "realisasi.export",
+    "claim.read",
+    "claim.write",
+    "claim.approve",
+    "claim.principal",
+    "claim.allocate",
+    "claim.export",
+    "rekap.read",
+    "rekap.export",
   ],
   SUPERADMIN: [
     "entri.write",
@@ -60,6 +111,23 @@ const MATRIX: Record<Role, Action[]> = {
     "team.read",
     "team.write",
     "audit.read",
+    "cn.read",
+    "cn.write",
+    "cn.approve",
+    "cn.usage",
+    "cn.export",
+    "realisasi.read",
+    "realisasi.write",
+    "realisasi.approve",
+    "realisasi.export",
+    "claim.read",
+    "claim.write",
+    "claim.approve",
+    "claim.principal",
+    "claim.allocate",
+    "claim.export",
+    "rekap.read",
+    "rekap.export",
   ],
   DIVISION_ADMIN: [
     "entri.write",
@@ -71,10 +139,73 @@ const MATRIX: Record<Role, Action[]> = {
     "team.read",
     "team.write",
     "audit.read",
+    "cn.read",
+    "cn.write",
+    "cn.approve",
+    "cn.usage",
+    "cn.export",
+    "realisasi.read",
+    "realisasi.write",
+    "realisasi.approve",
+    "realisasi.export",
+    "claim.read",
+    "claim.write",
+    "claim.approve",
+    "claim.principal",
+    "claim.allocate",
+    "claim.export",
+    "rekap.read",
+    "rekap.export",
   ],
-  APPROVER: ["monitoring.read", "master.read", "approval.read", "approval.write", "audit.read"],
-  FINANCE_STAFF: ["entri.write", "monitoring.read", "master.read"],
-  AUDITOR: ["monitoring.read", "master.read", "audit.read"],
+  APPROVER: [
+    "monitoring.read",
+    "master.read",
+    "approval.read",
+    "approval.write",
+    "audit.read",
+    "cn.read",
+    "cn.approve",
+    "cn.usage",
+    "cn.export",
+    "realisasi.read",
+    "realisasi.approve",
+    "realisasi.export",
+    "claim.read",
+    "claim.approve",
+    "claim.export",
+    "rekap.read",
+  ],
+  FINANCE_STAFF: [
+    "entri.write",
+    "monitoring.read",
+    "master.read",
+    "cn.read",
+    "cn.write",
+    "cn.usage",
+    "cn.export",
+    "realisasi.read",
+    "realisasi.write",
+    "realisasi.export",
+    "claim.read",
+    "claim.write",
+    "claim.principal",
+    "claim.allocate",
+    "claim.export",
+    "rekap.read",
+  ],
+  AUDITOR: [
+    "monitoring.read",
+    "master.read",
+    "audit.read",
+    "cn.read",
+    "cn.usage",
+    "cn.export",
+    "realisasi.read",
+    "realisasi.export",
+    "claim.read",
+    "claim.export",
+    "rekap.read",
+  ],
   NONE: [],
 };
 

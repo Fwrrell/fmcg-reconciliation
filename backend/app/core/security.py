@@ -34,6 +34,11 @@ ROLE_PERMISSIONS = {
         "claim.allocate",
         "rekap.read",
         "rekap.export",
+        "cn.read",
+        "cn.write",
+        "cn.approve",
+        "cn.usage",
+        "cn.export",
     ],
     "ADMIN": [
         "promo.read",
@@ -59,6 +64,11 @@ ROLE_PERMISSIONS = {
         "claim.allocate",
         "rekap.read",
         "rekap.export",
+        "cn.read",
+        "cn.write",
+        "cn.approve",
+        "cn.usage",
+        "cn.export",
     ],
     "STAFF": [
         "promo.read",
@@ -75,6 +85,10 @@ ROLE_PERMISSIONS = {
         "claim.principal",
         "claim.allocate",
         "rekap.read",
+        "cn.read",
+        "cn.write",
+        "cn.usage",
+        "cn.export",
     ],
     "DIVISION_ADMIN": [
         "promo.read",
@@ -100,6 +114,11 @@ ROLE_PERMISSIONS = {
         "claim.allocate",
         "rekap.read",
         "rekap.export",
+        "cn.read",
+        "cn.write",
+        "cn.approve",
+        "cn.usage",
+        "cn.export",
     ],
     "FINANCE_STAFF": [
         "promo.read",
@@ -116,6 +135,10 @@ ROLE_PERMISSIONS = {
         "claim.principal",
         "claim.allocate",
         "rekap.read",
+        "cn.read",
+        "cn.write",
+        "cn.usage",
+        "cn.export",
     ],
     "APPROVER": [
         "promo.read",
@@ -130,6 +153,10 @@ ROLE_PERMISSIONS = {
         "claim.export",
         "claim.approve",
         "rekap.read",
+        "cn.read",
+        "cn.approve",
+        "cn.usage",
+        "cn.export",
     ],
     "AUDITOR": [
         "promo.read",
@@ -141,6 +168,9 @@ ROLE_PERMISSIONS = {
         "claim.read",
         "claim.export",
         "rekap.read",
+        "cn.read",
+        "cn.usage",
+        "cn.export",
     ],
 }
 

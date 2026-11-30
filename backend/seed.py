@@ -4,6 +4,7 @@ import secrets
 from app import create_app, db
 from app.models.user import AppUser, Division, UserDivision
 from app.services.password_service import hash_password
+from app.services.setting_service import seed_division_settings
 
 ADMIN_USERNAME = "admin"
 ADMIN_EMAIL = "admin@fmcg-rekon.local"
@@ -101,6 +102,7 @@ def seed_database() -> None:
 
         seed_divisions()
         seed_admin()
+        seed_division_settings()
 
     print("Seeding finished.")
 

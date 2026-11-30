@@ -749,7 +749,7 @@ def export_promo_excel():
     for entri, master in results:
         gross = float(entri.nominal)
         ppn_rate = float(master.ppn_rate or 11)
-        dpp = calculate_dpp(gross, bool(entri.is_ppn_included), ppn_rate)
+        dpp = float(calculate_dpp(gross, bool(entri.is_ppn_included), ppn_rate))
         ppn = (
             round(gross - dpp, 2)
             if entri.is_ppn_included
