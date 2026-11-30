@@ -9,6 +9,7 @@ from app import db
 from app.models.claim import Claim, ClaimProgram
 from app.models.promo import Promo
 from app.models.realisasi import Realisasi, RealisasiBaris
+from app.services.aging_service import get_promo_aging_summary_map
 
 
 class RekapService:
@@ -49,6 +50,12 @@ class RekapService:
             .offset((page - 1) * size)
             .limit(size)
             .all()
+        )
+        aging_map = get_promo_aging_summary_map(
+            division_id=division_id,
+            promo_ids=[p.id for p in promos],
+            periode_from=periode_from,
+            periode_to=periode_to,
         )
 
         results = []
@@ -102,6 +109,11 @@ class RekapService:
             selisih_realisasi_claim = total_r - claim_total
             budget_val = float(p.budget_gross) if p.budget_gross else 0.0
 
+            aging_info = aging_map.get(
+                p.id,
+                {"cn_total": 0.0, "cn_terpakai": 0.0, "status_aging": "BELUM_CLAIM"},
+            )
+
             results.append({
                 "id": str(p.id),
                 "promo_id": str(p.id),
@@ -124,6 +136,9 @@ class RekapService:
                 "status_reconciled": abs(float(selisih_realisasi_claim)) < 0.01,
                 "claim_count": claim_count,
                 "termasuk_saldo_awal": is_legacy,
+                "cn_total": aging_info["cn_total"],
+                "cn_terpakai": aging_info["cn_terpakai"],
+                "status_aging": aging_info["status_aging"],
             })
 
         meta = {
