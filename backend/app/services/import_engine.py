@@ -3,18 +3,24 @@ import io
 import logging
 import uuid
 import zipfile
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
 from app import db
+from app.models.cn import CnNoAlias, CreditNote
+from app.models.cn_usage import CnUsage
 from app.models.import_model import ImportBatch, ImportRow
 from app.models.promo import Promo, PromoEntri
 from app.models.user import Division
+from app.services.cn_usage_service import CnUsageService
+from app.services.importers.br4_importer import parse_br4_excel
 from app.services.importers.fcid_importer import parse_fcid_excel
 from app.services.importers.retur_importer import parse_retur_pdf
 from app.services.importers.vermis_importer import parse_vermis_zip
 from app.services.promo_service import PromoService
-from app.utils.money import calculate_dpp, normalize_promo_code
+from app.utils.money import calculate_dpp, normalize_promo_code, quantize_money
+from app.utils.normalizer import normalize_cn_no, normalize_do_no
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +32,7 @@ NORMALIZE_FILE_TYPE: Dict[str, str] = {
     "PROMO_BP": "PROMO_BP",
     "PROMO_VERMIS": "PROMO_VERMIS",
     "NOTA_RETUR": "NOTA_RETUR",
+    "CN_BR4": "CN_BR4",
 }
 
 
@@ -93,12 +100,14 @@ def create_staging_batch(
 
     # Only Excel types are accepted in the active upload flow
     parsed_payload: Dict[str, Any] = {}
-    if file_type in ["PROMO_FCID", "PROMO_BP"]:
+    if file_type == "CN_BR4":
+        parsed_payload = parse_br4_excel(file_bytes, filename)
+    elif file_type in ["PROMO_FCID", "PROMO_BP"]:
         parsed_payload = parse_fcid_excel(file_bytes, filename)
     elif file_type in ["PROMO_VERMIS", "NOTA_RETUR"]:
         raise ValueError(
             f"Tipe file '{file_type}' tidak diizinkan pada alur upload ini. "
-            "Hanya file Excel (FCID_MONITORING atau PROMO_FCID) yang dapat diimpor."
+            "Hanya file Excel (FCID_MONITORING, PROMO_FCID, atau CN_BR4) yang dapat diimpor."
         )
     else:
         parsed_payload = parse_fcid_excel(file_bytes, filename)
@@ -142,6 +151,66 @@ def create_staging_batch(
             )
             rows_to_insert.append(row)
 
+    # Jika file tipe BR4 (daftar transaksi CN & invoice)
+    elif file_type == "CN_BR4" and "entries" in parsed_payload:
+        cn_map = {
+            cn.no_cn_norm: cn.id
+            for cn in CreditNote.query.filter_by(division_id=division_id).all()
+        }
+        alias_map = {
+            al.code_norm: al.credit_note_id
+            for al in CnNoAlias.query.filter_by(division_id=division_id).all()
+        }
+        tgl_dokumen = parsed_payload.get("tgl_dokumen")
+
+        for e in parsed_payload["entries"]:
+            row_status = e.get("row_status")
+            is_cn = bool(e.get("is_cn"))
+            matched_cn_id: Optional[uuid.UUID] = None
+
+            if row_status == "IGNORED":
+                val_status = "IGNORED"
+                is_ignored = True
+                val_msg = e.get("error_message") or "Baris diabaikan."
+            elif not is_cn:
+                val_status = "IGNORED"
+                is_ignored = True
+                val_msg = "Baris invoice (konteks saja, tidak diposting)."
+            elif row_status == "ERROR":
+                val_status = "ERROR"
+                is_ignored = False
+                val_msg = e.get("error_message") or "Baris CN tidak valid."
+            else:
+                cn_norm = normalize_cn_no(e.get("no_cn"))
+                matched_cn_id = cn_map.get(cn_norm) or alias_map.get(cn_norm)
+                if matched_cn_id is not None:
+                    val_status = "VALID"
+                    is_ignored = False
+                    val_msg = None
+                else:
+                    val_status = "WARNING"
+                    is_ignored = False
+                    val_msg = f"Nomor CN '{e.get('no_cn')}' belum terdaftar di master Credit Note."
+
+            parsed_row = {
+                "tgl_dokumen": tgl_dokumen,
+                **e,
+                "resolved_credit_note_id": str(matched_cn_id)
+                if matched_cn_id
+                else None,
+            }
+            rows_to_insert.append(
+                ImportRow(
+                    batch_id=batch.id,
+                    row_index=e["row_index"],
+                    raw_data=e.get("raw_data") or {},
+                    parsed_data=parsed_row,
+                    validation_status=val_status,
+                    validation_message=val_msg,
+                    is_ignored=is_ignored,
+                )
+            )
+
     # Jika file tipe Vermis / Nota Retur (memiliki master_promo dan daftar entries)
     elif "entries" in parsed_payload:
         master_info = parsed_payload.get("master_promo") or {}
@@ -162,9 +231,20 @@ def create_staging_batch(
     db.session.bulk_save_objects(rows_to_insert)
 
     batch.total_rows = len(rows_to_insert)
-    batch.valid_rows = len(rows_to_insert)
-    batch.warning_rows = 0
-    batch.error_rows = 0
+    if file_type == "CN_BR4":
+        batch.valid_rows = sum(
+            1 for r in rows_to_insert if r.validation_status == "VALID"
+        )
+        batch.warning_rows = sum(
+            1 for r in rows_to_insert if r.validation_status == "WARNING"
+        )
+        batch.error_rows = sum(
+            1 for r in rows_to_insert if r.validation_status == "ERROR"
+        )
+    else:
+        batch.valid_rows = len(rows_to_insert)
+        batch.warning_rows = 0
+        batch.error_rows = 0
 
     db.session.commit()
     return batch
@@ -184,7 +264,8 @@ def post_staging_batch(batch_id: uuid.UUID, user_id: uuid.UUID) -> Dict[str, Any
         summary = batch.summary or {}
         created_promos = summary.get("created_promos", 0)
         created_entries = summary.get("created_entries", 0)
-        if created_promos == 0 and created_entries == 0:
+        created_usages = summary.get("created_usages", 0)
+        if created_promos == 0 and created_entries == 0 and created_usages == 0:
             is_empty_posted = True
             logger.info(
                 "Batch %s berstatus POSTED namun belum menghasilkan master promo / entri (0 promo, 0 entri). Mengizinkan re-posting.",
@@ -202,11 +283,13 @@ def post_staging_batch(batch_id: uuid.UUID, user_id: uuid.UUID) -> Dict[str, Any
 
     created_promos_count = 0
     created_entries_count = 0
+    created_usages_count = 0
+    created_usage_id: Optional[str] = None
 
     target_file_type = normalize_file_type(batch.file_type)
 
     # Fallback cerdas: jika tipe belum kanonikal / tidak dikenal, periksa sampel baris staging
-    if target_file_type not in ["PROMO_FCID", "PROMO_BP", "PROMO_VERMIS", "NOTA_RETUR"]:
+    if target_file_type not in ["PROMO_FCID", "PROMO_BP", "PROMO_VERMIS", "NOTA_RETUR", "CN_BR4"]:
         if rows:
             first_parsed = rows[0].parsed_data or {}
             if "kode_promo" in first_parsed and "nama_promo" in first_parsed:
@@ -343,6 +426,90 @@ def post_staging_batch(batch_id: uuid.UUID, user_id: uuid.UUID) -> Dict[str, Any
                 r.resolved_promo_id = promo.id
                 created_entries_count += 1
 
+    # 4. Kasus CN_BR4 -> Satu dokumen pemakaian CN per batch (idempoten)
+    elif target_file_type == "CN_BR4":
+        existing_usage = CnUsage.query.filter_by(import_batch_id=batch.id).first()
+        if existing_usage:
+            return {
+                "batch_id": str(batch.id),
+                "status": batch.status,
+                "created_promos": 0,
+                "created_entries": 0,
+                "created_usages": 0,
+                "usage_id": str(existing_usage.id),
+            }
+
+        cn_rows = [
+            r
+            for r in rows
+            if r.validation_status in ("VALID", "WARNING")
+            and isinstance(r.parsed_data, dict)
+            and r.parsed_data.get("is_cn")
+        ]
+        if not cn_rows:
+            raise ValueError(
+                "Tidak ada baris CN yang siap diposting pada batch BR4 ini."
+            )
+
+        summary_tgl = (batch.summary or {}).get("tgl_dokumen")
+        tgl_bayar = date.today()
+        if summary_tgl:
+            try:
+                tgl_bayar = datetime.strptime(str(summary_tgl)[:10], "%Y-%m-%d").date()
+            except ValueError:
+                pass
+
+        cn_map = {
+            cn.no_cn_norm: cn.id
+            for cn in CreditNote.query.filter_by(division_id=batch.division_id).all()
+        }
+        alias_map = {
+            al.code_norm: al.credit_note_id
+            for al in CnNoAlias.query.filter_by(division_id=batch.division_id).all()
+        }
+
+        items_payload: List[Dict[str, Any]] = []
+        cn_matches: List[Dict[str, Any]] = []
+        for r in cn_rows:
+            p = r.parsed_data or {}
+            doc_num = str(p.get("document_number") or "").strip()
+            ref_str = str(p.get("reference") or "").strip()
+            no_cn_str = str(p.get("no_cn") or "").strip()
+            no_do = doc_num or ref_str or no_cn_str or f"BR4-{r.row_index}"
+            raw_dec = (
+                p.get("total_decimal")
+                if p.get("total_decimal") is not None
+                else p.get("total")
+            )
+            nilai = quantize_money(Decimal(str(raw_dec)))
+            cn_norm = normalize_cn_no(no_cn_str)
+            matched_cn_id = cn_map.get(cn_norm) or alias_map.get(cn_norm)
+
+            items_payload.append(
+                {
+                    "no_do": no_do,
+                    "no_do_norm": normalize_do_no(no_do),
+                    "jenis_dokumen": "INVOICE" if doc_num else "TIDAK_DIKETAHUI",
+                    "tgl_dokumen": tgl_bayar,
+                    "nilai": nilai,
+                    "keterangan": p.get("text") or ref_str or no_cn_str,
+                    "import_row_id": r.id,
+                }
+            )
+            cn_matches.append({"credit_note_id": matched_cn_id})
+
+        usage = CnUsageService.create_usage_from_import(
+            division_id=batch.division_id,
+            user_id=user_id,
+            import_batch_id=batch.id,
+            tgl_bayar=tgl_bayar,
+            items=items_payload,
+            cn_rows_by_do=cn_matches,
+            catatan=f"Import BR4: {batch.filename}",
+        )
+        created_usages_count = 1
+        created_usage_id = str(usage.id)
+
     else:
         raise ValueError(f"Tipe berkas '{batch.file_type}' tidak dikenali untuk diposting.")
 
@@ -352,6 +519,8 @@ def post_staging_batch(batch_id: uuid.UUID, user_id: uuid.UUID) -> Dict[str, Any
         **(batch.summary or {}),
         "created_promos": created_promos_count,
         "created_entries": created_entries_count,
+        "created_usages": created_usages_count,
+        "usage_id": created_usage_id,
         "posted_by": str(user_id),
     }
 
@@ -362,6 +531,8 @@ def post_staging_batch(batch_id: uuid.UUID, user_id: uuid.UUID) -> Dict[str, Any
         "status": "POSTED",
         "created_promos": created_promos_count,
         "created_entries": created_entries_count,
+        "created_usages": created_usages_count,
+        "usage_id": created_usage_id,
     }
 
 

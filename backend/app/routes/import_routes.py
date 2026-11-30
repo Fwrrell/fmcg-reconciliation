@@ -49,12 +49,12 @@ def upload_and_stage():
         )
 
     forced_type = request.form.get("file_type")
-    # Accept only FCID_MONITORING or PROMO_FCID; default to FCID_MONITORING
-    allowed_types = {"FCID_MONITORING", "PROMO_FCID"}
+    # Accept FCID_MONITORING, PROMO_FCID, or CN_BR4; default to FCID_MONITORING
+    allowed_types = {"FCID_MONITORING", "PROMO_FCID", "CN_BR4"}
     if forced_type and forced_type not in allowed_types:
         raise BadRequest(
             f"Tipe file '{forced_type}' tidak diizinkan. "
-            "Gunakan FCID_MONITORING atau PROMO_FCID."
+            "Gunakan FCID_MONITORING, PROMO_FCID, atau CN_BR4."
         )
     if not forced_type:
         forced_type = "FCID_MONITORING"
