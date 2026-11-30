@@ -12,6 +12,15 @@ const LABELS: Record<string, string> = {
   FAILED: "Gagal",
   CANCELLED: "Dibatalkan",
   COMPLETED: "Selesai",
+  BELUM_DIPAKAI: "Belum Dipakai",
+  SEBAGIAN: "Sebagian",
+  TERPAKAI_PENUH: "Terpakai Penuh",
+  LEBIH_PAKAI: "Lebih Pakai",
+  SELESAI: "Selesai",
+  SUDAH_CN_BELUM_DIPAKAI: "Sudah CN, Belum Dipakai",
+  SUDAH_CLAIM_BELUM_CN: "Sudah Claim, Belum CN",
+  BELUM_CLAIM: "Belum Claim",
+  ANOMALI: "Anomali",
 };
 
 const TONES: Record<string, BadgeTone> = {
@@ -26,6 +35,15 @@ const TONES: Record<string, BadgeTone> = {
   FAILED: "danger",
   CANCELLED: "neutral",
   COMPLETED: "success",
+  BELUM_DIPAKAI: "neutral",
+  SEBAGIAN: "warning",
+  TERPAKAI_PENUH: "success",
+  LEBIH_PAKAI: "danger",
+  SELESAI: "success",
+  SUDAH_CN_BELUM_DIPAKAI: "neutral",
+  SUDAH_CLAIM_BELUM_CN: "warning",
+  BELUM_CLAIM: "danger",
+  ANOMALI: "warning",
 };
 
 export function StatusBadge({ status, className }: { status: string; className?: string }) {

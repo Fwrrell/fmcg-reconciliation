@@ -463,7 +463,14 @@ export async function updateImportRow(
 
 export async function postImportBatch(
   batchId: string,
-): Promise<{ batch_id: string; status: string; created_promos: number; created_entries: number }> {
+): Promise<{
+  batch_id: string;
+  status: string;
+  created_promos: number;
+  created_entries: number;
+  created_usages?: number;
+  usage_id?: string | null;
+}> {
   const response = await api.post(`/imports/${batchId}/post`);
   return response.data.data;
 }
@@ -479,11 +486,12 @@ export async function uploadExcelImport(
   file: File,
   divisionId: string,
   jenisPromo?: string,
+  fileType: "FCID_MONITORING" | "CN_BR4" = "FCID_MONITORING",
 ): Promise<{ batch_id: string; file_type: string; filename: string; total_rows: number }> {
   const form = new FormData();
   form.append("file", file);
   form.append("division_id", divisionId);
-  form.append("file_type", "FCID_MONITORING");
+  form.append("file_type", fileType);
   if (jenisPromo) {
     form.append("jenis_promo", jenisPromo);
   }

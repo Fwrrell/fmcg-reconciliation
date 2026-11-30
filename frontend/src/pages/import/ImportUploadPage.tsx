@@ -1,5 +1,5 @@
 import { useState, useRef } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertCircle,
@@ -21,8 +21,14 @@ import {
 
 export default function ImportUploadPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const divisionId = useAuthStore((state) => state.activeDivisionId) ?? "";
 
+  const initialProfile =
+    searchParams.get("file_type") === "CN_BR4" ? "CN_BR4" : "FCID_MONITORING";
+  const [fileProfile, setFileProfile] = useState<"FCID_MONITORING" | "CN_BR4">(
+    initialProfile,
+  );
   const [category, setCategory] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -62,7 +68,7 @@ export default function ImportUploadPage() {
   };
 
   const handleUpload = async () => {
-    if (!category) {
+    if (fileProfile !== "CN_BR4" && !category) {
       setUploadError("Silakan pilih kategori promo terlebih dahulu.");
       return;
     }
@@ -82,7 +88,8 @@ export default function ImportUploadPage() {
       const res = await uploadExcelImport(
         selectedFile,
         divisionId,
-        category,
+        fileProfile === "CN_BR4" ? undefined : category,
+        fileProfile,
       );
       void refetchBatches();
       navigate(`/import/${res.batch_id}`);
@@ -111,35 +118,60 @@ export default function ImportUploadPage() {
           Unggah File Excel
         </h3>
         <p className="mt-1 text-xs text-ink-10">
-          Pilih kategori promo dan unggah berkas Excel (.xlsx / .xls) untuk diverifikasi di staging area.
+          Pilih profil dokumen dan unggah berkas Excel (.xlsx / .xls) untuk diverifikasi di staging area.
         </p>
 
-        {/* Category Select */}
-        <div className="mt-4 max-w-sm space-y-1.5">
-          <label
-            htmlFor="import-category-select"
-            className="block text-xs font-medium text-ink-11"
-          >
-            Kategori Promo <span className="text-red-500">*</span>
-          </label>
-          <select
-            id="import-category-select"
-            value={category}
-            onChange={(e) => {
-              setCategory(e.target.value);
-              setUploadError(null);
-            }}
-            className="w-full rounded-lg border border-line bg-panel px-3 py-2 text-xs text-ink-12 transition-colors focus:border-primary focus:outline-none"
-          >
-            <option value="" disabled>
-              Pilih kategori promo
-            </option>
-            {PROMO_TYPE_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
+        {/* Profile & Category Select */}
+        <div className="mt-4 grid max-w-2xl gap-4 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <label
+              htmlFor="import-profile-select"
+              className="block text-xs font-medium text-ink-11"
+            >
+              Profil Dokumen <span className="text-red-500">*</span>
+            </label>
+            <select
+              id="import-profile-select"
+              value={fileProfile}
+              onChange={(e) => {
+                setFileProfile(e.target.value as "FCID_MONITORING" | "CN_BR4");
+                setUploadError(null);
+              }}
+              className="w-full rounded-lg border border-line bg-panel px-3 py-2 text-xs text-ink-12 transition-colors focus:border-primary focus:outline-none"
+            >
+              <option value="FCID_MONITORING">Monitoring FCID (Master Promo)</option>
+              <option value="CN_BR4">Mutasi GL BR4 (CN Terpakai)</option>
+            </select>
+          </div>
+
+          {fileProfile !== "CN_BR4" && (
+            <div className="space-y-1.5">
+              <label
+                htmlFor="import-category-select"
+                className="block text-xs font-medium text-ink-11"
+              >
+                Kategori Promo <span className="text-red-500">*</span>
+              </label>
+              <select
+                id="import-category-select"
+                value={category}
+                onChange={(e) => {
+                  setCategory(e.target.value);
+                  setUploadError(null);
+                }}
+                className="w-full rounded-lg border border-line bg-panel px-3 py-2 text-xs text-ink-12 transition-colors focus:border-primary focus:outline-none"
+              >
+                <option value="" disabled>
+                  Pilih kategori promo
+                </option>
+                {PROMO_TYPE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
 
         {/* Dropzone */}
@@ -197,7 +229,11 @@ export default function ImportUploadPage() {
           <Button
             type="button"
             variant="default"
-            disabled={!selectedFile || !category || uploading}
+            disabled={
+              !selectedFile ||
+              (fileProfile !== "CN_BR4" && !category) ||
+              uploading
+            }
             onClick={handleUpload}
             className="min-w-[140px]"
           >
