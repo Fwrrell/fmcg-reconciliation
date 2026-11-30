@@ -186,4 +186,90 @@ export interface RekapProgramRow {
   selisih_anggaran_vs_claim: number;
   status_reconciled: boolean;
   claim_count: number;
+  cn_total?: number;
+  cn_terpakai?: number;
+  status_aging?: AgingStatus;
+}
+
+export type AgingStatus =
+  | "SELESAI"
+  | "SUDAH_CN_BELUM_DIPAKAI"
+  | "SUDAH_CLAIM_BELUM_CN"
+  | "BELUM_CLAIM";
+
+export interface AgingRow {
+  promo_id: string;
+  kode_promo: string;
+  nama_promo: string;
+  periode: string;
+  nilai_tertahan: number;
+  status_aging: AgingStatus;
+  realisasi_total: number;
+  claim_total: number;
+  cn_total: number;
+  cn_terpakai: number;
+}
+
+export interface AgingAnomaly {
+  kode: string;
+  label: string;
+  jumlah: number;
+  nilai: number;
+}
+
+export interface AgingStatusTotal {
+  jumlah: number;
+  nilai: number;
+}
+
+export interface AgingStatusCardSummary extends AgingStatusTotal {
+  status: AgingStatus;
+  label: string;
+}
+
+export interface AgingSummary {
+  BELUM_CLAIM: AgingStatusTotal;
+  SUDAH_CLAIM_BELUM_CN: AgingStatusTotal;
+  SUDAH_CN_BELUM_DIPAKAI: AgingStatusTotal;
+  SELESAI: AgingStatusTotal;
+  statuses: AgingStatusCardSummary[];
+  status_order: AgingStatus[];
+  total_nilai_tertahan: number;
+  anomali_count: number;
+  anomali: AgingAnomaly[];
+}
+
+export type AgingDetailKind = "realisasi" | "claim" | "credit_note" | "cn_usage";
+
+export interface AgingDetailRow {
+  id: string;
+  kind: AgingDetailKind;
+  source: AgingDetailKind;
+  identifier: string;
+  date: string | null;
+  periode: string;
+  promo_id: string;
+  kode_promo: string;
+  nama_promo: string;
+  amount: number;
+  status_dokumen: string;
+  ref: {
+    id: string;
+    kind: AgingDetailKind;
+  };
+}
+
+export interface SelisihDefinisiRow {
+  promo_id: string;
+  kode_promo: string;
+  nama_promo: string;
+  periode: string;
+  kwitansi_total: number;
+  dpp: number;
+  ppn: number;
+  pph: number;
+  hasil_sistem: number;
+  hasil_ledger_lama: number;
+  selisih: number;
+  penjelasan: string;
 }

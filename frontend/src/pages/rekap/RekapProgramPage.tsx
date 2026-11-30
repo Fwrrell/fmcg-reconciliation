@@ -12,6 +12,7 @@ import {
 import { PageHeader } from "@/components/common/PageHeader";
 import { EmptyState } from "@/components/common/EmptyState";
 import { ErrorState } from "@/components/common/ErrorState";
+import { StatusBadge } from "@/components/common/StatusBadge";
 import { DataTable, type DataTableColumn } from "@/components/easyui/data-table";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/form";
@@ -187,6 +188,42 @@ export default function RekapProgramPage() {
         align: "center",
         width: "90px",
         cell: (r) => <span className="font-mono text-xs font-semibold">{r.claim_count}</span>,
+      },
+      {
+        key: "cn_total",
+        header: "CN",
+        accessor: (r) => r.cn_total ?? 0,
+        align: "right",
+        width: "145px",
+        cell: (r) => (
+          <span className="font-mono text-xs text-neutral-700 dark:text-neutral-300">
+            {r.cn_total !== undefined ? formatRupiah(r.cn_total) : "—"}
+          </span>
+        ),
+      },
+      {
+        key: "cn_terpakai",
+        header: "CN Terpakai",
+        accessor: (r) => r.cn_terpakai ?? 0,
+        align: "right",
+        width: "145px",
+        cell: (r) => (
+          <span className="font-mono text-xs text-neutral-700 dark:text-neutral-300">
+            {r.cn_terpakai !== undefined ? formatRupiah(r.cn_terpakai) : "—"}
+          </span>
+        ),
+      },
+      {
+        key: "status_aging",
+        header: "Status Aging",
+        accessor: (r) => r.status_aging || "-",
+        width: "190px",
+        cell: (r) =>
+          r.status_aging ? (
+            <StatusBadge status={r.status_aging} />
+          ) : (
+            <span className="text-xs text-neutral-400">—</span>
+          ),
       },
     ],
     []

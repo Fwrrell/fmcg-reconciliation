@@ -1,5 +1,12 @@
 import { api } from "./api";
-import type { RekapProgramRow } from "@/types/finance";
+import type {
+  AgingDetailRow,
+  AgingRow,
+  AgingStatus,
+  AgingSummary,
+  RekapProgramRow,
+  SelisihDefinisiRow,
+} from "@/types/finance";
 
 export interface GetRekapProgramParams {
   division_id?: string;
@@ -67,6 +74,9 @@ export async function getRekapProgram(
       selisih_anggaran_vs_claim: anggaran - totalClaim,
       status_reconciled: reconciled,
       claim_count: claimCount,
+      cn_total: r.cn_total !== undefined && r.cn_total !== null ? Number(r.cn_total) : undefined,
+      cn_terpakai: r.cn_terpakai !== undefined && r.cn_terpakai !== null ? Number(r.cn_terpakai) : undefined,
+      status_aging: r.status_aging || undefined,
     };
   });
 
@@ -92,15 +102,13 @@ export async function getRekapProgram(
   };
 }
 
-export async function downloadRekapExcel(params?: GetRekapProgramParams): Promise<void> {
-  const queryParams = {
-    ...params,
-    periode_from: params?.periode_from || params?.periode_month,
-    periode_to: params?.periode_to || params?.periode_month,
-  };
-
-  const response = await api.get("/rekap/program/export.xlsx", {
-    params: queryParams,
+async function downloadExcelBlob(
+  path: string,
+  params: object | undefined,
+  fallbackFilename: string,
+): Promise<void> {
+  const response = await api.get(path, {
+    params,
     responseType: "blob",
   });
 
@@ -108,7 +116,7 @@ export async function downloadRekapExcel(params?: GetRekapProgramParams): Promis
   const link = document.createElement("a");
   link.href = url;
   const disp = response.headers["content-disposition"] as string | undefined;
-  let filename = "Rekap_Program.xlsx";
+  let filename = fallbackFilename;
   if (disp) {
     const m = /filename\*=UTF-8''([^;]+)/i.exec(disp);
     if (m) {
@@ -123,6 +131,107 @@ export async function downloadRekapExcel(params?: GetRekapProgramParams): Promis
   link.click();
   link.remove();
   URL.revokeObjectURL(url);
+}
+
+export async function downloadRekapExcel(params?: GetRekapProgramParams): Promise<void> {
+  const queryParams = {
+    ...params,
+    periode_from: params?.periode_from || params?.periode_month,
+    periode_to: params?.periode_to || params?.periode_month,
+  };
+  await downloadExcelBlob("/rekap/program/export.xlsx", queryParams, "Rekap_Program.xlsx");
+}
+
+export interface GetAgingParams {
+  division_id?: string;
+  periode_from?: string;
+  periode_to?: string;
+  promo_id?: string;
+  status?: AgingStatus;
+  q?: string;
+  page?: number;
+  size?: number;
+}
+
+export interface GetAgingResponse {
+  data: AgingRow[];
+  summary: AgingSummary;
+  meta: {
+    page: number;
+    size: number;
+    total: number;
+    total_pages: number;
+  };
+}
+
+export async function getAging(params?: GetAgingParams): Promise<GetAgingResponse> {
+  const resp = await api.get<GetAgingResponse>("/rekap/aging", { params });
+  return resp.data;
+}
+
+export interface GetAgingDetailParams {
+  division_id?: string;
+  status?: AgingStatus;
+  periode_from?: string;
+  periode_to?: string;
+  promo_id?: string;
+  page?: number;
+  size?: number;
+}
+
+export interface GetAgingDetailResponse {
+  data: AgingDetailRow[];
+  meta: {
+    page: number;
+    size: number;
+    total: number;
+    total_pages: number;
+  };
+  summary: {
+    total_amount: number;
+    count: number;
+  };
+}
+
+export async function getAgingDetail(
+  params?: GetAgingDetailParams,
+): Promise<GetAgingDetailResponse> {
+  const resp = await api.get<GetAgingDetailResponse>("/rekap/aging/detail", { params });
+  return resp.data;
+}
+
+export async function downloadAgingExcel(params?: GetAgingParams): Promise<void> {
+  await downloadExcelBlob("/rekap/aging/export.xlsx", params, "Rekap_Aging.xlsx");
+}
+
+export async function downloadBukuBesarExcel(params?: {
+  division_id?: string;
+  periode_from?: string;
+  periode_to?: string;
+}): Promise<void> {
+  await downloadExcelBlob("/rekap/buku-besar/export.xlsx", params, "Buku_Besar.xlsx");
+}
+
+export interface GetSelisihDefinisiResponse {
+  data: SelisihDefinisiRow[];
+  meta: {
+    page: number;
+    size: number;
+    total: number;
+    total_pages: number;
+  };
+  summary: {
+    count: number;
+  };
+}
+
+export async function getSelisihDefinisi(params?: {
+  division_id?: string;
+  periode_from?: string;
+  periode_to?: string;
+}): Promise<GetSelisihDefinisiResponse> {
+  const resp = await api.get<GetSelisihDefinisiResponse>("/rekap/selisih-definisi", { params });
+  return resp.data;
 }
 
 export function getRekapExcelUrl(params?: GetRekapProgramParams): string {
