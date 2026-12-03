@@ -14,7 +14,7 @@ from app.models.import_model import ImportBatch, ImportRow
 from app.models.promo import Promo, PromoEntri
 from app.models.realisasi import Realisasi, RealisasiBaris, RealisasiProgram
 from app.models.user import AppUser, Division, UserDivision
-from app.services.aging_service import get_rekap_aging
+from app.services.aging_service import AgingService
 from app.services.auth_service import create_access_token
 from app.services.budget_service import get_budget_usage
 from app.services.claim_service import ClaimService
@@ -24,7 +24,7 @@ from app.services.import_engine import post_staging_batch
 from app.services.password_service import hash_password
 from app.services.promo_service import PromoService
 from app.services.realisasi_service import RealisasiService
-from app.services.rekap_service import get_rekap_program
+from app.services.rekap_service import RekapService
 from app.utils.normalizer import normalize_cn_no
 
 
@@ -458,10 +458,10 @@ def test_cn_fr66_warning_hidden_claim_and_rekap_preservation(budget_env):
     assert fr66_audit is not None
 
     # Rekap & Aging must still include Claim even though Claim.is_hidden == True
-    rekap = get_rekap_program(div.id)
-    assert any(row["promo_id"] == str(promo.id) and row["total_claim"] == 1000000.0 for row in rekap)
-    aging = get_rekap_aging(div.id)
-    assert any(row["claim_id"] == str(claim_id) for row in aging["rows"])
+    rekap_rows, _, _ = RekapService.get_rekap_program(div.id)
+    assert any(row["promo_id"] == str(promo.id) and row["total_claim"] == 1000000.0 for row in rekap_rows)
+    aging_rows, _, _ = AgingService.get_aging(div.id)
+    assert any(row["promo_id"] == str(promo.id) for row in aging_rows)
 
 
 def test_br4_block_and_admin_override(budget_env):
@@ -547,7 +547,22 @@ def test_br4_block_and_admin_override(budget_env):
     )
     assert staff_resp.status_code == 403
 
-    # ADMIN override succeeds & marks payment status LEBIH_PAKAI
+    # ADMIN override succeeds & marks payment status LEBIH_PAKAI (approved by another admin for maker-checker)
+    approver = AppUser(
+        username=f"bg_approver_{budget_env['suffix']}",
+        email=f"bg_approver_{budget_env['suffix']}@demo.local",
+        full_name="Budget Approver 2",
+        status="ACTIVE",
+        is_admin=True,
+        password_hash=hash_password("DemoPass#2026!"),
+        must_change_password=False,
+        last_division_id=div.id,
+    )
+    db.session.add(approver)
+    db.session.flush()
+    db.session.add(UserDivision(user_id=approver.id, division_id=div.id, role="ADMIN"))
+    db.session.commit()
+
     admin_resp = client.post(
         f"/api/imports/{batch.id}/post",
         headers={"Authorization": f"Bearer {checker_tok}", "X-Division-Id": str(div.id)},
@@ -555,5 +570,14 @@ def test_br4_block_and_admin_override(budget_env):
     )
     assert admin_resp.status_code == 200
     usage_id = uuid.UUID(admin_resp.get_json()["data"]["usage_id"])
-    CnUsageService.approve_usage(usage_id, checker.id, div.id)
+    CnUsageService.approve_usage(usage_id, approver.id, div.id)
     assert CnUsageService.status_pembayaran_cn(cn_id)["status"] == "LEBIH_PAKAI"
+
+    # Cleanup approver before fixture teardown deletes division
+    CnUsage.query.filter(CnUsage.id == usage_id).update({"approved_by": None})
+    PromoAudit.query.filter(PromoAudit.actor_id == approver.id).delete(
+        synchronize_session=False
+    )
+    UserDivision.query.filter(UserDivision.user_id == approver.id).delete()
+    AppUser.query.filter(AppUser.id == approver.id).delete()
+    db.session.commit()
