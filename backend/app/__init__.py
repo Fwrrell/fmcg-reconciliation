@@ -56,8 +56,10 @@ def create_app(config_class=Config):
 
     @app.errorhandler(ApiError)
     def handle_api_error(error: ApiError):
-        payload = {"error": {"code": error.code, "message": error.message}}
-        return jsonify(payload), error.http_status
+        err_body = {"code": error.code, "message": error.message}
+        if error.details is not None:
+            err_body["details"] = error.details
+        return jsonify({"error": err_body}), error.http_status
 
     @app.errorhandler(HTTPException)
     def handle_http_error(error: HTTPException):
