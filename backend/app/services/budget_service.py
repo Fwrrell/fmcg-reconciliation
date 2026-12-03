@@ -54,6 +54,7 @@ def visibility_status_for(status: str, is_hidden: bool) -> str:
 def get_unrolled_entri_usage(
     promo_ids: List[uuid.UUID],
     exclude_entri_id: Optional[uuid.UUID] = None,
+    exclude_entri_ids: Optional[List[uuid.UUID]] = None,
 ) -> Dict[uuid.UUID, Decimal]:
     """Return {promo_id: nominal} for active PromoEntri rows not yet rolled up to active Realisasi."""
     ids = _unique_uuids(promo_ids)
@@ -82,6 +83,8 @@ def get_unrolled_entri_usage(
     )
     if exclude_entri_id is not None:
         query = query.filter(PromoEntri.id != exclude_entri_id)
+    if exclude_entri_ids:
+        query = query.filter(~PromoEntri.id.in_(exclude_entri_ids))
 
     rows = query.group_by(PromoEntri.promo_id).all()
     return {row.promo_id: quantize_money(Decimal(str(row.used))) for row in rows}
@@ -91,6 +94,7 @@ def get_budget_usage(
     promo_ids: List[uuid.UUID],
     exclude_realisasi_id: Optional[uuid.UUID] = None,
     exclude_entri_id: Optional[uuid.UUID] = None,
+    exclude_entri_ids: Optional[List[uuid.UUID]] = None,
 ) -> Dict[uuid.UUID, Decimal]:
     """Return {promo_id: total_nominal} combining active RealisasiProgram and unrolled active PromoEntri."""
     ids = _unique_uuids(promo_ids)
@@ -114,7 +118,9 @@ def get_budget_usage(
         row.promo_id: quantize_money(Decimal(str(row.used))) for row in rows
     }
 
-    entri_usage = get_unrolled_entri_usage(ids, exclude_entri_id=exclude_entri_id)
+    entri_usage = get_unrolled_entri_usage(
+        ids, exclude_entri_id=exclude_entri_id, exclude_entri_ids=exclude_entri_ids
+    )
     for pid, nominal in entri_usage.items():
         usage[pid] = quantize_money(usage.get(pid, Decimal("0.00")) + nominal)
 
@@ -189,6 +195,7 @@ def get_budget_errors(
     programs: List[Dict[str, Any]],
     exclude_realisasi_id: Optional[uuid.UUID] = None,
     exclude_entri_id: Optional[uuid.UUID] = None,
+    exclude_entri_ids: Optional[List[uuid.UUID]] = None,
 ) -> List[Dict[str, Any]]:
     """Return budget violations for Realisasi / Entri against Promo.budget_gross."""
     if not programs:
@@ -200,6 +207,7 @@ def get_budget_errors(
         promo_ids,
         exclude_realisasi_id=exclude_realisasi_id,
         exclude_entri_id=exclude_entri_id,
+        exclude_entri_ids=exclude_entri_ids,
     )
 
     promos = db.session.query(Promo).filter(Promo.id.in_(promo_ids)).all()
@@ -237,9 +245,16 @@ def get_budget_errors(
 def validate_budget(
     programs: List[Dict[str, Any]],
     exclude_realisasi_id: Optional[uuid.UUID] = None,
+    exclude_entri_id: Optional[uuid.UUID] = None,
+    exclude_entri_ids: Optional[List[uuid.UUID]] = None,
 ) -> None:
     """Raise ValueError with the first budget violation message, if any."""
-    errors = get_budget_errors(programs, exclude_realisasi_id=exclude_realisasi_id)
+    errors = get_budget_errors(
+        programs,
+        exclude_realisasi_id=exclude_realisasi_id,
+        exclude_entri_id=exclude_entri_id,
+        exclude_entri_ids=exclude_entri_ids,
+    )
     if errors:
         raise ValueError(errors[0]["message"])
 

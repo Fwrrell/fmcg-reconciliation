@@ -461,11 +461,14 @@ class RealisasiService:
                 })
             total_nom = sum(p["total_nominal"] for p in programs_summary)
             total_kw = sum(len(v) for v in grouped.values())
+            rolled_entri_ids = [e.id for entries in grouped.values() for e in entries]
             programs_for_budget = [
                 {"promo_id": p_id, "nominal": Decimal(str(sum(e.nominal for e in entries)))}
                 for p_id, entries in grouped.items()
             ]
-            budget_errors = get_budget_errors(programs_for_budget)
+            budget_errors = get_budget_errors(
+                programs_for_budget, exclude_entri_ids=rolled_entri_ids
+            )
             return {
                 "dry_run": True,
                 "periode_month": periode_month,
@@ -499,7 +502,8 @@ class RealisasiService:
             {"promo_id": p_id, "nominal": Decimal(str(sum(e.nominal for e in entries)))}
             for p_id, entries in grouped.items()
         ]
-        validate_budget(programs_for_budget)
+        rolled_entri_ids = [e.id for entries in grouped.values() for e in entries]
+        validate_budget(programs_for_budget, exclude_entri_ids=rolled_entri_ids)
 
         ppn_rate = Decimal("11.00")
         pph_rate = Decimal("2.00")
