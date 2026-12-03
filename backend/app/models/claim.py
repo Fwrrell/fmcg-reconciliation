@@ -70,6 +70,8 @@ class Claim(db.Model):
         ForeignKey("import_batch.id"), nullable=True
     )
     is_locked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_hidden: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
+    hidden_reason: Mapped[str | None] = mapped_column(String(50), nullable=True)
 
     created_by: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("app_user.id"), nullable=False

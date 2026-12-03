@@ -52,6 +52,8 @@ class CreditNote(db.Model):
         ForeignKey("document.id"), nullable=True
     )
     is_locked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_hidden: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
+    hidden_reason: Mapped[str | None] = mapped_column(String(50), nullable=True)
     koreksi_dari_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("credit_note.id"), nullable=True
     )

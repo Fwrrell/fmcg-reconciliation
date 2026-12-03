@@ -40,6 +40,8 @@ class Promo(db.Model):
     budget_soft: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
 
     is_claimable: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    is_hidden: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
+    hidden_reason: Mapped[str | None] = mapped_column(String(50), nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="DRAFT", nullable=False)
 
     created_by: Mapped[uuid.UUID] = mapped_column(
@@ -130,6 +132,8 @@ class PromoEntri(db.Model):
     )
 
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="DRAFT")
+    is_hidden: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
+    hidden_reason: Mapped[str | None] = mapped_column(String(50), nullable=True)
 
     submitted_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True

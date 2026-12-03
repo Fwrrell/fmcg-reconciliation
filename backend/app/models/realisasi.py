@@ -53,6 +53,8 @@ class Realisasi(db.Model):
     porsi_distributor: Mapped[Decimal] = mapped_column(
         Numeric(18, 2), nullable=False, default=Decimal("0.00")
     )
+    no_nd: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
+    total_pembanding: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
 
     is_ppn_included: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     ppn_rate: Mapped[Decimal] = mapped_column(
@@ -67,6 +69,8 @@ class Realisasi(db.Model):
     has_baris: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     is_claimable: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     is_locked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_hidden: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
+    hidden_reason: Mapped[str | None] = mapped_column(String(50), nullable=True)
 
     status: Mapped[str] = mapped_column(
         String(20), default="DRAFT", nullable=False
@@ -161,6 +165,7 @@ class RealisasiBaris(db.Model):
     )
 
     no_invoice: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
+    no_nd: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
     tgl_invoice: Mapped[date | None] = mapped_column(Date, nullable=True)
     outlet_code: Mapped[str | None] = mapped_column(String(50), nullable=True)
     outlet_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
