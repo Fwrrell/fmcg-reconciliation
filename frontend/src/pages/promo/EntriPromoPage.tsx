@@ -25,6 +25,7 @@ const STATUS_FILTERS = [
   { value: "APPROVED", label: "Disetujui" },
   { value: "DRAFT", label: "Draf" },
   { value: "REJECTED", label: "Ditolak" },
+  { value: "HIDDEN", label: "Hidden (Realisasi)" },
 ];
 
 function formatDateTime(value: string | null) {
@@ -205,13 +206,13 @@ export default function EntriPromoPage() {
       {
         key: "status",
         header: "Status",
-        accessor: (r) => r.status,
+        accessor: (r) => r.visibility_status || r.status,
         cell: (r) => (
           <span title={r.reject_reason ?? undefined} className="whitespace-nowrap">
-            <StatusBadge status={r.status} />
+            <StatusBadge status={r.visibility_status || r.status} />
           </span>
         ),
-        width: "115px",
+        width: "130px",
       },
     ],
     []

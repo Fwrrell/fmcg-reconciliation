@@ -1,5 +1,5 @@
 import { useState, useMemo } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { Link, useParams, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -10,6 +10,8 @@ import {
   Info,
   Building,
   Pencil,
+  FileText,
+  ExternalLink,
 } from "lucide-react";
 import { StatusBadge } from "@/components/common/StatusBadge";
 import { Button } from "@/components/ui/button";
@@ -27,7 +29,9 @@ import { formatRupiah } from "@/lib/promo";
 import { useAuthStore } from "@/store/useAuthStore";
 import { getApiErrorMessage } from "@/lib/errors";
 import { useRole } from "@/app/guards";
+import { can } from "@/lib/permissions";
 import { RealisasiCreateModal } from "./RealisasiCreateModal";
+import { RealisasiNdModal } from "./RealisasiNdModal";
 
 export default function RealisasiDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -42,6 +46,7 @@ export default function RealisasiDetailPage() {
   const [voidPromptOpen, setVoidPromptOpen] = useState(false);
   const [voidReason, setVoidReason] = useState("");
   const [isEditOpen, setIsEditOpen] = useState(false);
+  const [isNdModalOpen, setIsNdModalOpen] = useState(false);
 
   const { data: realisasi, isLoading, isError, error, refetch } = useQuery({
     queryKey: ["realisasi-detail", id],
@@ -129,6 +134,17 @@ export default function RealisasiDetailPage() {
         cell: (r) => (
           <span className="font-mono text-xs font-bold text-neutral-900 dark:text-neutral-100">
             {r.no_invoice || "-"}
+          </span>
+        ),
+      },
+      {
+        key: "no_nd",
+        header: "No. ND",
+        accessor: (r) => r.no_nd || "-",
+        width: "145px",
+        cell: (r) => (
+          <span className="font-mono text-xs text-neutral-700 dark:text-neutral-300">
+            {r.no_nd || "-"}
           </span>
         ),
       },
@@ -236,6 +252,12 @@ export default function RealisasiDetailPage() {
   }
 
   const canEdit = realisasi.status === "DRAFT";
+  const canEditNd = Boolean(
+    can(role, "realisasi.write") && !realisasi.is_locked && realisasi.status !== "CANCELLED"
+  );
+  const hasPembanding = Boolean(
+    realisasi.has_pembanding ?? realisasi.total_pembanding > 0
+  );
 
   return (
     <div className="space-y-6">
@@ -265,6 +287,16 @@ export default function RealisasiDetailPage() {
 
         {/* Action Buttons */}
         <div className="flex flex-wrap items-center gap-2">
+          {canEditNd && (
+            <Button
+              variant="outline"
+              onClick={() => setIsNdModalOpen(true)}
+              className="flex items-center gap-2 shadow-xs"
+            >
+              <FileText className="size-4" />
+              <span>Input / Edit ND</span>
+            </Button>
+          )}
           {canEdit && (
             <Button
               variant="outline"
@@ -292,7 +324,7 @@ export default function RealisasiDetailPage() {
               {isMaker && (
                 <div className="flex items-center gap-1.5 rounded-lg bg-amber-50 px-3 py-1.5 text-xs text-amber-700 dark:bg-amber-950/30 dark:text-amber-300">
                   <Info className="size-4 shrink-0" />
-                  <span>Anda pembuat draf ini (Maker != Checker berlaku).</span>
+                  <span>Anda pembuat draf ini (tidak dapat menyetujui milik sendiri).</span>
                 </div>
               )}
               <Button
@@ -378,10 +410,14 @@ export default function RealisasiDetailPage() {
           </div>
           <div className="mt-1 text-xs text-neutral-500">
             Sumber:{" "}
-            {realisasi.sumber === "KWITANSI"
+            {realisasi.sumber === "KWITANSI" || realisasi.sumber === "ROLLUP_KWITANSI"
               ? "Kwitansi"
-              : realisasi.sumber === "ROLLUP_KWITANSI"
-              ? "Rollup Kwitansi"
+              : realisasi.sumber === "MANUAL"
+              ? "Manual"
+              : realisasi.sumber === "IMPORT"
+              ? "Import"
+              : realisasi.sumber === "LEGACY"
+              ? "Legacy"
               : realisasi.sumber}
           </div>
         </div>
@@ -410,21 +446,26 @@ export default function RealisasiDetailPage() {
           <div className="text-xs text-neutral-500">Selisih Pembanding</div>
           <div
             className={`mt-1 font-mono text-xl font-bold ${
-              !realisasi.total_pembanding
+              !hasPembanding
                 ? "text-neutral-400 dark:text-neutral-500"
                 : realisasi.selisih === 0
                 ? "text-success-600 dark:text-success-400"
                 : "text-amber-600 dark:text-amber-400"
             }`}
           >
-            {!realisasi.total_pembanding ? "-" : formatRupiah(realisasi.selisih)}
+            {!hasPembanding ? "-" : formatRupiah(realisasi.selisih)}
           </div>
           <div className="mt-1 text-xs text-neutral-500">
-            {!realisasi.total_pembanding
+            {realisasi.no_nd && (
+              <span className="mr-1.5 font-mono font-semibold text-neutral-700 dark:text-neutral-300">
+                ND: {realisasi.no_nd} •
+              </span>
+            )}
+            {!hasPembanding
               ? "Belum ada pembanding"
               : realisasi.selisih === 0
               ? "Seimbang 100%"
-              : "Perlu verifikasi klaim"}
+              : `Pembanding ${formatRupiah(realisasi.total_pembanding)}`}
           </div>
         </div>
       </div>
@@ -474,15 +515,39 @@ export default function RealisasiDetailPage() {
       </div>
 
       {/* Program Terkait Section */}
-      <div className="rounded-xl border border-neutral-200 bg-white p-5 shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
-        <div className="mb-3 flex items-center justify-between">
+      <div className="rounded-xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-bold text-neutral-900 dark:text-white">
               Program Terkait ({realisasi.programs?.length || 0})
             </h2>
             <p className="text-xs text-neutral-500">
-              Alokasi nilai realisasi berdasarkan program promo yang tercakup dalam realisasi ini.
+              Klik badge kode promo untuk membuka detail Master Promo, atau lihat Claim tertaut.
             </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {realisasi.programs?.map((prog) => (
+              <Link
+                key={`badge-${prog.id}`}
+                to={`/promo/master/${prog.promo_id}`}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-primary-300 bg-primary-50/70 px-2.5 py-1 text-xs font-semibold text-primary-800 hover:bg-primary-100 dark:border-primary-800 dark:bg-primary-950/40 dark:text-primary-200"
+              >
+                <span className="font-mono">{prog.kode_promo || "-"}</span>
+                <span className="text-[11px] font-normal">({formatRupiah(prog.nominal)})</span>
+                <ExternalLink className="size-3" />
+              </Link>
+            ))}
+            {realisasi.claim_links?.map((cl) => (
+              <Link
+                key={`cl-${cl.id}`}
+                to={`/claim/${cl.id}`}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50/70 px-2.5 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200"
+              >
+                <span className="font-mono">Claim {cl.no_claim}</span>
+                <span className="text-[11px] font-normal">({formatRupiah(cl.nominal)})</span>
+                <ExternalLink className="size-3" />
+              </Link>
+            ))}
           </div>
         </div>
 
@@ -537,13 +602,26 @@ export default function RealisasiDetailPage() {
 
       {/* Baris Table */}
       <div className="space-y-3 rounded-xl border border-neutral-200 bg-white p-5 shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
-        <div>
-          <h2 className="text-base font-bold text-neutral-900 dark:text-white">
-            Daftar Baris Realisasi ({realisasi.baris?.length || 0})
-          </h2>
-          <p className="text-xs text-neutral-500">
-            Daftar transaksi realisasi beserta nilai pembanding dan selisihnya.
-          </p>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="text-base font-bold text-neutral-900 dark:text-white">
+              Daftar Baris Realisasi ({realisasi.baris?.length || 0})
+            </h2>
+            <p className="text-xs text-neutral-500">
+              Daftar transaksi realisasi beserta nomor ND, nilai pembanding, dan selisihnya.
+            </p>
+          </div>
+          {canEditNd && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setIsNdModalOpen(true)}
+              className="flex items-center gap-1.5 self-start sm:self-auto"
+            >
+              <FileText className="size-3.5" />
+              <span>Input / Edit ND Pembanding</span>
+            </Button>
+          )}
         </div>
 
         <DataTable
@@ -571,7 +649,7 @@ export default function RealisasiDetailPage() {
               Tolak Realisasi Ini?
             </h3>
             <p className="mt-1 text-xs text-neutral-500">
-              Masukkan alasan penolakan agar pembuat (maker) dapat memperbaiki dokumen atau nominal.
+              Tuliskan alasan penolakan agar pembuat dokumen dapat memperbaiki data atau nominalnya.
             </p>
             <textarea
               value={rejectCatatan}
@@ -647,6 +725,17 @@ export default function RealisasiDetailPage() {
         onClose={() => setIsEditOpen(false)}
         onSuccess={() => refetch()}
         initial={realisasi}
+      />
+
+      {/* Input / Edit ND Pembanding Modal */}
+      <RealisasiNdModal
+        isOpen={isNdModalOpen}
+        onClose={() => setIsNdModalOpen(false)}
+        onSuccess={() => {
+          setActionSuccess("Data ND & pembanding berhasil diperbarui.");
+          refetch();
+        }}
+        realisasi={realisasi}
       />
     </div>
   );

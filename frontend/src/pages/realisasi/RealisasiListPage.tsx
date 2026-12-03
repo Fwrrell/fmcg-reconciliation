@@ -37,18 +37,19 @@ export default function RealisasiListPage() {
   const activeDivisionId = useAuthStore((s) => s.activeDivisionId);
   const [search, setSearch] = useState("");
   const [periodeMonth, setPeriodeMonth] = useState("");
-  const [selectedStatus, setSelectedStatus] = useState<RealisasiStatus | "ALL">("ALL");
+  const [selectedStatus, setSelectedStatus] = useState<RealisasiStatus | "ALL" | "HIDDEN">("ALL");
   const [isGenerateOpen, setIsGenerateOpen] = useState(false);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
 
   const { data, isLoading, isError, error, refetch } = useQuery({
-    queryKey: ["realisasi-list", activeDivisionId, periodeMonth, selectedStatus],
+    queryKey: ["realisasi-list", activeDivisionId, periodeMonth, selectedStatus, search],
     queryFn: () =>
       listRealisasi({
         division_id: activeDivisionId || undefined,
         periode_month: periodeMonth || undefined,
         status: selectedStatus === "ALL" ? undefined : selectedStatus,
+        q: search.trim() || undefined,
         size: 100,
       }),
   });
@@ -77,6 +78,7 @@ export default function RealisasiListPage() {
         const matchHeader =
           r.kode_promo?.toLowerCase().includes(q) ||
           r.nama_promo?.toLowerCase().includes(q) ||
+          r.no_nd?.toLowerCase().includes(q) ||
           r.periode_month.includes(q);
         if (matchHeader) return true;
         if (r.programs) {
@@ -186,11 +188,26 @@ export default function RealisasiListPage() {
         width: "130px",
         cell: (r) => (
           <span className="inline-flex items-center gap-1 rounded-md bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
-            {r.sumber === "ROLLUP_KWITANSI"
-              ? "Rollup Kwitansi"
-              : r.sumber === "KWITANSI"
+            {r.sumber === "ROLLUP_KWITANSI" || r.sumber === "KWITANSI"
               ? "Kwitansi"
+              : r.sumber === "MANUAL"
+              ? "Manual"
+              : r.sumber === "IMPORT"
+              ? "Import"
+              : r.sumber === "LEGACY"
+              ? "Legacy"
               : r.sumber}
+          </span>
+        ),
+      },
+      {
+        key: "no_nd",
+        header: "No. ND",
+        accessor: (r) => r.no_nd || "-",
+        width: "140px",
+        cell: (r) => (
+          <span className="font-mono text-xs text-neutral-700 dark:text-neutral-300">
+            {r.no_nd || "-"}
           </span>
         ),
       },
@@ -199,33 +216,54 @@ export default function RealisasiListPage() {
         header: "Total Realisasi",
         accessor: (r) => r.total_bruto,
         align: "right",
-        width: "150px",
+        width: "155px",
         cell: (r) => (
-          <span className="font-mono text-xs font-bold text-neutral-900 dark:text-neutral-100">
-            {formatRupiah(r.total_bruto)}
+          <div className="text-right font-mono text-xs">
+            <div className="font-bold text-neutral-900 dark:text-neutral-100">
+              {formatRupiah(r.total_bruto)}
+            </div>
+            <div className="text-[11px] text-neutral-500">
+              Sisa klaim: {formatRupiah(r.claim_remaining ?? r.total_bruto)}
+            </div>
+          </div>
+        ),
+      },
+      {
+        key: "total_claimed",
+        header: "Terklaim",
+        accessor: (r) => r.total_claimed ?? 0,
+        align: "right",
+        width: "135px",
+        cell: (r) => (
+          <span className="font-mono text-xs text-neutral-700 dark:text-neutral-300">
+            {formatRupiah(r.total_claimed ?? 0)}
           </span>
         ),
       },
       {
         key: "total_pembanding",
-        header: "Pembanding DPC/ND",
+        header: "Pembanding ND",
         accessor: (r) => r.total_pembanding,
         align: "right",
         width: "150px",
-        cell: (r) => (
-          <span className="font-mono text-xs text-neutral-600 dark:text-neutral-400">
-            {r.total_pembanding > 0 ? formatRupiah(r.total_pembanding) : "-"}
-          </span>
-        ),
+        cell: (r) => {
+          const hasComp = r.has_pembanding ?? r.total_pembanding > 0;
+          return (
+            <span className="font-mono text-xs text-neutral-600 dark:text-neutral-400">
+              {hasComp ? formatRupiah(r.total_pembanding) : "-"}
+            </span>
+          );
+        },
       },
       {
         key: "selisih",
-        header: "Selisih Variance",
+        header: "Selisih",
         accessor: (r) => r.selisih,
         align: "right",
         width: "130px",
         cell: (r) => {
-          if (!r.total_pembanding) return <span className="text-xs text-neutral-400">-</span>;
+          const hasComp = r.has_pembanding ?? r.total_pembanding > 0;
+          if (!hasComp) return <span className="text-xs text-neutral-400">-</span>;
           const isZero = r.selisih === 0;
           return (
             <span
@@ -243,9 +281,9 @@ export default function RealisasiListPage() {
       {
         key: "status",
         header: "Status",
-        accessor: (r) => r.status,
-        width: "120px",
-        cell: (r) => <StatusBadge status={r.status} />,
+        accessor: (r) => r.visibility_status || r.status,
+        width: "130px",
+        cell: (r) => <StatusBadge status={r.visibility_status || r.status} />,
       },
     ],
     []
@@ -255,8 +293,8 @@ export default function RealisasiListPage() {
     <div className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <PageHeader
-          title="Realisasi Promo (Tahap 3)"
-          description="Konsolidasi kwitansi terverifikasi menjadi angka realisasi resmi dan verifikasi pembanding DPC/ND."
+          title="Realisasi Promo"
+          description="Kelola realisasi promo dari kwitansi yang sudah disetujui dan cocokkan dengan pembanding ND."
         />
         <div className="flex flex-wrap items-center gap-2">
           <Button
@@ -266,7 +304,7 @@ export default function RealisasiListPage() {
             className="flex items-center gap-2 shadow-xs"
           >
             <Download className="size-4" />
-            <span>Export</span>
+            <span>Export Excel</span>
           </Button>
           <Button
             variant="outline"
@@ -281,7 +319,7 @@ export default function RealisasiListPage() {
             className="flex items-center gap-2 shadow-xs"
           >
             <Layers className="size-4" />
-            <span>Generate dari Kwitansi (Rollup)</span>
+            <span>Generate dari Kwitansi</span>
           </Button>
         </div>
       </div>
@@ -327,13 +365,13 @@ export default function RealisasiListPage() {
 
         <div className="rounded-xl border border-neutral-200/80 bg-white p-4 shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
           <div className="flex items-center justify-between text-neutral-500">
-            <span className="text-xs font-medium">Selisih Variance Pembanding</span>
+            <span className="text-xs font-medium">Total Selisih Pembanding</span>
             <AlertTriangle className="size-4 text-amber-500" />
           </div>
           <div className="mt-2 font-mono text-xl font-bold text-amber-600 dark:text-amber-400">
             {formatRupiah(kpis.totalVariance)}
           </div>
-          <div className="mt-1 text-xs text-neutral-500">Perbedaan kwitansi vs DPC/ND</div>
+          <div className="mt-1 text-xs text-neutral-500">Selisih nilai realisasi vs ND</div>
         </div>
       </div>
 
@@ -343,7 +381,7 @@ export default function RealisasiListPage() {
           <div className="relative min-w-[220px] flex-1 max-w-sm">
             <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-neutral-400" />
             <Input
-              placeholder="Cari kode promo atau nama..."
+              placeholder="Cari kode promo, nama, atau No. ND..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="pl-9 text-xs"
@@ -363,7 +401,7 @@ export default function RealisasiListPage() {
 
           <select
             value={selectedStatus}
-            onChange={(e) => setSelectedStatus(e.target.value as RealisasiStatus | "ALL")}
+            onChange={(e) => setSelectedStatus(e.target.value as RealisasiStatus | "ALL" | "HIDDEN")}
             className="h-9 rounded-lg border border-neutral-200 bg-white px-3 text-xs text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
           >
             <option value="ALL">Semua Status</option>
@@ -372,6 +410,7 @@ export default function RealisasiListPage() {
             <option value="APPROVED">Disetujui</option>
             <option value="REJECTED">Ditolak</option>
             <option value="CANCELLED">Dibatalkan</option>
+            <option value="HIDDEN">Hidden (Habis)</option>
           </select>
         </div>
       </div>
@@ -385,7 +424,7 @@ export default function RealisasiListPage() {
       ) : rows.length === 0 && !isLoading ? (
         <EmptyState
           title="Belum Ada Realisasi Promo"
-          description="Gunakan tombol 'Generate dari Kwitansi (Rollup)' atau 'Buat Realisasi' untuk membuat realisasi baru periode ini."
+          description="Klik 'Generate dari Kwitansi' untuk menggabungkan kwitansi yang sudah disetujui, atau 'Buat Realisasi' untuk input manual."
           action={
             <div className="flex items-center gap-2">
               <Button
@@ -398,7 +437,7 @@ export default function RealisasiListPage() {
               </Button>
               <Button onClick={() => setIsGenerateOpen(true)} className="flex items-center gap-2">
                 <Layers className="size-4" />
-                <span>Generate Realisasi Sekarang</span>
+                <span>Generate Realisasi</span>
               </Button>
             </div>
           }

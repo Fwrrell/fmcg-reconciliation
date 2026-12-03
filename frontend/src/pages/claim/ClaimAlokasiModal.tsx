@@ -223,9 +223,12 @@ export function ClaimAlokasiModal({
                           size="sm"
                           onClick={() => handleAllocate(item)}
                           disabled={
-                            isAllocating !== null || currentInput <= 0 || currentInput > sisaClaim
+                            isAllocating !== null ||
+                            currentInput <= 0 ||
+                            currentInput > sisaClaim ||
+                            currentInput > item.remaining_unallocated + 0.01
                           }
-                          className="h-8 gap-1 px-3 text-xs"
+                          className="h-8 gap-1 px-3 text-xs whitespace-nowrap"
                         >
                           {isAllocating === item.realisasi_baris_id ? (
                             <Loader2 className="size-3.5 animate-spin" />

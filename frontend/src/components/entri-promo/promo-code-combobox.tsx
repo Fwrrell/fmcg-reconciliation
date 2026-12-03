@@ -62,7 +62,10 @@ export function PromoCodeCombobox({
 
     const timer = window.setTimeout(async () => {
       try {
-        const results = await searchMasterPromos(divisionId, query.trim());
+        const results = await searchMasterPromos(divisionId, query.trim(), {
+          for_assign: true,
+          assign_context: "entri",
+        });
         if (!cancelled) setOptions(results);
       } catch {
         if (!cancelled) setOptions([]);
@@ -176,12 +179,20 @@ export function PromoCodeCombobox({
                   <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-line bg-panel text-ink-10">
                     <Check className="h-3 w-3" />
                   </div>
-                  <div className="min-w-0">
-                    <p className="text-xs font-medium text-ink-12">
-                      {promo.kode_promo}
-                    </p>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-medium text-ink-12">
+                        {promo.kode_promo}
+                      </p>
+                      <span className="shrink-0 text-[10px] font-medium tabular-nums text-ink-10">
+                        {promo.budget_remaining == null
+                          ? "Tanpa batas budget"
+                          : `Sisa Rp ${promo.budget_remaining.toLocaleString("id-ID")}`}
+                      </span>
+                    </div>
                     <p className="truncate text-[11px] text-ink-11">
                       {promo.nama_promo} · {promo.jenis_promo.replaceAll("_", " ")}
+                      {(promo.entri_count ?? 0) > 0 ? ` · ${promo.entri_count} entri aktif` : ""}
                     </p>
                   </div>
                 </button>

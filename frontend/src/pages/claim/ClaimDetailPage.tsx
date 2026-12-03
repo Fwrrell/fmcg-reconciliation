@@ -1,5 +1,5 @@
 import { useState, useMemo } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { Link, useParams, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -15,8 +15,9 @@ import {
   Edit3,
   FileSpreadsheet,
   Info,
+  ExternalLink,
 } from "lucide-react";
-import { StatusBadge } from "@/components/common/StatusBadge";
+import { StatusBadge, statusLabel } from "@/components/common/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/form";
 import { DataTable, type DataTableColumn } from "@/components/easyui/data-table";
@@ -378,11 +379,11 @@ export default function ClaimDetailPage() {
               </h1>
               <StatusBadge status={claim.status} />
               <span className="rounded-md bg-neutral-100 px-2 py-0.5 text-xs font-semibold text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
-                Principal: {String(claim.status_principal || (claim as any).principal_status || "BELUM_DIAJUKAN").replace(/_/g, " ")}
+                Principal: {statusLabel(String(claim.status_principal || (claim as any).principal_status || "BELUM_DIAJUKAN"))}
               </span>
             </div>
             <p className="text-xs text-neutral-500">
-              Tanggal Claim: {claim.tgl_claim || "-"} • Periode: {claim.periode_claim || "-"} • Dibuat: {claim.created_at ? new Date(claim.created_at).toLocaleString("id-ID") : "-"}
+              Tanggal Klaim: {claim.tgl_claim || "-"} • Periode: {claim.periode_claim || "-"} • Dibuat: {claim.created_at ? new Date(claim.created_at).toLocaleString("id-ID") : "-"}
             </p>
           </div>
         </div>
@@ -409,7 +410,7 @@ export default function ClaimDetailPage() {
               className="flex items-center gap-2 shadow-xs"
             >
               <Send className="size-4" />
-              <span>Submit Klaim</span>
+              <span>Submit Claim</span>
             </Button>
           )}
 
@@ -418,7 +419,7 @@ export default function ClaimDetailPage() {
               {isMaker && (
                 <div className="flex items-center gap-1.5 rounded-lg bg-amber-50 px-3 py-1.5 text-xs text-amber-700 dark:bg-amber-950/30 dark:text-amber-300">
                   <Info className="size-4 shrink-0" />
-                  <span>Maker != Checker berlaku</span>
+                  <span>Anda pembuat claim ini (tidak dapat approve milik sendiri).</span>
                 </div>
               )}
               <Button
@@ -437,7 +438,7 @@ export default function ClaimDetailPage() {
                 className="flex items-center gap-2 bg-success-600 hover:bg-success-700"
               >
                 <CheckCircle2 className="size-4" />
-                <span>Approve Klaim</span>
+                <span>Approve Claim</span>
               </Button>
             </>
           )}
@@ -543,9 +544,35 @@ export default function ClaimDetailPage() {
 
         <div className="mt-4">
           {activeTab === "program" && (
-            <div className="space-y-2">
-              <div className="text-xs text-neutral-500">
-                Klaim ini menaungi program promosi berikut (D5 Multi-Program).
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs text-neutral-500">
+                  Klaim ini menaungi program promosi berikut (klik badge untuk ke detail Master Promo).
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {claim.programs?.map((prog) => (
+                    <Link
+                      key={`promo-badge-${prog.promo_id}`}
+                      to={`/promo/master/${prog.promo_id}`}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-primary-300 bg-primary-50/70 px-2.5 py-1 text-xs font-semibold text-primary-800 hover:bg-primary-100 dark:border-primary-800 dark:bg-primary-950/40 dark:text-primary-200"
+                    >
+                      <span className="font-mono">{prog.kode_promo || "-"}</span>
+                      <span className="text-[11px] font-normal">({formatRupiah(prog.nominal)})</span>
+                      <ExternalLink className="size-3" />
+                    </Link>
+                  ))}
+                  {claim.cn_links?.map((cnl) => (
+                    <Link
+                      key={`cn-badge-${cnl.id}`}
+                      to={`/cn/${cnl.id}`}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50/70 px-2.5 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200"
+                    >
+                      <span className="font-mono">CN {cnl.no_cn}</span>
+                      <span className="text-[11px] font-normal">({formatRupiah(cnl.nominal)})</span>
+                      <ExternalLink className="size-3" />
+                    </Link>
+                  ))}
+                </div>
               </div>
               <DataTable
                 rows={claim.programs || []}

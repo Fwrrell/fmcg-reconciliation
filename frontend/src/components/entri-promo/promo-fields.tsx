@@ -1,4 +1,6 @@
-import { Info, PenLine, ReceiptText } from "lucide-react";
+import { useEffect, useState } from "react";
+import { AlertTriangle, Info, PenLine, ReceiptText } from "lucide-react";
+import { searchMasterPromos } from "@/services/promo";
 import {
   FormItem,
   FormLabel,
@@ -39,6 +41,7 @@ export interface PromoFieldsProps {
   onChange: (patch: Partial<PromoFormValues>, source?: PromoSource) => void;
   disabled?: boolean;
   handwrittenCode?: string;
+  onMasterResolved?: (promo: MasterPromo | null) => void;
 }
 
 export function PromoFields({
@@ -49,7 +52,52 @@ export function PromoFields({
   onChange,
   disabled,
   handwrittenCode,
+  onMasterResolved,
 }: PromoFieldsProps) {
+  const [matchedPromo, setMatchedPromo] = useState<MasterPromo | null>(null);
+
+  useEffect(() => {
+    const code = values.promoCode.trim();
+    if (!divisionId || !code) {
+      onMasterResolved?.(null);
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const list = await searchMasterPromos(divisionId, code, {
+          assign_context: "entri",
+          size: 10,
+        });
+        const exact =
+          list.find(
+            (p) => p.kode_promo.trim().toLowerCase() === code.toLowerCase(),
+          ) ?? null;
+        if (!cancelled) {
+          setMatchedPromo(exact);
+          onMasterResolved?.(exact);
+        }
+      } catch {
+        if (!cancelled) {
+          setMatchedPromo(null);
+          onMasterResolved?.(null);
+        }
+      }
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [divisionId, values.promoCode, onMasterResolved]);
+
+  const activeMatchedPromo =
+    values.promoCode.trim() &&
+    matchedPromo &&
+    matchedPromo.kode_promo.trim().toLowerCase() === values.promoCode.trim().toLowerCase()
+      ? matchedPromo
+      : null;
   const grossAmount = parseNumericInput(values.grossAmount);
   const taxRate = parseTaxRate(values.taxRate);
   const tax = computeTax(grossAmount, values.useTax, taxRate);
@@ -83,6 +131,8 @@ export function PromoFields({
   };
 
   const handleSelectMaster = (option: MasterPromo) => {
+    setMatchedPromo(option);
+    onMasterResolved?.(option);
     onChange(
       {
         promoCode: option.kode_promo,
@@ -92,6 +142,14 @@ export function PromoFields({
       "master",
     );
   };
+
+  const hasExistingEntri = (activeMatchedPromo?.entri_count ?? 0) > 0;
+  const remainingBudget = activeMatchedPromo?.budget_remaining;
+  const overBudget =
+    remainingBudget != null &&
+    activeMatchedPromo?.budget_gross != null &&
+    activeMatchedPromo.budget_gross > 0 &&
+    grossAmount > remainingBudget + 0.01;
 
   return (
     <div className="space-y-4">
@@ -116,6 +174,28 @@ export function PromoFields({
           <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-full border border-[var(--status-review-edge)] bg-[var(--status-review-tint)] px-2.5 py-1 text-[10px] font-medium text-[var(--status-review-text)]">
             <PenLine className="h-3 w-3" />
             Tulisan di kwitansi: {handwrittenCode} · hanya petunjuk
+          </div>
+        )}
+        {hasExistingEntri && matchedPromo && (
+          <div className="mt-1.5 flex items-start gap-2 rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2 text-[11px] text-blue-900 dark:border-blue-900 dark:bg-blue-950/30 dark:text-blue-200">
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>
+              Program <strong>{matchedPromo.kode_promo}</strong> sudah memiliki{" "}
+              <strong>{matchedPromo.entri_count} entri aktif</strong> (total{" "}
+              {formatRupiah(matchedPromo.entri_active_total ?? 0)}).
+              {remainingBudget != null && matchedPromo.budget_gross != null && matchedPromo.budget_gross > 0
+                ? ` Sisa budget realisasi saat ini: ${formatRupiah(remainingBudget)}.`
+                : ""}
+            </span>
+          </div>
+        )}
+        {overBudget && (
+          <div className="mt-1.5 flex items-start gap-2 rounded-lg border border-red-300 bg-red-50/70 px-3 py-2 text-[11px] text-red-800 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>
+              Nominal ({formatRupiah(grossAmount)}) melebihi sisa budget promo{" "}
+              {formatRupiah(remainingBudget ?? 0)}. Submit/kurasi akan diblokir.
+            </span>
           </div>
         )}
         <FormMessage error={errors?.promoCode} />

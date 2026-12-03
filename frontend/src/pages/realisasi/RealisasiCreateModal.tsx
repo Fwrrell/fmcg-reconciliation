@@ -47,6 +47,8 @@ export function RealisasiCreateModal({
   );
   const [kategori, setKategori] = useState("KWITANSI");
   const [catatan, setCatatan] = useState("");
+  const [noNd, setNoNd] = useState("");
+  const [totalPembanding, setTotalPembanding] = useState("");
   const [ppnRate, setPpnRate] = useState(11);
   const [pphRate, setPphRate] = useState(2);
   const [isPpnIncluded, setIsPpnIncluded] = useState(true);
@@ -57,10 +59,38 @@ export function RealisasiCreateModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const { data: promos } = useQuery({
-    queryKey: ["promo-options", activeDivisionId],
-    queryFn: () => searchMasterPromos(activeDivisionId, ""),
+    queryKey: ["promo-options", activeDivisionId, "realisasi"],
+    queryFn: () =>
+      searchMasterPromos(activeDivisionId, "", {
+        for_assign: true,
+        assign_context: "realisasi",
+        size: 100,
+      }),
     enabled: Boolean(activeDivisionId) && isOpen,
   });
+
+  const promoOptions = useMemo(() => {
+    const list = promos ? [...promos] : [];
+    const seen = new Set(list.map((item) => item.id));
+    if (initial?.programs) {
+      for (const ip of initial.programs) {
+        if (ip.promo_id && !seen.has(ip.promo_id)) {
+          seen.add(ip.promo_id);
+          list.push({
+            id: ip.promo_id,
+            kode_promo: ip.kode_promo || ip.promo_id.slice(0, 8),
+            nama_promo: ip.nama_promo || "-",
+            jenis_promo: "OFF_INVOICE",
+            periode_type: "MONTH",
+            budget_dpp: null,
+            budget_gross: null,
+            budget_remaining: null,
+          });
+        }
+      }
+    }
+    return list;
+  }, [promos, initial]);
 
   useEffect(() => {
     if (isOpen) {
@@ -69,6 +99,14 @@ export function RealisasiCreateModal({
         setTglInput(initial.tgl_input || new Date().toISOString().slice(0, 10));
         setKategori(initial.kategori || "KWITANSI");
         setCatatan(initial.catatan || "");
+        setNoNd(initial.header_no_nd ?? initial.no_nd ?? "");
+        setTotalPembanding(
+          initial.header_total_pembanding !== null && initial.header_total_pembanding !== undefined
+            ? String(initial.header_total_pembanding)
+            : initial.has_pembanding && !initial.has_baris
+            ? String(initial.total_pembanding)
+            : ""
+        );
         setPpnRate(initial.ppn_rate !== undefined && initial.ppn_rate !== null ? Number(initial.ppn_rate) : 11);
         setPphRate(initial.pph_rate !== undefined && initial.pph_rate !== null ? Number(initial.pph_rate) : 2);
         setIsPpnIncluded(initial.is_ppn_included ?? true);
@@ -89,6 +127,8 @@ export function RealisasiCreateModal({
         setTglInput(new Date().toISOString().slice(0, 10));
         setKategori("KWITANSI");
         setCatatan("");
+        setNoNd("");
+        setTotalPembanding("");
         setPpnRate(11);
         setPphRate(2);
         setIsPpnIncluded(true);
@@ -163,6 +203,23 @@ export function RealisasiCreateModal({
         setErrorMsg(`Nominal pada baris ke-${i + 1} harus lebih besar dari 0.`);
         return;
       }
+      const matched = promoOptions.find((item) => item.id === p.promo_id);
+      if (
+        matched &&
+        matched.budget_gross != null &&
+        matched.budget_gross > 0 &&
+        typeof matched.budget_remaining === "number"
+      ) {
+        const prevNominal =
+          initial?.programs?.find((ip) => ip.promo_id === p.promo_id)?.nominal ?? 0;
+        const avail = matched.budget_remaining + Number(prevNominal);
+        if (Number(p.nominal) > avail + 0.01) {
+          setErrorMsg(
+            `Nominal promo ${matched.kode_promo} (${formatRupiah(Number(p.nominal))}) melebihi sisa budget (${formatRupiah(avail)}).`
+          );
+          return;
+        }
+      }
     }
 
     setIsSubmitting(true);
@@ -172,12 +229,22 @@ export function RealisasiCreateModal({
         nominal: Number(p.nominal),
       }));
 
+      const parsedPembanding =
+        totalPembanding.trim() === "" ? null : Number(totalPembanding);
+      if (parsedPembanding !== null && (Number.isNaN(parsedPembanding) || parsedPembanding < 0)) {
+        setErrorMsg("Nominal pembanding ND tidak boleh negatif.");
+        setIsSubmitting(false);
+        return;
+      }
+
       if (initial) {
         await updateRealisasi(initial.id, {
           periode_month: periodeMonth,
           tgl_input: tglInput,
           kategori,
           catatan: catatan.trim() || null,
+          no_nd: noNd.trim() || null,
+          ...(initial.has_baris ? {} : { total_pembanding: parsedPembanding }),
           total_bruto: totalBruto,
           porsi_principal: totalBruto,
           porsi_distributor: 0,
@@ -193,7 +260,9 @@ export function RealisasiCreateModal({
           tgl_input: tglInput,
           kategori,
           catatan: catatan.trim() || null,
+          no_nd: noNd.trim() || null,
           total_bruto: totalBruto,
+          total_pembanding: parsedPembanding,
           porsi_principal: totalBruto,
           porsi_distributor: 0,
           is_ppn_included: isPpnIncluded,
@@ -311,6 +380,45 @@ export function RealisasiCreateModal({
           />
         </div>
 
+        {/* Referensi ND Pembanding */}
+        <div className="grid grid-cols-1 gap-3 rounded-xl border border-neutral-200/80 bg-neutral-50/50 p-3 sm:grid-cols-2 dark:border-neutral-800 dark:bg-neutral-800/30">
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+              Nomor ND (Opsional)
+            </label>
+            <Input
+              type="text"
+              value={noNd}
+              onChange={(e) => setNoNd(e.target.value)}
+              placeholder="Mis. ND-FFI-2026-07-001"
+              className="font-mono text-xs"
+            />
+          </div>
+
+          {!initial?.has_baris ? (
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                Nominal Pembanding ND (Rp)
+              </label>
+              <Input
+                type="number"
+                min="0"
+                step="0.01"
+                value={totalPembanding}
+                onChange={(e) => setTotalPembanding(e.target.value)}
+                placeholder="Kosongkan jika belum ada ND"
+                className="font-mono text-xs"
+              />
+            </div>
+          ) : (
+            <div className="flex items-center text-[11px] text-neutral-500 dark:text-neutral-400">
+              Nilai pembanding per baris kwitansi dapat diisi langsung melalui tombol{" "}
+              <strong className="mx-1 text-neutral-700 dark:text-neutral-200">Input / Edit ND</strong>{" "}
+              pada halaman Detail Realisasi.
+            </div>
+          )}
+        </div>
+
         {/* Program Promo rows */}
         <div className="space-y-2">
           <div className="flex items-center justify-between">
@@ -331,10 +439,12 @@ export function RealisasiCreateModal({
 
           <div className="space-y-3">
             {programs.map((p, idx) => {
-              const selectedPromo = promos?.find((item) => item.id === p.promo_id);
+              const selectedPromo = promoOptions.find((item) => item.id === p.promo_id);
+              const prevNominal =
+                initial?.programs?.find((ip) => ip.promo_id === p.promo_id)?.nominal ?? 0;
               const maxNominal =
-                !initial && typeof selectedPromo?.budget_remaining === "number"
-                  ? selectedPromo.budget_remaining
+                typeof selectedPromo?.budget_remaining === "number"
+                  ? selectedPromo.budget_remaining + Number(prevNominal)
                   : undefined;
 
               return (
@@ -349,9 +459,12 @@ export function RealisasiCreateModal({
                       className="h-9 w-full min-w-0 rounded-lg border border-neutral-200 bg-white px-3 text-xs text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
                     >
                       <option value="">Pilih program promo</option>
-                      {promos?.map((promo) => (
+                      {promoOptions.map((promo) => (
                         <option key={promo.id} value={promo.id}>
                           {promo.kode_promo} - {promo.nama_promo}
+                          {typeof promo.budget_remaining === "number"
+                            ? ` (Sisa ${formatRupiah(promo.budget_remaining)})`
+                            : ""}
                         </option>
                       ))}
                     </select>

@@ -33,10 +33,15 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Fetch promos for division
+  // Fetch assignable promos for claim creation
   const { data: promos } = useQuery({
-    queryKey: ["promo-options", activeDivisionId],
-    queryFn: () => searchMasterPromos(activeDivisionId, ""),
+    queryKey: ["promo-options", activeDivisionId, "claim"],
+    queryFn: () =>
+      searchMasterPromos(activeDivisionId, "", {
+        for_assign: true,
+        assign_context: "claim",
+        size: 100,
+      }),
     enabled: Boolean(activeDivisionId) && isOpen,
   });
 
@@ -95,6 +100,19 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
       }
       if (!p.nominal || p.nominal <= 0) {
         setErrorMsg(`Nominal program pada baris ke-${i + 1} harus lebih dari 0.`);
+        return;
+      }
+      const matched = promos?.find((item) => item.id === p.promo_id);
+      if (
+        matched &&
+        matched.budget_gross != null &&
+        matched.budget_gross > 0 &&
+        typeof matched.claim_remaining === "number" &&
+        p.nominal > matched.claim_remaining + 0.01
+      ) {
+        setErrorMsg(
+          `Nominal klaim promo ${matched.kode_promo} (${formatRupiah(p.nominal)}) melebihi sisa kuota claim (${formatRupiah(matched.claim_remaining)}).`
+        );
         return;
       }
     }
@@ -294,6 +312,9 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
                       {promos?.map((p) => (
                         <option key={p.id} value={p.id}>
                           {p.kode_promo} - {p.nama_promo}
+                          {typeof p.claim_remaining === "number"
+                            ? ` (Sisa claim ${formatRupiah(p.claim_remaining)})`
+                            : ""}
                         </option>
                       ))}
                     </select>

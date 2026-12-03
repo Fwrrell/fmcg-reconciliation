@@ -35,7 +35,7 @@ export default function ClaimListPage() {
   const activeDivisionId = useAuthStore((s) => s.activeDivisionId);
   const [search, setSearch] = useState("");
   const [periodeClaim, setPeriodeClaim] = useState("");
-  const [selectedInternalStatus, setSelectedInternalStatus] = useState<ClaimStatus | "ALL">("ALL");
+  const [selectedInternalStatus, setSelectedInternalStatus] = useState<ClaimStatus | "ALL" | "HIDDEN">("ALL");
   const [selectedPrincipalStatus, setSelectedPrincipalStatus] = useState<PrincipalStatus | "ALL">("ALL");
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
@@ -47,6 +47,7 @@ export default function ClaimListPage() {
       periodeClaim,
       selectedInternalStatus,
       selectedPrincipalStatus,
+      search,
     ],
     queryFn: () =>
       listClaims({
@@ -54,6 +55,7 @@ export default function ClaimListPage() {
         periode_claim: periodeClaim || undefined,
         status: selectedInternalStatus === "ALL" ? undefined : selectedInternalStatus,
         status_principal: selectedPrincipalStatus === "ALL" ? undefined : selectedPrincipalStatus,
+        q: search.trim() || undefined,
         size: 100,
       }),
   });
@@ -213,37 +215,43 @@ export default function ClaimListPage() {
         align: "right",
         width: "160px",
         cell: (r) => (
-          <span className="font-mono text-xs font-bold text-primary-600 dark:text-primary-400">
-            {formatRupiah(r.total_claim)}
+          <div className="text-right font-mono text-xs">
+            <div className="font-bold text-primary-600 dark:text-primary-400">
+              {formatRupiah(r.total_claim)}
+            </div>
+            <div className="text-[11px] text-neutral-500">
+              Sisa CN: {formatRupiah(r.cn_remaining ?? r.total_claim)}
+            </div>
+          </div>
+        ),
+      },
+      {
+        key: "cn_allocated",
+        header: "Terbayar CN",
+        accessor: (r) => r.cn_allocated ?? 0,
+        align: "right",
+        width: "135px",
+        cell: (r) => (
+          <span className="font-mono text-xs text-neutral-700 dark:text-neutral-300">
+            {formatRupiah(r.cn_allocated ?? 0)}
           </span>
         ),
       },
       {
         key: "status",
         header: "Status Internal",
-        accessor: (r) => r.status,
-        width: "120px",
-        cell: (r) => <StatusBadge status={r.status} />,
+        accessor: (r) => r.visibility_status || r.status,
+        width: "135px",
+        cell: (r) => <StatusBadge status={r.visibility_status || r.status} />,
       },
       {
         key: "status_principal",
         header: "Status Principal",
         accessor: (r) => r.status_principal,
-        width: "140px",
+        width: "155px",
         cell: (r) => {
           const s = r.status_principal || (r as any).principal_status || "BELUM_DIAJUKAN";
-          let toneClass = "bg-neutral-100 text-neutral-700";
-          if (s === "DISETUJUI") toneClass = "bg-success-100 text-success-700";
-          else if (s === "DIAJUKAN" || s === "DIVERIFIKASI") toneClass = "bg-primary-100 text-primary-700";
-          else if (s === "DITOLAK") toneClass = "bg-danger-100 text-danger-700";
-
-          return (
-            <span
-              className={`inline-block rounded-md px-2 py-0.5 text-[11px] font-semibold ${toneClass}`}
-            >
-              {String(s).replace(/_/g, " ")}
-            </span>
-          );
+          return <StatusBadge status={s} />;
         },
       },
       {
@@ -266,8 +274,8 @@ export default function ClaimListPage() {
     <div className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <PageHeader
-          title="Klaim Principal (Tahap 4)"
-          description="Formula D7 (Total Claim = DPP + PPN - PPh), dukungan multi-program, dan penautan ke realisasi."
+          title="Klaim Principal"
+          description="Kelola tagihan claim ke principal lengkap dengan perhitungan DPP, PPN, PPh, dan penautan ke realisasi."
         />
         <div className="flex flex-wrap items-center gap-2">
           <Button
@@ -277,11 +285,11 @@ export default function ClaimListPage() {
             className="flex items-center gap-2 shadow-xs"
           >
             <Download className="size-4" />
-            <span>Export</span>
+            <span>Export Excel</span>
           </Button>
           <Button onClick={() => setIsCreateOpen(true)} className="flex items-center gap-2 shadow-xs">
             <Plus className="size-4" />
-            <span>Buat Pengajuan Klaim Baru</span>
+            <span>Buat Claim Baru</span>
           </Button>
         </div>
       </div>
@@ -290,7 +298,7 @@ export default function ClaimListPage() {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-neutral-200/80 bg-white p-4 shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
           <div className="flex items-center justify-between text-neutral-500">
-            <span className="text-xs font-medium">Total Nilai Klaim (D7)</span>
+            <span className="text-xs font-medium">Total Nilai Klaim</span>
             <FileText className="size-4 text-primary-500" />
           </div>
           <div className="mt-2 font-mono text-xl font-bold text-neutral-900 dark:text-white">
@@ -322,7 +330,7 @@ export default function ClaimListPage() {
           <div className="mt-2 font-mono text-xl font-bold text-neutral-900 dark:text-white">
             {kpis.countPending}
           </div>
-          <div className="mt-1 text-xs text-neutral-500">Status DIAJUKAN / DIVERIFIKASI</div>
+          <div className="mt-1 text-xs text-neutral-500">Menunggu keputusan principal</div>
         </div>
 
         <div className="rounded-xl border border-neutral-200/80 bg-white p-4 shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
@@ -343,7 +351,7 @@ export default function ClaimListPage() {
           <div className="relative min-w-[220px] flex-1 max-w-sm">
             <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-neutral-400" />
             <Input
-              placeholder="Cari no claim"
+              placeholder="Cari nomor claim atau program..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="pl-9 text-xs"
@@ -362,7 +370,7 @@ export default function ClaimListPage() {
 
           <select
             value={selectedInternalStatus}
-            onChange={(e) => setSelectedInternalStatus(e.target.value as ClaimStatus | "ALL")}
+            onChange={(e) => setSelectedInternalStatus(e.target.value as ClaimStatus | "ALL" | "HIDDEN")}
             className="h-9 rounded-lg border border-neutral-200 bg-white px-3 text-xs text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
           >
             <option value="ALL">Status Internal (Semua)</option>
@@ -370,6 +378,7 @@ export default function ClaimListPage() {
             <option value="SUBMITTED">Menunggu Persetujuan</option>
             <option value="APPROVED">Disetujui Internal</option>
             <option value="REJECTED">Ditolak Internal</option>
+            <option value="HIDDEN">Hidden (Lunas CN)</option>
           </select>
 
           <select
@@ -396,11 +405,11 @@ export default function ClaimListPage() {
       ) : rows.length === 0 && !isLoading ? (
         <EmptyState
           title="Belum Ada Pengajuan Klaim"
-          description="Buat pengajuan klaim baru untuk menagihkan biaya promo kepada pihak prinsipal."
+          description="Buat pengajuan klaim baru untuk menagihkan biaya promo ke principal."
           action={
             <Button onClick={() => setIsCreateOpen(true)} className="flex items-center gap-2">
               <Plus className="size-4" />
-              <span>Buat Klaim Baru Sekarang</span>
+              <span>Buat Klaim Baru</span>
             </Button>
           }
         />

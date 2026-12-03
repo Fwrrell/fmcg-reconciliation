@@ -11,7 +11,7 @@ import {
 import { createManualEntry, getApiErrorMessage } from "@/services/promo";
 import { NoticeBanner } from "./draft-badges";
 import { PromoFields } from "./promo-fields";
-import type { Notice, PromoFormValues } from "@/types/promo";
+import type { MasterPromo, Notice, PromoFormValues } from "@/types/promo";
 
 interface ManualEntryPanelProps {
   divisionId: string;
@@ -24,6 +24,7 @@ export function ManualEntryPanel({ divisionId, onSaved }: ManualEntryPanelProps)
   const [submitted, setSubmitted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [matchedPromo, setMatchedPromo] = useState<MasterPromo | null>(null);
 
   const errors = useMemo(() => {
     const next: Partial<
@@ -68,6 +69,20 @@ export function ManualEntryPanel({ divisionId, onSaved }: ManualEntryPanelProps)
 
     if (!divisionId) {
       setNotice({ tone: "warning", message: "Pilih divisi terlebih dahulu." });
+      return;
+    }
+
+    const reqNominal = parseNumericInput(values.grossAmount);
+    if (
+      matchedPromo?.budget_gross != null &&
+      matchedPromo.budget_gross > 0 &&
+      matchedPromo.budget_remaining != null &&
+      reqNominal > matchedPromo.budget_remaining + 0.01
+    ) {
+      setNotice({
+        tone: "warning",
+        message: `Nominal entri (${formatRupiah(reqNominal)}) melebihi sisa budget promo ${matchedPromo.kode_promo} (${formatRupiah(matchedPromo.budget_remaining)}).`,
+      });
       return;
     }
 
@@ -157,6 +172,7 @@ export function ManualEntryPanel({ divisionId, onSaved }: ManualEntryPanelProps)
           errors={visibleErrors}
           divisionId={divisionId}
           onChange={handleChange}
+          onMasterResolved={setMatchedPromo}
           disabled={submitted || submitting}
         />
 
