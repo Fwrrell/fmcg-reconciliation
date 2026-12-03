@@ -22,6 +22,7 @@ export interface RealisasiBaris {
   promo_id?: string;
   promo_entri_id?: string | null;
   no_invoice: string | null;
+  no_nd?: string | null;
   tgl_invoice: string | null;
   outlet_code?: string | null;
   outlet_name: string | null;
@@ -52,6 +53,8 @@ export interface Realisasi {
   kategori: string | null;
   sumber: string;
   total_bruto: number;
+  total_claimed?: number;
+  claim_remaining?: number;
   porsi_principal?: number;
   porsi_distributor?: number;
   is_ppn_included?: boolean;
@@ -65,6 +68,10 @@ export interface Realisasi {
   is_claimable?: boolean;
   is_locked?: boolean;
   status: RealisasiStatus;
+  is_hidden?: boolean;
+  hidden_reason?: string | null;
+  visibility_status?: string;
+  claim_links?: { id: string; no_claim: string; status: string; nominal: number }[];
   catatan: string | null;
   reject_reason?: string | null;
   void_reason?: string | null;
@@ -79,6 +86,11 @@ export interface Realisasi {
   approved_at: string | null;
   updated_at?: string;
   programs: RealisasiProgram[];
+  no_nd?: string | null;
+  header_no_nd?: string | null;
+  header_total_pembanding?: number | null;
+  nd_list?: string[];
+  has_pembanding?: boolean;
   total_pembanding: number;
   selisih: number;
   baris_count?: number;
@@ -138,7 +150,14 @@ export interface Claim {
   ppn: number;
   pph: number;
   total_claim: number;
+  cn_ceiling?: number;
+  cn_allocated?: number;
+  cn_remaining?: number;
   status: ClaimStatus;
+  is_hidden?: boolean;
+  hidden_reason?: string | null;
+  visibility_status?: string;
+  cn_links?: { id: string; no_cn: string; status: string; nominal: number }[];
   status_principal: PrincipalStatus;
   tgl_pengajuan_principal?: string | null;
   tgl_persetujuan_principal?: string | null;

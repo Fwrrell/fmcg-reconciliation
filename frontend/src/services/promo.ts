@@ -5,6 +5,7 @@ import type {
   IntakeItemDetail,
   IntakeJob,
   MasterPromo,
+  MasterPromoDetail,
 } from "@/types/promo";
 
 export function getApiErrorMessage(
@@ -24,11 +25,33 @@ export function getApiErrorMessage(
 export async function searchMasterPromos(
   divisionId: string,
   query: string,
+  options?: {
+    jenis?: string;
+    status?: string;
+    for_assign?: boolean;
+    assign_context?: "entri" | "realisasi" | "claim";
+    size?: number;
+  },
 ): Promise<MasterPromo[]> {
   const response = await api.get("/promo/master", {
-    params: { division_id: divisionId, q: query },
+    params: {
+      division_id: divisionId,
+      q: query,
+      jenis: options?.jenis || undefined,
+      status: options?.status || undefined,
+      for_assign: options?.for_assign ? "true" : undefined,
+      assign_context: options?.assign_context || undefined,
+      size: options?.size ?? 50,
+    },
   });
   return response.data.data as MasterPromo[];
+}
+
+export async function getMasterPromoDetail(
+  promoId: string,
+): Promise<MasterPromoDetail> {
+  const response = await api.get(`/promo/master/${promoId}`);
+  return response.data.data as MasterPromoDetail;
 }
 
 export interface UploadResponse {
@@ -153,6 +176,7 @@ export interface PromoEntryFilters {
 
 export interface PromoEntryRow {
   id: string;
+  promo_id?: string;
   kode_promo: string;
   nama_promo: string;
   jenis_promo: string;
@@ -163,6 +187,10 @@ export interface PromoEntryRow {
   tgl_dokumen: string | null;
   nominal: number;
   status: string;
+  is_realized?: boolean;
+  is_hidden?: boolean;
+  hidden_reason?: string | null;
+  visibility_status?: string;
   source: string;
   created_at: string;
   created_by: string | null;
@@ -463,6 +491,7 @@ export async function updateImportRow(
 
 export async function postImportBatch(
   batchId: string,
+  options?: { allow_over_usage?: boolean; override_reason?: string },
 ): Promise<{
   batch_id: string;
   status: string;
@@ -471,7 +500,7 @@ export async function postImportBatch(
   created_usages?: number;
   usage_id?: string | null;
 }> {
-  const response = await api.post(`/imports/${batchId}/post`);
+  const response = await api.post(`/imports/${batchId}/post`, options ?? {});
   return response.data.data;
 }
 

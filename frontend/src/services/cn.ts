@@ -17,7 +17,7 @@ export interface ListCreditNotesParams {
   division_id?: string;
   periode_from?: string;
   periode_to?: string;
-  status?: CnStatus;
+  status?: CnStatus | "HIDDEN";
   sumber?: CnSumber;
   claim_id?: string;
   q?: string;
@@ -60,8 +60,11 @@ export async function updateCreditNote(
   return resp.data.data;
 }
 
-export async function submitCreditNote(id: string): Promise<void> {
-  await api.post(`/cn/${id}/submit`);
+export async function submitCreditNote(
+  id: string,
+  payload?: { confirm_over_claim?: boolean },
+): Promise<void> {
+  await api.post(`/cn/${id}/submit`, payload ?? {});
 }
 
 export async function approveCreditNote(id: string): Promise<void> {
@@ -74,7 +77,7 @@ export async function rejectCreditNote(id: string, reason: string): Promise<void
 
 export async function addCnAlokasi(
   cnId: string,
-  payload: { claim_id: string; nominal: number; catatan?: string },
+  payload: { claim_id: string; nominal: number; catatan?: string; confirm_over_claim?: boolean },
 ): Promise<CnDetail> {
   const resp = await api.post<{ data: CnDetail }>(`/cn/${cnId}/alokasi`, payload);
   return resp.data.data;
@@ -83,7 +86,7 @@ export async function addCnAlokasi(
 export async function updateCnAlokasi(
   cnId: string,
   alokasiId: string,
-  payload: { nominal?: number; catatan?: string },
+  payload: { nominal?: number; catatan?: string; confirm_over_claim?: boolean },
 ): Promise<CnDetail> {
   const resp = await api.patch<{ data: CnDetail }>(
     `/cn/${cnId}/alokasi/${alokasiId}`,
@@ -116,9 +119,14 @@ export async function createCnKoreksi(
 export async function searchCreditNotes(
   q: string,
   limit = 20,
+  options?: { for_assign?: boolean },
 ): Promise<CnSearchItem[]> {
   const resp = await api.get<{ data: CnSearchItem[] }>("/cn/search", {
-    params: { q, limit },
+    params: {
+      q,
+      limit,
+      for_assign: options?.for_assign ? "true" : undefined,
+    },
   });
   return resp.data.data;
 }
@@ -127,7 +135,7 @@ export interface ListCnUsagesParams {
   division_id?: string;
   periode_from?: string;
   periode_to?: string;
-  status?: CnStatus;
+  status?: CnStatus | "HIDDEN";
   sumber?: CnSumber;
   cn_id?: string;
   q?: string;

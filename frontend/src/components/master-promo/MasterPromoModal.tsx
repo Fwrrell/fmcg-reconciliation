@@ -41,6 +41,9 @@ export function MasterPromoModal({
   const [periodeMonth, setPeriodeMonth] = useState("");
   const [periodeStart, setPeriodeStart] = useState("");
   const [periodeEnd, setPeriodeEnd] = useState("");
+  const [isPpnIncluded, setIsPpnIncluded] = useState(true);
+  const [ppnRate, setPpnRate] = useState<number>(11);
+  const [budgetGross, setBudgetGross] = useState<number | "">("");
   const [budgetDpp, setBudgetDpp] = useState<number | "">("");
   const [budgetSoft, setBudgetSoft] = useState<number | "">("");
 
@@ -57,8 +60,11 @@ export function MasterPromoModal({
         setPeriodeMonth(promo.periode_month || "");
         setPeriodeStart(promo.periode_start || "");
         setPeriodeEnd(promo.periode_end || "");
+        setIsPpnIncluded(promo.is_ppn_included ?? true);
+        setPpnRate(promo.ppn_rate ?? 11);
+        setBudgetGross(promo.budget_gross != null ? promo.budget_gross : "");
         setBudgetDpp(promo.budget_dpp != null ? promo.budget_dpp : "");
-        setBudgetSoft((promo as any).budget_soft != null ? (promo as any).budget_soft : "");
+        setBudgetSoft(promo.budget_soft != null ? promo.budget_soft : "");
       } else {
         setKodePromo("");
         setNamaPromo("");
@@ -67,12 +73,45 @@ export function MasterPromoModal({
         setPeriodeMonth("");
         setPeriodeStart("");
         setPeriodeEnd("");
+        setIsPpnIncluded(true);
+        setPpnRate(11);
+        setBudgetGross("");
         setBudgetDpp("");
         setBudgetSoft("");
       }
       setError(null);
     }
   }, [open, promo]);
+
+  const handleGrossChange = (raw: string) => {
+    if (raw === "") {
+      setBudgetGross("");
+      setBudgetDpp("");
+      return;
+    }
+    const val = Number(raw);
+    if (Number.isNaN(val)) return;
+    setBudgetGross(val);
+    const dpp = isPpnIncluded
+      ? Math.round((val / (1 + ppnRate / 100)) * 100) / 100
+      : val;
+    setBudgetDpp(dpp);
+  };
+
+  const handleDppChange = (raw: string) => {
+    if (raw === "") {
+      setBudgetDpp("");
+      setBudgetGross("");
+      return;
+    }
+    const val = Number(raw);
+    if (Number.isNaN(val)) return;
+    setBudgetDpp(val);
+    const gross = isPpnIncluded
+      ? Math.round(val * (1 + ppnRate / 100) * 100) / 100
+      : val;
+    setBudgetGross(gross);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -97,6 +136,8 @@ export function MasterPromoModal({
       periode_month: periodeType === "MONTH" ? periodeMonth || null : null,
       periode_start: periodeType === "RANGE" ? periodeStart || null : null,
       periode_end: periodeType === "RANGE" ? periodeEnd || null : null,
+      is_ppn_included: isPpnIncluded,
+      budget_gross: budgetGross === "" ? null : Number(budgetGross),
       budget_dpp: budgetDpp === "" ? null : Number(budgetDpp),
       budget_soft: budgetSoft === "" ? null : Number(budgetSoft),
     };
@@ -275,21 +316,58 @@ export function MasterPromoModal({
             </div>
           )}
 
-          <div>
-            <label className="text-xs font-medium text-ink-11">
-              Budget DPP (Plafon Rp)
-            </label>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="text-xs font-medium text-ink-11">
+                Budget Gross / Plafon (Rp)
+              </label>
+              <input
+                type="number"
+                min="0"
+                step="any"
+                value={budgetGross}
+                onChange={(e) => handleGrossChange(e.target.value)}
+                placeholder="cth: 55500000"
+                className="mt-1 w-full rounded-lg border border-line bg-panel p-2 text-sm text-ink-12 outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
+              />
+            </div>
+
+            <div>
+              <label className="text-xs font-medium text-ink-11">
+                Budget DPP (Rp)
+              </label>
+              <input
+                type="number"
+                min="0"
+                step="any"
+                value={budgetDpp}
+                onChange={(e) => handleDppChange(e.target.value)}
+                placeholder="cth: 50000000"
+                className="mt-1 w-full rounded-lg border border-line bg-panel p-2 text-sm text-ink-12 outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
             <input
-              type="number"
-              min="0"
-              step="any"
-              value={budgetDpp}
-              onChange={(e) =>
-                setBudgetDpp(e.target.value === "" ? "" : Number(e.target.value))
-              }
-              placeholder="cth: 50000000"
-              className="mt-1 w-full rounded-lg border border-line bg-panel p-2 text-sm text-ink-12 outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
+              id="master-ppn-inc"
+              type="checkbox"
+              checked={isPpnIncluded}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                setIsPpnIncluded(checked);
+                if (budgetGross !== "") {
+                  const val = Number(budgetGross);
+                  setBudgetDpp(
+                    checked ? Math.round((val / (1 + ppnRate / 100)) * 100) / 100 : val
+                  );
+                }
+              }}
+              className="h-4 w-4 rounded border-line"
             />
+            <label htmlFor="master-ppn-inc" className="text-xs text-ink-10">
+              Budget Gross sudah termasuk PPN ({ppnRate}%). Kosongkan budget bila program tanpa plafon.
+            </label>
           </div>
 
           <div>

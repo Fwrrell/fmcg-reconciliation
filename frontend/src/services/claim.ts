@@ -11,9 +11,10 @@ export interface ListClaimsParams {
   division_id?: string;
   promo_id?: string;
   periode_claim?: string;
-  status?: ClaimStatus;
+  status?: ClaimStatus | "HIDDEN";
   status_principal?: PrincipalStatus;
   principal_status?: PrincipalStatus;
+  for_assign?: boolean;
   q?: string;
   page?: number;
   size?: number;

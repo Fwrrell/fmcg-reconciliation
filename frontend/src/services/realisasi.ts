@@ -5,7 +5,7 @@ export interface ListRealisasiParams {
   division_id?: string;
   promo_id?: string;
   periode_month?: string;
-  status?: RealisasiStatus;
+  status?: RealisasiStatus | "HIDDEN";
   kategori?: string;
   sumber?: string;
   q?: string;
@@ -77,8 +77,9 @@ export interface CreateManualRealisasiPayload {
   tgl_input?: string;
   kategori?: string;
   catatan?: string | null;
+  no_nd?: string | null;
   total_bruto?: number;
-  total_pembanding?: number;
+  total_pembanding?: number | null;
   porsi_principal?: number;
   porsi_distributor?: number;
   is_ppn_included?: boolean;
@@ -88,9 +89,11 @@ export interface CreateManualRealisasiPayload {
   items?: {
     outlet_name?: string;
     no_dokumen?: string;
+    no_nd?: string;
     tgl_dokumen?: string;
     nilai_realisasi: number;
-    nilai_pembanding?: number;
+    nilai_pembanding?: number | null;
+    nilai_adjustment?: number | null;
     keterangan?: string;
   }[];
 }
@@ -100,13 +103,28 @@ export interface UpdateRealisasiPayload {
   tgl_input?: string;
   kategori?: string;
   catatan?: string | null;
+  no_nd?: string | null;
   total_bruto?: number;
+  total_pembanding?: number | null;
   porsi_principal?: number;
   porsi_distributor?: number;
   is_ppn_included?: boolean;
   ppn_rate?: number;
   pph_rate?: number;
   programs?: RealisasiProgramInput[];
+}
+
+export interface UpdateRealisasiNdBarisInput {
+  id: string;
+  no_nd?: string | null;
+  nilai_pembanding?: number | null;
+  nilai_adjustment?: number | null;
+}
+
+export interface UpdateRealisasiNdPayload {
+  no_nd?: string | null;
+  total_pembanding?: number | null;
+  baris?: UpdateRealisasiNdBarisInput[];
 }
 
 export async function listRealisasi(params?: ListRealisasiParams): Promise<ListRealisasiResponse> {
@@ -172,6 +190,14 @@ export async function updateRealisasi(
   payload: UpdateRealisasiPayload
 ): Promise<Realisasi> {
   const resp = await api.patch<{ message: string; data: Realisasi }>(`/realisasi/${id}`, payload);
+  return resp.data.data;
+}
+
+export async function updateRealisasiNd(
+  id: string,
+  payload: UpdateRealisasiNdPayload
+): Promise<Realisasi> {
+  const resp = await api.patch<{ message: string; data: Realisasi }>(`/realisasi/${id}/nd`, payload);
   return resp.data.data;
 }
 

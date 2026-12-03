@@ -122,11 +122,69 @@ export interface MasterPromo {
   periode_month?: string | null;
   periode_start?: string | null;
   periode_end?: string | null;
+  is_ppn_included?: boolean;
+  ppn_rate?: number;
   budget_dpp: number | null;
   budget_gross?: number | null;
   budget_soft?: number | null;
   budget_used?: number | null;
   budget_remaining?: number | null;
+  claim_used?: number | null;
+  claim_remaining?: number | null;
+  entri_count?: number;
+  entri_active_total?: number;
+  is_claimable?: boolean;
+  status?: string;
+  is_hidden?: boolean;
+  hidden_reason?: string | null;
+  visibility_status?: string;
+  created_at?: string | null;
+}
+
+export interface MasterPromoRealisasiLink {
+  id: string;
+  no_dokumen: string;
+  periode_month: string | null;
+  kategori: string | null;
+  sumber: string;
+  tgl_input: string | null;
+  nominal: number;
+  total_bruto: number;
+  status: string;
+  is_hidden: boolean;
+  visibility_status: string;
+}
+
+export interface MasterPromoClaimLink {
+  id: string;
+  no_claim: string;
+  tgl_claim: string | null;
+  nominal: number;
+  total_claim: number;
+  status: string;
+  principal_status: string;
+  is_hidden: boolean;
+  visibility_status: string;
+}
+
+export interface MasterPromoEntriLink {
+  id: string;
+  no_dokumen: string | null;
+  outlet_name: string | null;
+  tgl_dokumen: string | null;
+  nominal: number;
+  status: string;
+  source: string;
+  is_realized: boolean;
+  is_hidden: boolean;
+  visibility_status: string;
+}
+
+export interface MasterPromoDetail extends MasterPromo {
+  division_id: string;
+  realisasi_allocations: MasterPromoRealisasiLink[];
+  claim_allocations: MasterPromoClaimLink[];
+  entri_list: MasterPromoEntriLink[];
 }
 
 export interface PromoDraft extends PromoFormValues {

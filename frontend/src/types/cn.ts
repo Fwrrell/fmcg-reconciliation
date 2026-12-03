@@ -30,12 +30,16 @@ export interface CnListItem {
   pph_amount: number | null;
   total_net: number | null;
   status: CnStatus;
+  is_hidden?: boolean;
+  hidden_reason?: string | null;
+  visibility_status?: string;
   sumber: CnSumber;
   is_locked: boolean;
   koreksi_dari_id: string | null;
   claim_summary: CnClaimSummary[];
   jumlah_claim: number;
   total_terpakai?: number;
+  total_dipesan?: number;
   sisa?: number;
   status_pembayaran: CnPaymentStatus | string | null;
   created_by: string;
@@ -91,6 +95,9 @@ export interface CnDetail {
   pph_amount: number | null;
   total_net: number | null;
   status: CnStatus;
+  is_hidden?: boolean;
+  hidden_reason?: string | null;
+  visibility_status?: string;
   sumber: CnSumber;
   status_source: string | null;
   is_locked: boolean;
@@ -107,6 +114,7 @@ export interface CnDetail {
   updated_at: string | null;
   status_pembayaran: CnPaymentStatus | string | null;
   total_terpakai?: number;
+  total_dipesan?: number;
   sisa?: number;
   belum_tersedia?: boolean;
   alokasi: CnAlokasiItem[];
@@ -132,6 +140,7 @@ export interface CreateCnPayload {
   pph_amount?: number;
   is_ppn_included?: boolean;
   catatan?: string;
+  confirm_over_claim?: boolean;
   alokasi: CreateCnAlokasiPayload[];
 }
 
@@ -142,9 +151,12 @@ export interface CnSearchItem {
   jenis: CnJenis;
   total_cn: number;
   total_terpakai?: number;
+  total_dipesan?: number;
   sisa?: number;
   status_pembayaran?: CnPaymentStatus | string | null;
   status: CnStatus;
+  is_hidden?: boolean;
+  visibility_status?: string;
   sumber: CnSumber;
 }
 

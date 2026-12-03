@@ -19,6 +19,7 @@ import EntriDetailPage from "@/pages/promo/EntriDetailPage";
 import ImportUploadPage from "@/pages/import/ImportUploadPage";
 import ImportReviewPage from "@/pages/import/ImportReviewPage";
 import MasterPromoListPage from "@/pages/master-promo/MasterPromoListPage";
+import MasterPromoDetailPage from "@/pages/master-promo/MasterPromoDetailPage";
 import LaporanPage from "@/pages/laporan/LaporanPage";
 import ProfilPage from "@/pages/profil/ProfilPage";
 import ApprovalPage from "@/pages/admin/ApprovalPage";
@@ -94,6 +95,7 @@ export default function AppRouter() {
 
               <Route element={<RequireAction action="master.read" />}>
                 <Route path="/promo/master" element={<MasterPromoListPage />} />
+                <Route path="/promo/master/:id" element={<MasterPromoDetailPage />} />
               </Route>
 
               <Route element={<RequireAction action="approval.read" />}>
