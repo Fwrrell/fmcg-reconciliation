@@ -35,7 +35,7 @@ export default function CnListPage() {
   const canWrite = can(role, "cn.write");
 
   const [periodeMonth, setPeriodeMonth] = useState("");
-  const [selectedStatus, setSelectedStatus] = useState<CnStatus | "ALL">("ALL");
+  const [selectedStatus, setSelectedStatus] = useState<CnStatus | "ALL" | "HIDDEN">("ALL");
   const [selectedSumber, setSelectedSumber] = useState<CnSumber | "ALL">("ALL");
   const [search, setSearch] = useState("");
   const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -103,7 +103,7 @@ export default function CnListPage() {
         header: "Total",
         accessor: (r) => r.total_cn,
         align: "right",
-        width: "150px",
+        width: "145px",
         cell: (r) => (
           <span
             className={`font-mono text-xs font-bold ${
@@ -113,6 +113,35 @@ export default function CnListPage() {
             }`}
           >
             {formatRupiah(r.total_cn)}
+          </span>
+        ),
+      },
+      {
+        key: "total_terpakai",
+        header: "Terpakai",
+        accessor: (r) => r.total_terpakai ?? 0,
+        align: "right",
+        width: "135px",
+        cell: (r) => (
+          <div className="text-right font-mono text-xs text-neutral-700 dark:text-neutral-300">
+            <div>{formatRupiah(r.total_terpakai ?? 0)}</div>
+            {(r.total_dipesan ?? 0) > 0 && (
+              <div className="text-[10px] text-amber-600 dark:text-amber-400">
+                +{formatRupiah(r.total_dipesan ?? 0)} draf
+              </div>
+            )}
+          </div>
+        ),
+      },
+      {
+        key: "sisa",
+        header: "Sisa (Outstanding)",
+        accessor: (r) => r.sisa ?? r.total_cn,
+        align: "right",
+        width: "145px",
+        cell: (r) => (
+          <span className="font-mono text-xs font-semibold text-neutral-900 dark:text-neutral-100">
+            {formatRupiah(r.sisa ?? r.total_cn)}
           </span>
         ),
       },
@@ -158,9 +187,9 @@ export default function CnListPage() {
       {
         key: "status",
         header: "Status",
-        accessor: (r) => r.status,
-        width: "120px",
-        cell: (r) => <StatusBadge status={r.status} />,
+        accessor: (r) => r.visibility_status || r.status,
+        width: "130px",
+        cell: (r) => <StatusBadge status={r.visibility_status || r.status} />,
       },
       {
         key: "status_pembayaran",
@@ -204,7 +233,7 @@ export default function CnListPage() {
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <PageHeader
           title="Pembayaran CN"
-          description="Pencatatan Credit Note (CN/TF), alokasi multi-klaim, dan persetujuan maker-checker."
+          description="Catat Credit Note (CN/TF) dari principal, alokasikan ke claim terkait, dan pantau status approval-nya."
         />
         {canWrite && (
           <Button
@@ -241,7 +270,7 @@ export default function CnListPage() {
 
         <select
           value={selectedStatus}
-          onChange={(e) => setSelectedStatus(e.target.value as CnStatus | "ALL")}
+          onChange={(e) => setSelectedStatus(e.target.value as CnStatus | "ALL" | "HIDDEN")}
           className="h-9 rounded-lg border border-neutral-200 bg-white px-3 text-xs text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
         >
           <option value="ALL">Status (Semua)</option>
@@ -249,6 +278,7 @@ export default function CnListPage() {
           <option value="SUBMITTED">Menunggu Approval</option>
           <option value="APPROVED">Disetujui</option>
           <option value="REJECTED">Ditolak</option>
+          <option value="HIDDEN">Hidden (Habis)</option>
         </select>
 
         <select

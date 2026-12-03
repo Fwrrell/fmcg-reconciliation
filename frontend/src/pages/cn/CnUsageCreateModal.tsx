@@ -47,7 +47,7 @@ function AvailableCnTypeahead({
 
   const { data = [], isFetching } = useQuery({
     queryKey: ["cn-usage-cn-picker", divisionId, query],
-    queryFn: () => searchCreditNotes(query.trim(), 30),
+    queryFn: () => searchCreditNotes(query.trim(), 30, { for_assign: true }),
     enabled: Boolean(divisionId) && open,
   });
 
@@ -220,6 +220,16 @@ export function CnUsageCreateModal({
       }
       if (cnRows.length > 1 && cnRows[i].nominal.trim() === "") {
         setErrorMsg(`Nominal pemakaian CN pada baris ke-${i + 1} wajib diisi.`);
+        return;
+      }
+      const requested =
+        cnRows.length === 1 && cnRows[i].nominal.trim() === ""
+          ? sumPotongan
+          : Number(cnRows[i].nominal);
+      if (requested > cnRows[i].sisa + 1) {
+        setErrorMsg(
+          `Nominal pemakaian (${formatRupiah(requested)}) melebihi sisa saldo CN (${formatRupiah(cnRows[i].sisa)}).`
+        );
         return;
       }
     }

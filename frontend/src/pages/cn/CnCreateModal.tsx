@@ -44,6 +44,7 @@ function ClaimTypeahead({
       listClaims({
         division_id: divisionId || undefined,
         q: query.trim() || undefined,
+        for_assign: true,
         size: 20,
       }),
     enabled: Boolean(divisionId) && open,
@@ -116,8 +117,13 @@ function ClaimTypeahead({
                       {c.tgl_claim} • {c.status}
                     </div>
                   </div>
-                  <span className="ml-2 shrink-0 font-mono text-[11px] font-semibold text-primary-600 dark:text-primary-400">
-                    {formatRupiah(c.total_claim)}
+                  <span className="ml-2 shrink-0 text-right">
+                    <div className="font-mono text-[11px] font-semibold text-primary-600 dark:text-primary-400">
+                      Sisa: {formatRupiah(c.cn_remaining ?? c.total_claim)}
+                    </div>
+                    <div className="font-mono text-[10px] text-neutral-400">
+                      Total: {formatRupiah(c.total_claim)}
+                    </div>
                   </span>
                 </button>
               ))
@@ -149,6 +155,10 @@ export function CnCreateModal({ isOpen, onClose, onSuccess }: CnCreateModalProps
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
+  const [fr66Warning, setFr66Warning] = useState<{
+    message: string;
+    warnings: { no_claim: string; ceiling: number; projected_total: number; excess_amount: number }[];
+  } | null>(null);
 
   const hasTaxInput = showTaxFields && (dppInput !== "" || ppnInput !== "" || pphInput !== "");
 
@@ -216,27 +226,26 @@ export function CnCreateModal({ isOpen, onClose, onSuccess }: CnCreateModalProps
     setErrorCode(null);
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const buildPayload = (confirmOverClaim = false): CreateCnPayload | null => {
     setErrorMsg(null);
     setErrorCode(null);
 
     if (!noCn.trim()) {
       setErrorMsg("Nomor CN wajib diisi.");
-      return;
+      return null;
     }
     if (effectiveTotalCn <= 0) {
       setErrorMsg("Total CN harus lebih besar dari 0.");
-      return;
+      return null;
     }
     for (let i = 0; i < rows.length; i++) {
       if (!rows[i].claim_id) {
         setErrorMsg(`Pilih klaim pada baris alokasi ke-${i + 1}.`);
-        return;
+        return null;
       }
       if (rows.length > 1 && rows[i].nominal.trim() === "") {
         setErrorMsg(`Nominal alokasi pada baris ke-${i + 1} wajib diisi.`);
-        return;
+        return null;
       }
     }
 
@@ -245,6 +254,7 @@ export function CnCreateModal({ isOpen, onClose, onSuccess }: CnCreateModalProps
       tgl_cn: tglCn,
       jenis,
       catatan: catatan.trim() || undefined,
+      ...(confirmOverClaim ? { confirm_over_claim: true } : {}),
       alokasi: rows.map((r) => ({
         claim_id: r.claim_id,
         ...(r.nominal.trim() !== "" ? { nominal: Number(r.nominal) } : {}),
@@ -258,20 +268,43 @@ export function CnCreateModal({ isOpen, onClose, onSuccess }: CnCreateModalProps
     } else {
       payload.total_cn = Number(totalCnInput);
     }
+    return payload;
+  };
+
+  const executeCreate = async (confirmOverClaim = false) => {
+    const payload = buildPayload(confirmOverClaim);
+    if (!payload) return;
 
     setIsSubmitting(true);
     try {
       await createCreditNote(payload);
+      setFr66Warning(null);
       resetForm();
       onSuccess();
       onClose();
-    } catch (err) {
+    } catch (err: any) {
       const code = getApiErrorCode(err);
-      setErrorCode(code);
-      setErrorMsg(getApiErrorMessage(err, "Gagal menyimpan Credit Note."));
+      const msg = getApiErrorMessage(err, "Gagal menyimpan Credit Note.");
+      if (code === "CLAIM_ALLOCATION_WARNING_CONFIRM_REQUIRED" && !confirmOverClaim) {
+        setFr66Warning({
+          message: msg,
+          warnings: err?.response?.data?.error?.details?.warnings || [],
+        });
+        setErrorCode(null);
+        setErrorMsg(null);
+      } else {
+        setErrorCode(code);
+        setErrorMsg(msg);
+      }
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFr66Warning(null);
+    await executeCreate(false);
   };
 
   return (
@@ -513,6 +546,45 @@ export function CnCreateModal({ isOpen, onClose, onSuccess }: CnCreateModalProps
               onChange={(e) => setCatatan(e.target.value)}
             />
           </div>
+
+          {fr66Warning && (
+            <div className="space-y-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+              <div className="font-semibold">
+                Peringatan Plafon Tagihan Claim (FR-66)
+              </div>
+              <p>{fr66Warning.message}</p>
+              {fr66Warning.warnings.length > 0 && (
+                <ul className="list-disc pl-4 space-y-0.5 text-[11px]">
+                  {fr66Warning.warnings.map((w, idx) => (
+                    <li key={idx}>
+                      Claim <strong>{w.no_claim}</strong>: batas {formatRupiah(w.ceiling)}, total alokasi akan menjadi{" "}
+                      {formatRupiah(w.projected_total)} (lebih {formatRupiah(w.excess_amount)}).
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => void executeCreate(true)}
+                  disabled={isSubmitting}
+                  className="bg-amber-600 text-white hover:bg-amber-700 whitespace-nowrap"
+                >
+                  Konfirmasi & Tetap Simpan (FR-66)
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setFr66Warning(null)}
+                  disabled={isSubmitting}
+                >
+                  Ubah Nominal
+                </Button>
+              </div>
+            </div>
+          )}
 
           <div className="flex justify-end gap-3 border-t border-neutral-100 pt-4 dark:border-neutral-800">
             <Button type="button" variant="outline" onClick={onClose} disabled={isSubmitting}>

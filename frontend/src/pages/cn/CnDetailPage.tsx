@@ -71,17 +71,26 @@ export default function CnDetailPage() {
   const canApprove = can(role, "cn.approve") || Boolean(currentUser?.is_admin);
   const isMaker = Boolean(currentUser?.id && cn?.created_by === currentUser.id);
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (confirmOverClaim = false) => {
     if (!id) return;
     setActionError(null);
     setActionSuccess(null);
     setIsSubmitting(true);
     try {
-      await submitCreditNote(id);
+      await submitCreditNote(id, confirmOverClaim ? { confirm_over_claim: true } : undefined);
       setActionSuccess("Credit Note berhasil diajukan untuk approval.");
       refetch();
-    } catch (err) {
-      setActionError(getApiErrorMessage(err, "Gagal mengajukan Credit Note."));
+    } catch (err: any) {
+      const code = err?.response?.data?.error?.code;
+      const msg = getApiErrorMessage(err, "Gagal mengajukan Credit Note.");
+      if (code === "CLAIM_ALLOCATION_WARNING_CONFIRM_REQUIRED" && !confirmOverClaim) {
+        if (window.confirm(`${msg}\n\nLanjutkan submit dengan konfirmasi FR-66?`)) {
+          setIsSubmitting(false);
+          void handleSubmit(true);
+          return;
+        }
+      }
+      setActionError(msg);
     } finally {
       setIsSubmitting(false);
     }
@@ -447,9 +456,9 @@ export default function CnDetailPage() {
           <div className="flex flex-wrap items-center gap-2">
             {canSubmit && (
               <Button
-                onClick={handleSubmit}
+                onClick={() => void handleSubmit()}
                 disabled={isSubmitting}
-                className="flex items-center gap-2 shadow-xs"
+                className="flex items-center gap-2 whitespace-nowrap"
               >
                 <Send className="size-4" />
                 <span>Submit</span>
@@ -461,7 +470,7 @@ export default function CnDetailPage() {
                 {isMaker && (
                   <div className="flex items-center gap-1.5 rounded-lg bg-amber-50 px-3 py-1.5 text-xs text-amber-700 dark:bg-amber-950/30 dark:text-amber-300">
                     <Info className="size-4 shrink-0" />
-                    <span>Maker != Checker berlaku</span>
+                    <span>Anda pembuat dokumen ini (tidak dapat approve milik sendiri).</span>
                   </div>
                 )}
                 <Button

@@ -15,6 +15,8 @@ import {
 import { PageHeader } from "@/components/common/PageHeader";
 import { Button } from "@/components/ui/button";
 import { SettleModal } from "@/components/easyui/settle-modal";
+import { useAuthStore } from "@/store/useAuthStore";
+import { roleFor } from "@/lib/permissions";
 import {
   getImportBatch,
   listImportBatchRows,
@@ -27,6 +29,11 @@ import {
 
 export default function ImportReviewPage() {
   const { batchId } = useParams<{ batchId: string }>();
+  const user = useAuthStore((s) => s.user);
+  const activeDivisionId = useAuthStore((s) => s.activeDivisionId) ?? "";
+  const divisions = useAuthStore((s) => s.divisions);
+  const role = roleFor(divisions, activeDivisionId);
+  const isAdminUser = Boolean(user?.is_admin) || role === "ADMIN" || role === "SUPERADMIN";
 
   const [activeTab, setActiveTab] = useState<
     "ALL" | "VALID" | "WARNING" | "ERROR" | "IGNORED"
@@ -39,6 +46,11 @@ export default function ImportReviewPage() {
   const [cancelling, setCancelling] = useState(false);
   const [confirmPostOpen, setConfirmPostOpen] = useState(false);
   const [rowUpdatingId, setRowUpdatingId] = useState<string | null>(null);
+  const [br4ShortageMsg, setBr4ShortageMsg] = useState<string | null>(null);
+  const [br4Shortages, setBr4Shortages] = useState<
+    { no_cn: string; remaining: number; requested: number; shortage: number }[]
+  >([]);
+  const [overrideReason, setOverrideReason] = useState("");
 
   const {
     data: batch,
@@ -86,16 +98,27 @@ export default function ImportReviewPage() {
     }
   };
 
-  const handlePostBatch = async () => {
+  const handlePostBatch = async (withOverride = false) => {
     if (!batchId) return;
     setPosting(true);
     setActionError(null);
     setActionSuccess(null);
+    if (!withOverride) {
+      setBr4ShortageMsg(null);
+      setBr4Shortages([]);
+    }
     try {
-      const res = await postImportBatch(batchId);
+      const res = await postImportBatch(
+        batchId,
+        withOverride
+          ? { allow_over_usage: true, override_reason: overrideReason.trim() }
+          : undefined
+      );
       if (res.created_usages && res.created_usages > 0) {
         setActionSuccess(
-          "Sukses! Batch BR4 berhasil diposting menjadi 1 dokumen CN Terpakai.",
+          withOverride
+            ? "Sukses! Batch BR4 diposting dengan Override Admin menjadi 1 dokumen CN Terpakai."
+            : "Sukses! Batch BR4 berhasil diposting menjadi 1 dokumen CN Terpakai.",
         );
       } else {
         setActionSuccess(
@@ -103,13 +126,21 @@ export default function ImportReviewPage() {
         );
       }
       setConfirmPostOpen(false);
+      setBr4ShortageMsg(null);
+      setBr4Shortages([]);
+      setOverrideReason("");
       await Promise.all([refetchBatch(), refetchRows()]);
     } catch (err: any) {
-      setActionError(
+      const errCode = err?.response?.data?.error?.code;
+      const errMsg =
         err?.response?.data?.message ||
-          err?.response?.data?.error?.message ||
-          "Gagal memposting data impor ke sistem."
-      );
+        err?.response?.data?.error?.message ||
+        "Gagal memposting data impor ke sistem.";
+      if (errCode === "CN_SALDO_TIDAK_CUKUP") {
+        setBr4ShortageMsg(errMsg);
+        setBr4Shortages(err?.response?.data?.error?.details?.shortages || []);
+      }
+      setActionError(errMsg);
     } finally {
       setPosting(false);
     }
@@ -198,8 +229,8 @@ export default function ImportReviewPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title={`Review Staging Impor: ${profileName}`}
-        description={`File: ${batch.filename} · Waktu: ${new Date(batch.created_at).toLocaleString("id-ID")}`}
+        title={`Review Data Import: ${profileName}`}
+        description={`File: ${batch.filename} · Diupload: ${new Date(batch.created_at).toLocaleString("id-ID")}`}
         actions={
           <div className="flex items-center gap-2">
             <Link
@@ -312,25 +343,25 @@ export default function ImportReviewPage() {
           </p>
         </div>
         <div className="rounded-xl border border-[var(--status-approved-border)]/50 bg-[var(--status-approved-tint)]/30 p-4">
-          <span className="text-xs text-[var(--status-approved-text)]">Siap Diposting (Valid)</span>
+          <span className="text-xs text-[var(--status-approved-text)]">Valid (Siap Posting)</span>
           <p className="mt-1 text-2xl font-semibold tabular text-[var(--status-approved-text)]">
             {countValid}
           </p>
         </div>
         <div className="rounded-xl border border-amber-300/40 bg-amber-500/10 p-4">
-          <span className="text-xs text-amber-500">Peringatan (Warning)</span>
+          <span className="text-xs text-amber-500">Warning</span>
           <p className="mt-1 text-2xl font-semibold tabular text-amber-500">
             {countWarning}
           </p>
         </div>
         <div className="rounded-xl border border-[var(--status-rejected-border)]/50 bg-[var(--status-rejected-tint)]/30 p-4">
-          <span className="text-xs text-[var(--status-rejected-text)]">Gagal Validasi (Error)</span>
+          <span className="text-xs text-[var(--status-rejected-text)]">Error</span>
           <p className="mt-1 text-2xl font-semibold tabular text-[var(--status-rejected-text)]">
             {countInvalid}
           </p>
         </div>
         <div className="rounded-xl border border-line bg-ink-2/40 p-4">
-          <span className="text-xs text-ink-10">Diabaikan (Ignored)</span>
+          <span className="text-xs text-ink-10">Diabaikan</span>
           <p className="mt-1 text-2xl font-semibold tabular text-ink-10">
             {countIgnored}
           </p>
@@ -655,8 +686,8 @@ export default function ImportReviewPage() {
         title={isZeroPosted ? "Konfirmasi Posting Ulang ke Database" : "Konfirmasi Posting ke Database"}
         description={
           isZeroPosted
-            ? "Batch ini sebelumnya belum tersimpan ke promo. Menjalankan posting ulang sekarang."
-            : "Semua baris berstatus VALID akan diposting secara atomik ke database promo & klaim."
+            ? "Data pada batch ini belum tersimpan sebelumnya. Jalankan posting ulang sekarang?"
+            : "Semua baris data yang valid akan langsung diposting ke sistem promo dan claim."
         }
         size="md"
         footer={
@@ -673,7 +704,8 @@ export default function ImportReviewPage() {
               type="button"
               variant="default"
               disabled={posting}
-              onClick={handlePostBatch}
+              onClick={() => void handlePostBatch(false)}
+              className="whitespace-nowrap"
             >
               {posting ? (
                 <>
@@ -714,6 +746,50 @@ export default function ImportReviewPage() {
               </div>
             )}
           </div>
+
+          {br4ShortageMsg && isBr4 && (
+            <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+              <div className="font-semibold">Saldo CN Tidak Cukup (BR4)</div>
+              <p>{br4ShortageMsg}</p>
+              {br4Shortages.length > 0 && (
+                <ul className="list-disc pl-4 space-y-0.5 text-[11px]">
+                  {br4Shortages.map((s, idx) => (
+                    <li key={idx}>
+                      CN <strong>{s.no_cn}</strong>: sisa Rp {s.remaining.toLocaleString("id-ID")}, dibutuhkan Rp{" "}
+                      {s.requested.toLocaleString("id-ID")} (kurang Rp {s.shortage.toLocaleString("id-ID")})
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {isAdminUser ? (
+                <div className="space-y-2 border-t border-amber-200 pt-2 dark:border-amber-800">
+                  <label className="block font-medium">
+                    Alasan Override Admin (min. 5 karakter)
+                  </label>
+                  <input
+                    type="text"
+                    value={overrideReason}
+                    onChange={(e) => setOverrideReason(e.target.value)}
+                    placeholder="cth: Koreksi mutasi GL BR4 sesuai rekening koran"
+                    className="w-full rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs text-neutral-900 dark:border-amber-700 dark:bg-neutral-900 dark:text-neutral-100"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={posting || overrideReason.trim().length < 5}
+                    onClick={() => void handlePostBatch(true)}
+                    className="bg-amber-600 text-white hover:bg-amber-700 whitespace-nowrap"
+                  >
+                    Post dengan Override Admin
+                  </Button>
+                </div>
+              ) : (
+                <p className="text-[11px]">
+                  Silakan edit / abaikan (ignore) baris yang melebihi saldo, atau hubungi Admin untuk override mutasi BR4.
+                </p>
+              )}
+            </div>
+          )}
           <p className="text-ink-10">
             Setelah diposting, status batch akan menjadi <strong>POSTED</strong> dan data akan tersimpan di{" "}
             <strong>
