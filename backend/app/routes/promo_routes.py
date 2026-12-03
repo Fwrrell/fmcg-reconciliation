@@ -2,6 +2,7 @@ import io
 import logging
 import uuid
 from datetime import datetime, timezone
+from decimal import Decimal
 
 from flask import Blueprint, g, jsonify, request, send_file
 from openpyxl import Workbook
@@ -13,10 +14,22 @@ from app import db
 from app.models.audit import PromoAudit
 from app.models.document import Document
 from app.models.promo import Promo, PromoEntri
+from app.models.realisasi import Realisasi, RealisasiBaris
 from app.models.user import AppUser, Division
-from app.services.budget_service import get_budget_usage
+from app.services.budget_service import (
+    ACTIVE_STATUSES,
+    BUDGET_TOLERANCE,
+    budget_summary,
+    get_budget_usage,
+    get_claim_usage_for_promos,
+    get_promo_entri_stats,
+    has_active_budget,
+    sync_promo_visibility,
+    validate_entri_budget,
+    visibility_status_for,
+)
 from app.services.promo_service import PromoService, _compute_pph
-from app.utils.money import calculate_dpp, normalize_promo_code
+from app.utils.money import calculate_dpp, normalize_promo_code, quantize_money
 from app.utils.security import require_auth, require_permission
 from app.utils.upload import render_preview_png
 
@@ -57,8 +70,11 @@ def search_master():
     except ValueError:
         raise BadRequest("Format division_id tidak valid.")
 
-    query = request.args.get("q", "")
-    jenis = request.args.get("jenis", "")
+    query = request.args.get("q", "").strip()
+    jenis = request.args.get("jenis", "").strip()
+    status_filter = request.args.get("status", "").strip().upper()
+    for_assign = request.args.get("for_assign", "").strip().lower() == "true"
+    assign_context = request.args.get("assign_context", "realisasi").strip().lower()
     page = max(1, int(request.args.get("page", 1)))
     size = min(100, max(1, int(request.args.get("size", 50))))
 
@@ -72,39 +88,71 @@ def search_master():
             | (Promo.nama_promo.ilike(f"%{query}%"))
         )
 
-    total = stmt.count()
-    results = (
-        stmt.order_by(Promo.created_at.desc())
-        .offset((page - 1) * size)
-        .limit(size)
-        .all()
-    )
+    if not for_assign:
+        if status_filter == "HIDDEN":
+            stmt = stmt.filter(Promo.is_hidden.is_(True))
+        elif status_filter in ("DRAFT", "SUBMITTED", "APPROVED", "REJECTED", "ARCHIVED"):
+            stmt = stmt.filter(Promo.status == status_filter)
+            if not query:
+                stmt = stmt.filter(Promo.is_hidden.is_(False))
+        elif not query:
+            stmt = stmt.filter(Promo.is_hidden.is_(False))
+    else:
+        stmt = stmt.filter(~Promo.status.in_(("REJECTED", "ARCHIVED")))
 
-    promo_ids = [p.id for p in results]
-    usage_map = get_budget_usage(promo_ids)
+    all_promos = stmt.order_by(Promo.created_at.desc()).all()
+    all_ids = [p.id for p in all_promos]
+    usage_map = get_budget_usage(all_ids)
+    claim_map = get_claim_usage_for_promos(all_ids)
+    entri_stats_map = get_promo_entri_stats(all_ids)
 
-    data = [
-        {
-            "id": str(p.id),
-            "kode_promo": p.kode_promo,
-            "nama_promo": p.nama_promo,
-            "jenis_promo": p.jenis_promo,
-            "periode_type": p.periode_type,
-            "periode_month": p.periode_month,
-            "budget_dpp": float(p.budget_dpp) if p.budget_dpp else None,
-            "budget_gross": float(p.budget_gross) if p.budget_gross else None,
-            "budget_soft": float(p.budget_soft) if p.budget_soft else None,
-            "budget_used": float(usage_map.get(p.id, 0)),
-            "budget_remaining": (
-                float(float(p.budget_gross) - float(usage_map.get(p.id, 0)))
-                if p.budget_gross is not None else None
-            ),
-            "is_claimable": p.is_claimable,
-            "status": p.status,
-            "created_at": p.created_at.isoformat() if p.created_at else None,
-        }
-        for p in results
-    ]
+    filtered_promos = []
+    for p in all_promos:
+        used = usage_map.get(p.id, Decimal("0.00"))
+        claim_used = claim_map.get(p.id, Decimal("0.00"))
+        summary = budget_summary(p, used, claim_used=claim_used)
+        if for_assign and has_active_budget(p):
+            if assign_context == "claim":
+                if (summary["claim_remaining"] or 0.0) <= float(BUDGET_TOLERANCE):
+                    continue
+            else:
+                if (summary["budget_remaining"] or 0.0) <= float(BUDGET_TOLERANCE):
+                    continue
+        filtered_promos.append((p, summary))
+
+    total = len(filtered_promos)
+    page_items = filtered_promos[(page - 1) * size : page * size]
+
+    data = []
+    for p, summary in page_items:
+        stats = entri_stats_map.get(p.id, {"entri_count": 0, "entri_active_total": 0.0})
+        data.append(
+            {
+                "id": str(p.id),
+                "kode_promo": p.kode_promo,
+                "nama_promo": p.nama_promo,
+                "jenis_promo": p.jenis_promo,
+                "periode_type": p.periode_type,
+                "periode_month": p.periode_month,
+                "is_ppn_included": bool(p.is_ppn_included),
+                "ppn_rate": float(p.ppn_rate or 11.0),
+                "budget_dpp": float(p.budget_dpp) if p.budget_dpp is not None else None,
+                "budget_gross": summary["budget_gross"],
+                "budget_soft": float(p.budget_soft) if p.budget_soft is not None else None,
+                "budget_used": summary["budget_used"],
+                "budget_remaining": summary["budget_remaining"],
+                "claim_used": summary.get("claim_used", 0.0),
+                "claim_remaining": summary.get("claim_remaining"),
+                "entri_count": stats["entri_count"],
+                "entri_active_total": stats["entri_active_total"],
+                "is_claimable": p.is_claimable,
+                "status": p.status,
+                "is_hidden": bool(p.is_hidden),
+                "hidden_reason": p.hidden_reason,
+                "visibility_status": visibility_status_for(p.status, bool(p.is_hidden)),
+                "created_at": p.created_at.isoformat() if p.created_at else None,
+            }
+        )
 
     total_pages = (total + size - 1) // size if total > 0 else 1
 
@@ -117,6 +165,14 @@ def search_master():
             "total_pages": total_pages,
         }
     }), 200
+
+
+@promo_bp.route("/master/<uuid:promo_id>", methods=["GET"])
+@require_auth
+@require_permission("promo.read")
+def get_master_detail(promo_id):
+    detail = PromoService.get_master_promo_detail(promo_id, g.user)
+    return jsonify({"data": detail}), 200
 
 
 @promo_bp.route("/master", methods=["POST"])
@@ -149,7 +205,8 @@ def create_master():
             "nama_promo": new_promo.nama_promo,
             "jenis_promo": new_promo.jenis_promo,
             "periode_type": new_promo.periode_type,
-            "budget_dpp": float(new_promo.budget_dpp) if new_promo.budget_dpp else None,
+            "budget_dpp": float(new_promo.budget_dpp) if new_promo.budget_dpp is not None else None,
+            "budget_gross": float(new_promo.budget_gross) if new_promo.budget_gross is not None else None,
         }
     }), 201
 
@@ -180,14 +237,36 @@ def update_master(promo_id):
         promo.periode_end = _to_date(payload["periode_end"])
     if "is_claimable" in payload:
         promo.is_claimable = bool(payload["is_claimable"])
+    if "is_ppn_included" in payload:
+        promo.is_ppn_included = bool(payload["is_ppn_included"])
+    if "ppn_rate" in payload and payload["ppn_rate"] is not None:
+        promo.ppn_rate = float(payload["ppn_rate"])
+
+    ppn_rate = float(promo.ppn_rate or 11.0)
     if "budget_gross" in payload:
         bg = payload["budget_gross"]
-        promo.budget_gross = float(bg) if bg is not None else None
-        if promo.budget_gross and promo.budget_gross > 0:
-            promo.budget_dpp = calculate_dpp(
-                promo.budget_gross, promo.is_ppn_included, float(promo.ppn_rate or 11)
-            )
+        if bg is not None and float(bg) > 0:
+            promo.budget_gross = float(quantize_money(bg))
+            promo.budget_dpp = calculate_dpp(promo.budget_gross, promo.is_ppn_included, ppn_rate)
+        else:
+            promo.budget_gross = None
+            promo.budget_dpp = None
+    elif "budget_dpp" in payload:
+        bd = payload["budget_dpp"]
+        if bd is not None and float(bd) > 0:
+            dpp_dec = quantize_money(bd)
+            promo.budget_dpp = float(dpp_dec)
+            if promo.is_ppn_included:
+                promo.budget_gross = float(
+                    quantize_money(dpp_dec * (Decimal("1") + Decimal(str(ppn_rate)) / Decimal("100")))
+                )
+            else:
+                promo.budget_gross = float(dpp_dec)
+        else:
+            promo.budget_dpp = None
+            promo.budget_gross = None
 
+    sync_promo_visibility([promo.id])
     PromoService.log_audit("promo", promo.id, "UPDATE", g.user.id, promo.division_id)
     promo.updated_at = datetime.now(timezone.utc)
     db.session.commit()
@@ -199,7 +278,9 @@ def update_master(promo_id):
             "kode_promo": promo.kode_promo,
             "nama_promo": promo.nama_promo,
             "jenis_promo": promo.jenis_promo,
-            "budget_dpp": float(promo.budget_dpp) if promo.budget_dpp else None,
+            "budget_dpp": float(promo.budget_dpp) if promo.budget_dpp is not None else None,
+            "budget_gross": float(promo.budget_gross) if promo.budget_gross is not None else None,
+            "is_hidden": bool(promo.is_hidden),
         }
     }), 200
 
@@ -224,13 +305,17 @@ def submit_manual_entry():
     if promo_id_str:
         promo_id = uuid.UUID(promo_id_str)
     else:
-        new_promo = PromoService.get_or_create_promo(payload, g.user.id)
+        # Ensure OCR/manual fallback auto-creation never populates budget_gross/budget_dpp from entry nominal.
+        promo_payload = {k: v for k, v in payload.items() if k not in ("budget_gross", "budget_dpp")}
+        new_promo = PromoService.get_or_create_promo(promo_payload, g.user.id)
         promo_id = new_promo.id
         PromoService.log_audit("promo", new_promo.id, "CREATE", g.user.id, division_id)
 
     nominal = payload.get("nominal")
     if not nominal or float(nominal) <= 0:
         raise UnprocessableEntity("Nominal kwitansi tidak boleh 0.")
+
+    validate_entri_budget(promo_id, quantize_money(nominal))
 
     submit_now = bool(payload.get("submit_now") or payload.get("status") == "SUBMITTED")
     initial_status = "SUBMITTED" if submit_now else "DRAFT"
@@ -267,6 +352,7 @@ def submit_manual_entry():
 
     db.session.add(new_entri)
     db.session.flush()
+    sync_promo_visibility([promo_id])
     PromoService.log_audit(
         "promo_entri", new_entri.id, "CREATE", g.user.id, division_id
     )
@@ -331,6 +417,11 @@ def update_entri(entri_id):
         )
 
     submit_now = bool(payload.get("submit_now") or payload.get("status") == "SUBMITTED")
+    validate_entri_budget(
+        entri.promo_id,
+        quantize_money(entri.nominal),
+        exclude_entri_id=entri.id,
+    )
     if submit_now:
         entri.status = "SUBMITTED"
         entri.submitted_at = datetime.now(timezone.utc)
@@ -338,6 +429,7 @@ def update_entri(entri_id):
     else:
         PromoService.log_audit("promo_entri", entri.id, "UPDATE", g.user.id, entri.division_id)
 
+    sync_promo_visibility([entri.promo_id])
     entri.updated_at = datetime.now(timezone.utc)
     db.session.commit()
 
@@ -356,9 +448,16 @@ def submit_entri(entri_id):
     if entri.status not in ["DRAFT", "REJECTED"]:
         raise BadRequest(f"Entri tidak bisa disubmit dari status {entri.status}.")
 
+    validate_entri_budget(
+        entri.promo_id,
+        quantize_money(entri.nominal),
+        exclude_entri_id=entri.id,
+    )
+
     entri.status = "SUBMITTED"
     entri.submitted_at = datetime.now(timezone.utc)
     entri.updated_at = datetime.now(timezone.utc)
+    sync_promo_visibility([entri.promo_id])
     PromoService.log_audit(
         "promo_entri", entri.id, "SUBMIT", g.user.id, entri.division_id
     )
@@ -423,7 +522,10 @@ def reject_entri(entri_id):
 
     entri.status = "REJECTED"
     entri.reject_reason = reason
+    entri.is_hidden = False
+    entri.hidden_reason = None
     entri.updated_at = datetime.now(timezone.utc)
+    sync_promo_visibility([entri.promo_id])
     PromoService.log_audit(
         "promo_entri",
         entri.id,
@@ -492,8 +594,15 @@ def list_entri():
         Promo, PromoEntri.promo_id == Promo.id
     )
     base = with_keyword(scope(base))
-    if status_filter:
+    if status_filter == "HIDDEN":
+        base = base.filter(PromoEntri.is_hidden.is_(True))
+    elif status_filter:
         base = base.filter(PromoEntri.status == status_filter)
+        if not keyword:
+            base = base.filter(PromoEntri.is_hidden.is_(False))
+    elif not keyword:
+        base = base.filter(PromoEntri.is_hidden.is_(False))
+
     if source_filter:
         base = base.filter(PromoEntri.source == source_filter)
 
@@ -511,14 +620,43 @@ def list_entri():
                 Promo, PromoEntri.promo_id == Promo.id
             )
         )
-    ).group_by(PromoEntri.status)
-    counts = {status: count for status, count in count_query.all()}
+    )
+    if not keyword:
+        count_query = count_query.filter(PromoEntri.is_hidden.is_(False))
+    counts = {status: count for status, count in count_query.group_by(PromoEntri.status).all()}
+    hidden_count = (
+        with_keyword(
+            scope(
+                db.session.query(func.count(PromoEntri.id)).join(
+                    Promo, PromoEntri.promo_id == Promo.id
+                )
+            )
+        )
+        .filter(PromoEntri.is_hidden.is_(True))
+        .scalar()
+        or 0
+    )
+    counts["HIDDEN"] = hidden_count
 
     division_labels = {d.id: d.label for d in db.session.query(Division).all()}
     user_labels = {
         u.id: (u.full_name or u.username)
         for u in db.session.query(AppUser).all()
     }
+
+    entri_ids = [entri.id for entri, _ in rows]
+    rolled_ids = set()
+    if entri_ids:
+        rolled_ids = {
+            r[0]
+            for r in db.session.query(RealisasiBaris.promo_entri_id)
+            .join(Realisasi, RealisasiBaris.realisasi_id == Realisasi.id)
+            .filter(
+                RealisasiBaris.promo_entri_id.in_(entri_ids),
+                Realisasi.status.in_(ACTIVE_STATUSES),
+            )
+            .all()
+        }
 
     data = []
     for entri, master in rows:
@@ -532,6 +670,7 @@ def list_entri():
         data.append(
             {
                 "id": str(entri.id),
+                "promo_id": str(master.id),
                 "kode_promo": master.kode_promo,
                 "nama_promo": master.nama_promo,
                 "jenis_promo": master.jenis_promo,
@@ -546,6 +685,10 @@ def list_entri():
                 "pph_rate": float(entri.pph_rate) if entri.pph_rate is not None else None,
                 "pph_amount": float(entri.pph_amount) if entri.pph_amount is not None else None,
                 "status": entri.status,
+                "is_realized": entri.id in rolled_ids,
+                "is_hidden": bool(entri.is_hidden),
+                "hidden_reason": entri.hidden_reason,
+                "visibility_status": visibility_status_for(entri.status, bool(entri.is_hidden)),
                 "source": entri.source,
                 "created_at": entri.created_at.isoformat(),
                 "created_by": user_labels.get(entri.created_by),
@@ -704,7 +847,9 @@ def export_promo_excel():
         else:
             query = query.filter(PromoEntri.division_id.in_(user_divisions))
 
-    if status_filter:
+    if status_filter == "HIDDEN":
+        query = query.filter(PromoEntri.is_hidden.is_(True))
+    elif status_filter:
         query = query.filter(PromoEntri.status == status_filter)
 
     results = query.order_by(PromoEntri.created_at.desc()).all()

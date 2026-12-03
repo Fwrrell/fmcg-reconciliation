@@ -10,11 +10,95 @@ from sqlalchemy import or_
 
 from app import db
 from app.models.audit import PromoAudit
-from app.models.claim import ClaimAlokasi
+from app.models.claim import Claim, ClaimAlokasi
 from app.models.promo import Promo, PromoEntri
 from app.models.realisasi import Realisasi, RealisasiBaris, RealisasiProgram
 from app.models.user import AppUser
-from app.services.budget_service import get_budget_errors, validate_budget
+from app.services.budget_service import (
+    get_budget_errors,
+    get_realisasi_claim_usage,
+    sync_entri_visibility,
+    sync_promo_visibility,
+    sync_realisasi_visibility,
+    validate_budget,
+    visibility_status_for,
+)
+from app.utils.money import quantize_money
+
+
+def _clean_optional_str(value: Any) -> Optional[str]:
+    if value is None:
+        return None
+    cleaned = str(value).strip()
+    return cleaned if cleaned else None
+
+
+def _parse_optional_money(
+    value: Any,
+    field_name: str,
+    allow_negative: bool = False,
+) -> Optional[Decimal]:
+    if value is None or value == "":
+        return None
+    try:
+        dec = quantize_money(value)
+    except Exception as exc:
+        raise ValueError(f"Format nominal {field_name} tidak valid.") from exc
+    if not allow_negative and dec < Decimal("0.00"):
+        raise ValueError(f"Nominal {field_name} tidak boleh bernilai negatif.")
+    return dec
+
+
+def _summarize_pembanding(
+    r: Realisasi,
+    baris_items: List[RealisasiBaris],
+) -> Dict[str, Any]:
+    """Compute ND and comparison totals from baris first, falling back to header."""
+    baris_with_comp = [b for b in baris_items if b.nilai_pembanding is not None]
+    if baris_with_comp:
+        total_pembanding = sum(
+            (b.nilai_pembanding for b in baris_with_comp if b.nilai_pembanding is not None),
+            Decimal("0.00"),
+        )
+        selisih = sum(
+            (b.nilai_realisasi - b.nilai_pembanding for b in baris_with_comp if b.nilai_pembanding is not None),
+            Decimal("0.00"),
+        )
+        has_pembanding = True
+    elif r.total_pembanding is not None:
+        total_pembanding = r.total_pembanding
+        selisih = r.total_bruto - r.total_pembanding
+        has_pembanding = True
+    else:
+        total_pembanding = Decimal("0.00")
+        selisih = Decimal("0.00")
+        has_pembanding = False
+
+    nd_list: List[str] = []
+    if r.no_nd:
+        nd_list.append(r.no_nd)
+    for b in baris_items:
+        if b.no_nd and b.no_nd not in nd_list:
+            nd_list.append(b.no_nd)
+
+    if r.no_nd:
+        no_nd_display: Optional[str] = r.no_nd
+    elif len(nd_list) == 1:
+        no_nd_display = nd_list[0]
+    elif len(nd_list) > 1:
+        no_nd_display = f"{nd_list[0]} (+{len(nd_list) - 1})"
+    else:
+        no_nd_display = None
+
+    return {
+        "no_nd": no_nd_display,
+        "header_no_nd": r.no_nd,
+        "header_total_pembanding": float(r.total_pembanding) if r.total_pembanding is not None else None,
+        "nd_list": nd_list,
+        "has_pembanding": has_pembanding,
+        "total_pembanding": float(quantize_money(total_pembanding)),
+        "selisih": float(quantize_money(selisih)),
+    }
 
 
 def _compute_taxes(
@@ -85,8 +169,14 @@ class RealisasiService:
             query = query.filter_by(promo_id=promo_id)
         if periode_month:
             query = query.filter_by(periode_month=periode_month)
-        if status:
+        if status == "HIDDEN":
+            query = query.filter(Realisasi.is_hidden.is_(True))
+        elif status:
             query = query.filter_by(status=status)
+            if not q:
+                query = query.filter(Realisasi.is_hidden.is_(False))
+        elif not q:
+            query = query.filter(Realisasi.is_hidden.is_(False))
         if kategori:
             query = query.filter_by(kategori=kategori)
         if sumber:
@@ -98,6 +188,8 @@ class RealisasiService:
                 or_(
                     Promo.kode_promo.ilike(term),
                     Promo.nama_promo.ilike(term),
+                    Realisasi.no_nd.ilike(term),
+                    Realisasi.baris.any(RealisasiBaris.no_nd.ilike(term)),
                 )
             )
 
@@ -114,19 +206,15 @@ class RealisasiService:
             u.id: (u.full_name or u.username)
             for u in db.session.query(AppUser).all()
         }
+        claimed_map = get_realisasi_claim_usage([r.id for r in items])
 
         data = []
         for r in items:
             p = r.promo
-            # Compute total_pembanding and selisih from baris
             baris_list = RealisasiBaris.query.filter_by(realisasi_id=r.id).all()
-            total_pembanding = sum(
-                float(b.nilai_pembanding) for b in baris_list if b.nilai_pembanding is not None
-            )
-            selisih = sum(
-                float(b.nilai_realisasi) - float(b.nilai_pembanding)
-                for b in baris_list if b.nilai_pembanding is not None
-            )
+            pembanding_info = _summarize_pembanding(r, baris_list)
+            claimed = claimed_map.get(r.id, Decimal("0.00"))
+            claim_remaining = max(Decimal("0.00"), Decimal(str(r.total_bruto)) - claimed)
 
             programs = [_serialize_program(rp) for rp in r.programs]
 
@@ -141,6 +229,8 @@ class RealisasiService:
                 "kategori": r.kategori,
                 "sumber": r.sumber,
                 "total_bruto": float(r.total_bruto),
+                "total_claimed": float(claimed),
+                "claim_remaining": float(claim_remaining),
                 "porsi_principal": float(r.porsi_principal),
                 "porsi_distributor": float(r.porsi_distributor),
                 "dpp": float(r.dpp) if r.dpp is not None else None,
@@ -151,6 +241,9 @@ class RealisasiService:
                 "is_claimable": r.is_claimable,
                 "is_locked": r.is_locked,
                 "status": r.status,
+                "is_hidden": bool(r.is_hidden),
+                "hidden_reason": r.hidden_reason,
+                "visibility_status": visibility_status_for(r.status, bool(r.is_hidden)),
                 "catatan": r.catatan,
                 "created_by": str(r.created_by),
                 "created_by_name": user_map.get(r.created_by),
@@ -158,8 +251,12 @@ class RealisasiService:
                 "created_at": r.created_at.isoformat() if r.created_at else None,
                 "approved_at": r.approved_at.isoformat() if r.approved_at else None,
                 "programs": programs,
-                "total_pembanding": total_pembanding,
-                "selisih": selisih,
+                "no_nd": pembanding_info["no_nd"],
+                "header_no_nd": pembanding_info["header_no_nd"],
+                "nd_list": pembanding_info["nd_list"],
+                "has_pembanding": pembanding_info["has_pembanding"],
+                "total_pembanding": pembanding_info["total_pembanding"],
+                "selisih": pembanding_info["selisih"],
                 "void_reason": r.void_reason,
                 "voided_by_name": user_map.get(r.voided_by) if r.voided_by else None,
                 "voided_at": r.voided_at.isoformat() if r.voided_at else None,
@@ -184,23 +281,20 @@ class RealisasiService:
         p = r.promo
         baris_items = (
             RealisasiBaris.query.filter_by(realisasi_id=r.id)
-            .order_by(RealisasiBaris.created_at.asc())
+            .order_by(RealisasiBaris.created_at.asc(), RealisasiBaris.id.asc())
             .all()
         )
 
         baris_data = []
-        total_pembanding = Decimal("0")
-        total_selisih = Decimal("0")
         for b in baris_items:
             selisih_baris = None
             if b.nilai_pembanding is not None:
-                selisih_baris = float(b.nilai_realisasi) - float(b.nilai_pembanding)
-                total_pembanding += b.nilai_pembanding
-                total_selisih += b.nilai_realisasi - b.nilai_pembanding
+                selisih_baris = float(b.nilai_realisasi - b.nilai_pembanding)
             baris_data.append({
                 "id": str(b.id),
                 "promo_entri_id": str(b.promo_entri_id) if b.promo_entri_id else None,
                 "no_invoice": b.no_invoice,
+                "no_nd": b.no_nd,
                 "tgl_invoice": b.tgl_invoice.isoformat() if b.tgl_invoice else None,
                 "outlet_code": b.outlet_code,
                 "outlet_name": b.outlet_name,
@@ -217,12 +311,37 @@ class RealisasiService:
                 "catatan": b.catatan,
             })
 
+        pembanding_info = _summarize_pembanding(r, baris_items)
+
         user_map = {
             u.id: (u.full_name or u.username)
             for u in db.session.query(AppUser).all()
         }
 
         programs = [_serialize_program(rp) for rp in r.programs]
+        claimed_map = get_realisasi_claim_usage([r.id])
+        claimed = claimed_map.get(r.id, Decimal("0.00"))
+        claim_remaining = max(Decimal("0.00"), Decimal(str(r.total_bruto)) - claimed)
+
+        claim_rows = (
+            db.session.query(Claim, ClaimAlokasi.nominal)
+            .join(ClaimAlokasi, ClaimAlokasi.claim_id == Claim.id)
+            .join(RealisasiBaris, ClaimAlokasi.realisasi_baris_id == RealisasiBaris.id)
+            .filter(RealisasiBaris.realisasi_id == r.id)
+            .all()
+        )
+        claim_totals_by_id: Dict[uuid.UUID, Dict[str, Any]] = {}
+        for claim_obj, alloc_nom in claim_rows:
+            entry = claim_totals_by_id.setdefault(
+                claim_obj.id,
+                {
+                    "id": str(claim_obj.id),
+                    "no_claim": claim_obj.no_claim,
+                    "status": claim_obj.status,
+                    "nominal": 0.0,
+                },
+            )
+            entry["nominal"] = float(Decimal(str(entry["nominal"])) + Decimal(str(alloc_nom)))
 
         return {
             "id": str(r.id),
@@ -235,6 +354,8 @@ class RealisasiService:
             "kategori": r.kategori,
             "sumber": r.sumber,
             "total_bruto": float(r.total_bruto),
+            "total_claimed": float(claimed),
+            "claim_remaining": float(claim_remaining),
             "porsi_principal": float(r.porsi_principal),
             "porsi_distributor": float(r.porsi_distributor),
             "is_ppn_included": r.is_ppn_included,
@@ -248,6 +369,10 @@ class RealisasiService:
             "is_claimable": r.is_claimable,
             "is_locked": r.is_locked,
             "status": r.status,
+            "is_hidden": bool(r.is_hidden),
+            "hidden_reason": r.hidden_reason,
+            "visibility_status": visibility_status_for(r.status, bool(r.is_hidden)),
+            "claim_links": list(claim_totals_by_id.values()),
             "catatan": r.catatan,
             "reject_reason": r.reject_reason,
             "created_by": str(r.created_by),
@@ -257,8 +382,13 @@ class RealisasiService:
             "approved_by_name": user_map.get(r.approved_by) if r.approved_by else None,
             "approved_at": r.approved_at.isoformat() if r.approved_at else None,
             "programs": programs,
-            "total_pembanding": float(total_pembanding),
-            "selisih": float(total_selisih),
+            "no_nd": pembanding_info["no_nd"],
+            "header_no_nd": pembanding_info["header_no_nd"],
+            "header_total_pembanding": pembanding_info["header_total_pembanding"],
+            "nd_list": pembanding_info["nd_list"],
+            "has_pembanding": pembanding_info["has_pembanding"],
+            "total_pembanding": pembanding_info["total_pembanding"],
+            "selisih": pembanding_info["selisih"],
             "baris": baris_data,
             "void_reason": r.void_reason,
             "voided_by_name": user_map.get(r.voided_by) if r.voided_by else None,
@@ -448,6 +578,12 @@ class RealisasiService:
             new_val={"total_nominal": float(combined_total), "program_count": program_count},
         )
 
+        rolled_entri_ids = [e.id for entries in grouped.values() for e in entries]
+        db.session.flush()
+        sync_entri_visibility(rolled_entri_ids)
+        sync_promo_visibility(grouped.keys())
+        sync_realisasi_visibility([realisasi.id])
+
         db.session.commit()
         return {
             "dry_run": False,
@@ -501,6 +637,9 @@ class RealisasiService:
         ppn_rate = Decimal(str(data.get("ppn_rate", "11.00")))
         pph_rate = Decimal(str(data.get("pph_rate", "2.00")))
         is_ppn_included = data.get("is_ppn_included", True)
+        no_nd = _clean_optional_str(data.get("no_nd"))
+        total_pembanding = _parse_optional_money(data.get("total_pembanding"), "total_pembanding")
+        items_input = data.get("items") or []
 
         dpp, ppn_amount, pph_amount, total_net = _compute_taxes(
             total_bruto, is_ppn_included, ppn_rate, pph_rate
@@ -516,6 +655,8 @@ class RealisasiService:
             total_bruto=total_bruto,
             porsi_principal=porsi_p,
             porsi_distributor=porsi_d,
+            no_nd=no_nd,
+            total_pembanding=total_pembanding,
             is_ppn_included=is_ppn_included,
             ppn_rate=ppn_rate,
             dpp=dpp,
@@ -523,7 +664,7 @@ class RealisasiService:
             pph_rate=pph_rate,
             pph_amount=pph_amount,
             total_net=total_net,
-            has_baris=False,
+            has_baris=bool(items_input),
             status="DRAFT",
             catatan=data.get("catatan"),
             created_by=user_id,
@@ -541,13 +682,52 @@ class RealisasiService:
             )
             db.session.add(rp)
 
+        for item in items_input:
+            nilai_rel = _parse_optional_money(item.get("nilai_realisasi"), "nilai_realisasi")
+            if nilai_rel is None:
+                raise ValueError("nilai_realisasi pada item baris wajib diisi.")
+            nilai_pemb = _parse_optional_money(item.get("nilai_pembanding"), "nilai_pembanding")
+            nilai_adj = _parse_optional_money(
+                item.get("nilai_adjustment"), "nilai_adjustment", allow_negative=True
+            )
+            tgl_dok_str = item.get("tgl_dokumen") or item.get("tgl_invoice")
+            tgl_dok = (
+                datetime.strptime(tgl_dok_str, "%Y-%m-%d").date()
+                if tgl_dok_str else None
+            )
+            baris = RealisasiBaris(
+                realisasi_id=r.id,
+                division_id=division_id,
+                promo_id=primary_promo_id,
+                no_invoice=_clean_optional_str(item.get("no_dokumen") or item.get("no_invoice")),
+                no_nd=_clean_optional_str(item.get("no_nd")) or no_nd,
+                tgl_invoice=tgl_dok,
+                outlet_name=_clean_optional_str(item.get("outlet_name")),
+                nilai_bruto=nilai_rel,
+                porsi_principal=nilai_rel,
+                porsi_distributor=Decimal("0.00"),
+                nilai_realisasi=nilai_rel,
+                nilai_pembanding=nilai_pemb,
+                nilai_adjustment=nilai_adj,
+                basis_realisasi="MANUAL",
+                catatan=_clean_optional_str(item.get("keterangan") or item.get("catatan")),
+            )
+            db.session.add(baris)
+
         RealisasiService.log_audit(
             entity_id=r.id,
             action="CREATE_MANUAL",
             actor_id=user_id,
             division_id=division_id,
-            new_val={"total_bruto": float(total_bruto)},
+            new_val={
+                "total_bruto": float(total_bruto),
+                "no_nd": no_nd,
+                "total_pembanding": float(total_pembanding) if total_pembanding is not None else None,
+            },
         )
+        db.session.flush()
+        sync_promo_visibility([p["promo_id"] for p in validated_programs])
+        sync_realisasi_visibility([r.id])
         db.session.commit()
         return RealisasiService.get_realisasi_detail(r.id)
 
@@ -568,7 +748,7 @@ class RealisasiService:
         editable = (
             "periode_month", "tgl_input", "kategori", "catatan",
             "porsi_principal", "porsi_distributor", "is_ppn_included",
-            "ppn_rate", "pph_rate",
+            "ppn_rate", "pph_rate", "no_nd", "total_pembanding",
         )
         for field in editable:
             if field in data:
@@ -579,8 +759,13 @@ class RealisasiService:
                     val = Decimal(str(val))
                 elif field == "is_ppn_included":
                     val = bool(val)
+                elif field == "no_nd":
+                    val = _clean_optional_str(val)
+                elif field == "total_pembanding":
+                    val = _parse_optional_money(val, "total_pembanding")
                 setattr(r, field, val)
 
+        old_promo_ids = [rp.promo_id for rp in r.programs]
         programs_input = data.get("programs")
         if programs_input is not None:
             # Validate programs
@@ -654,8 +839,95 @@ class RealisasiService:
             division_id=r.division_id,
             new_val={"total_bruto": float(r.total_bruto)},
         )
+        db.session.flush()
+        affected_promos = old_promo_ids + [rp.promo_id for rp in r.programs]
+        sync_promo_visibility(affected_promos)
+        sync_realisasi_visibility([r.id])
         db.session.commit()
         return RealisasiService.get_realisasi_detail(r.id)
+
+    @staticmethod
+    def update_nd_pembanding(
+        realisasi_id: uuid.UUID,
+        division_id: uuid.UUID,
+        user_id: uuid.UUID,
+        data: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Update Nomor ND and pembanding amounts on header and/or baris.
+
+        Allowed for DRAFT, SUBMITTED, APPROVED, and REJECTED realizations
+        (only blocked when CANCELLED or is_locked), because ND comparison data
+        does not alter total_bruto or tax amounts.
+        """
+        r = db.session.get(Realisasi, realisasi_id)
+        if not r:
+            raise ValueError("Realisasi tidak ditemukan.")
+        if r.division_id != division_id:
+            raise PermissionError("Akses ditolak: realisasi berada di divisi berbeda.")
+        if r.is_locked:
+            raise ValueError("Data saldo awal (LEGACY) terkunci dan tidak dapat diubah.")
+        if r.status == "CANCELLED":
+            raise ValueError("Realisasi berstatus CANCELLED tidak dapat diubah.")
+
+        old_baris = RealisasiBaris.query.filter_by(realisasi_id=r.id).all()
+        old_summary = _summarize_pembanding(r, old_baris)
+
+        if "no_nd" in data:
+            r.no_nd = _clean_optional_str(data.get("no_nd"))
+        if "total_pembanding" in data:
+            r.total_pembanding = _parse_optional_money(
+                data.get("total_pembanding"), "total_pembanding"
+            )
+
+        baris_updates = data.get("baris")
+        if baris_updates is not None:
+            if not isinstance(baris_updates, list):
+                raise ValueError("Format 'baris' harus berupa array.")
+            baris_map = {b.id: b for b in old_baris}
+            for item in baris_updates:
+                raw_id = item.get("id")
+                if not raw_id:
+                    raise ValueError("Setiap item pada 'baris' wajib menyertakan 'id'.")
+                try:
+                    baris_uuid = uuid.UUID(str(raw_id))
+                except ValueError as exc:
+                    raise ValueError(f"Format ID baris tidak valid: {raw_id}") from exc
+                b = baris_map.get(baris_uuid)
+                if not b:
+                    raise ValueError(f"Baris realisasi {raw_id} tidak ditemukan pada realisasi ini.")
+                if "no_nd" in item:
+                    b.no_nd = _clean_optional_str(item.get("no_nd"))
+                if "nilai_pembanding" in item:
+                    b.nilai_pembanding = _parse_optional_money(
+                        item.get("nilai_pembanding"), "nilai_pembanding"
+                    )
+                if "nilai_adjustment" in item:
+                    b.nilai_adjustment = _parse_optional_money(
+                        item.get("nilai_adjustment"),
+                        "nilai_adjustment",
+                        allow_negative=True,
+                    )
+
+        db.session.flush()
+        new_baris = RealisasiBaris.query.filter_by(realisasi_id=r.id).all()
+        new_summary = _summarize_pembanding(r, new_baris)
+
+        RealisasiService.log_audit(
+            entity_id=r.id,
+            action="UPDATE_ND_PEMBANDING",
+            actor_id=user_id,
+            division_id=r.division_id,
+            old_val={
+                "no_nd": old_summary["no_nd"],
+                "total_pembanding": old_summary["total_pembanding"],
+            },
+            new_val={
+                "no_nd": new_summary["no_nd"],
+                "total_pembanding": new_summary["total_pembanding"],
+            },
+        )
+        db.session.commit()
+        return RealisasiService.get_realisasi_detail(r.id, division_id)
 
     @staticmethod
     def export_to_xlsx(
@@ -668,12 +940,19 @@ class RealisasiService:
         query = Realisasi.query.filter_by(division_id=division_id)
         if periode_month:
             query = query.filter_by(periode_month=periode_month)
-        if status:
+        if status == "HIDDEN":
+            query = query.filter(Realisasi.is_hidden.is_(True))
+        elif status:
             query = query.filter_by(status=status)
         if q:
             term = f"%{q.strip()}%"
             query = query.join(Promo, Realisasi.promo_id == Promo.id).filter(
-                or_(Promo.kode_promo.ilike(term), Promo.nama_promo.ilike(term))
+                or_(
+                    Promo.kode_promo.ilike(term),
+                    Promo.nama_promo.ilike(term),
+                    Realisasi.no_nd.ilike(term),
+                    Realisasi.baris.any(RealisasiBaris.no_nd.ilike(term)),
+                )
             )
         rows = query.order_by(Realisasi.created_at.desc()).all()
 
@@ -682,7 +961,8 @@ class RealisasiService:
         ws.title = "Data Realisasi"
 
         headers = [
-            "Tanggal Input", "Periode", "Program", "Total Bruto",
+            "Tanggal Input", "Periode", "Program", "Nomor ND", "Total Bruto",
+            "Pembanding ND", "Selisih Variance",
             "DPP", "PPN", "PPh", "Total Net", "Status", "Sumber", "Catatan", "Alasan Void",
         ]
         ws.append(headers)
@@ -699,11 +979,16 @@ class RealisasiService:
             kode_list = ", ".join(
                 rp.promo.kode_promo for rp in programs if rp.promo
             ) or (r.promo.kode_promo if r.promo else "-")
+            baris_list = RealisasiBaris.query.filter_by(realisasi_id=r.id).all()
+            pembanding_info = _summarize_pembanding(r, baris_list)
             ws.append([
                 r.tgl_input.isoformat() if r.tgl_input else "",
                 r.periode_month or "",
                 kode_list,
+                pembanding_info["no_nd"] or "",
                 float(r.total_bruto),
+                pembanding_info["total_pembanding"] if pembanding_info["has_pembanding"] else "",
+                pembanding_info["selisih"] if pembanding_info["has_pembanding"] else "",
                 float(r.dpp) if r.dpp is not None else "",
                 float(r.ppn_amount) if r.ppn_amount is not None else "",
                 float(r.pph_amount) if r.pph_amount is not None else "",
@@ -714,7 +999,7 @@ class RealisasiService:
                 r.void_reason or "",
             ])
 
-        money_cols = [4, 5, 6, 7, 8]
+        money_cols = [5, 6, 7, 8, 9, 10, 11]
         for row in ws.iter_rows(min_row=2):
             for idx in money_cols:
                 row[idx - 1].number_format = "#,##0.00"
@@ -736,6 +1021,14 @@ class RealisasiService:
         if r.is_locked:
             raise ValueError("Data saldo awal (LEGACY) terkunci dan tidak dapat diubah.")
 
+        programs_for_budget = [
+            {"promo_id": rp.promo_id, "nominal": rp.nominal}
+            for rp in r.programs
+        ]
+        if not programs_for_budget and r.promo_id:
+            programs_for_budget = [{"promo_id": r.promo_id, "nominal": r.total_bruto}]
+        validate_budget(programs_for_budget, exclude_realisasi_id=r.id)
+
         r.status = "SUBMITTED"
         r.submitted_at = datetime.now(timezone.utc)
         RealisasiService.log_audit(
@@ -744,6 +1037,9 @@ class RealisasiService:
             actor_id=user_id,
             division_id=r.division_id,
         )
+        db.session.flush()
+        sync_promo_visibility([p["promo_id"] for p in programs_for_budget])
+        sync_realisasi_visibility([r.id])
         db.session.commit()
         return {"status": "SUBMITTED", "id": str(r.id)}
 
@@ -792,6 +1088,12 @@ class RealisasiService:
             division_id=r.division_id,
             new_val={"reason": reason},
         )
+        db.session.flush()
+        promo_ids = [rp.promo_id for rp in r.programs] or ([r.promo_id] if r.promo_id else [])
+        entri_ids = [b.promo_entri_id for b in r.baris if b.promo_entri_id]
+        sync_entri_visibility(entri_ids)
+        sync_promo_visibility(promo_ids)
+        sync_realisasi_visibility([r.id])
         db.session.commit()
         return {"status": "REJECTED", "id": str(r.id), "reason": reason}
 
@@ -837,5 +1139,11 @@ class RealisasiService:
             old_val={"status": old_status},
             new_val={"status": "CANCELLED", "reason": reason.strip()},
         )
+        db.session.flush()
+        promo_ids = [rp.promo_id for rp in r.programs] or ([r.promo_id] if r.promo_id else [])
+        entri_ids = [b.promo_entri_id for b in r.baris if b.promo_entri_id]
+        sync_entri_visibility(entri_ids)
+        sync_promo_visibility(promo_ids)
+        sync_realisasi_visibility([r.id])
         db.session.commit()
         return RealisasiService.get_realisasi_detail(r.id)

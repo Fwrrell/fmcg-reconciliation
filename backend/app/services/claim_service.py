@@ -8,9 +8,20 @@ from sqlalchemy import or_
 from app import db
 from app.models.audit import PromoAudit
 from app.models.claim import Claim, ClaimAlokasi, ClaimBaris, ClaimNoAlias, ClaimProgram
+from app.models.cn import CnAlokasi, CreditNote
 from app.models.promo import Promo
 from app.models.realisasi import RealisasiBaris
 from app.models.user import AppUser
+from app.services.budget_service import (
+    BUDGET_TOLERANCE,
+    get_claim_cn_ceiling_base,
+    get_claim_cn_usage,
+    sync_claim_visibility,
+    sync_promo_visibility,
+    sync_realisasi_visibility,
+    validate_claim_promo_budget,
+    visibility_status_for,
+)
 from app.services.promo_service import normalize_promo_code
 
 
@@ -43,6 +54,7 @@ class ClaimService:
         periode_from: Optional[str] = None,
         periode_to: Optional[str] = None,
         q: Optional[str] = None,
+        for_assign: bool = False,
         page: int = 1,
         size: int = 25,
     ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
@@ -52,8 +64,16 @@ class ClaimService:
             query = query.join(ClaimProgram, Claim.id == ClaimProgram.claim_id).filter(
                 ClaimProgram.promo_id == promo_id
             )
-        if status:
+        if for_assign:
+            query = query.filter(Claim.status == "APPROVED", Claim.is_hidden.is_(False))
+        elif status == "HIDDEN":
+            query = query.filter(Claim.is_hidden.is_(True))
+        elif status:
             query = query.filter(Claim.status == status)
+            if not q:
+                query = query.filter(Claim.is_hidden.is_(False))
+        elif not q:
+            query = query.filter(Claim.is_hidden.is_(False))
         if principal_status:
             query = query.filter(Claim.principal_status == principal_status)
         if periode_from:
@@ -73,13 +93,26 @@ class ClaimService:
                 )
             ).distinct()
 
-        total = query.count()
-        items = (
-            query.order_by(Claim.tgl_claim.desc(), Claim.created_at.desc())
-            .offset((page - 1) * size)
-            .limit(size)
-            .all()
-        )
+        if for_assign:
+            all_candidates = query.order_by(Claim.tgl_claim.desc(), Claim.created_at.desc()).all()
+            cn_usage_map = get_claim_cn_usage([c.id for c in all_candidates])
+            filtered_items = []
+            for c in all_candidates:
+                ceiling = get_claim_cn_ceiling_base(c)
+                allocated = cn_usage_map.get(c.id, Decimal("0.00"))
+                if (ceiling - allocated) > BUDGET_TOLERANCE:
+                    filtered_items.append(c)
+            total = len(filtered_items)
+            items = filtered_items[(page - 1) * size : page * size]
+        else:
+            total = query.count()
+            items = (
+                query.order_by(Claim.tgl_claim.desc(), Claim.created_at.desc())
+                .offset((page - 1) * size)
+                .limit(size)
+                .all()
+            )
+            cn_usage_map = get_claim_cn_usage([c.id for c in items])
 
         data = []
         for c in items:
@@ -94,6 +127,9 @@ class ClaimService:
                 for cp in c.programs
             ]
             primary_prog = next((p for p in progs if p["is_primary"]), progs[0] if progs else None)
+            cn_ceiling = get_claim_cn_ceiling_base(c)
+            cn_allocated = cn_usage_map.get(c.id, Decimal("0.00"))
+            cn_remaining = max(Decimal("0.00"), cn_ceiling - cn_allocated)
 
             data.append({
                 "id": str(c.id),
@@ -101,12 +137,18 @@ class ClaimService:
                 "no_claim": c.no_claim,
                 "tgl_claim": c.tgl_claim.isoformat() if c.tgl_claim else None,
                 "total_claim": float(c.total_claim),
+                "cn_ceiling": float(cn_ceiling),
+                "cn_allocated": float(cn_allocated),
+                "cn_remaining": float(cn_remaining),
                 "dpp": float(c.dpp) if c.dpp is not None else None,
                 "ppn_amount": float(c.ppn_amount) if c.ppn_amount is not None else None,
                 "pph_amount": float(c.pph_amount) if c.pph_amount is not None else None,
                 "amount_approved": float(c.amount_approved) if c.amount_approved is not None else None,
                 "selisih": float(c.selisih) if c.selisih is not None else None,
                 "status": c.status,
+                "is_hidden": bool(c.is_hidden),
+                "hidden_reason": c.hidden_reason,
+                "visibility_status": visibility_status_for(c.status, bool(c.is_hidden)),
                 "principal_status": c.principal_status,
                 "status_principal": c.principal_status,
                 "amount_approved_principal": float(c.amount_approved) if c.amount_approved is not None else None,
@@ -161,6 +203,7 @@ class ClaimService:
             {
                 "id": str(al.id),
                 "realisasi_baris_id": str(al.realisasi_baris_id),
+                "realisasi_id": str(al.realisasi_baris.realisasi_id) if al.realisasi_baris else None,
                 "no_invoice": al.realisasi_baris.no_invoice if al.realisasi_baris else None,
                 "outlet_name": al.realisasi_baris.outlet_name if al.realisasi_baris else None,
                 "nominal": float(al.nominal),
@@ -169,6 +212,26 @@ class ClaimService:
             for al in c.alokasi
         ]
         total_alokasi = sum(a["nominal"] for a in alokasi_data)
+        cn_usage_map = get_claim_cn_usage([c.id])
+        cn_allocated = cn_usage_map.get(c.id, Decimal("0.00"))
+        cn_ceiling = get_claim_cn_ceiling_base(c)
+        cn_remaining = max(Decimal("0.00"), cn_ceiling - cn_allocated)
+
+        cn_rows = (
+            db.session.query(CreditNote, CnAlokasi.nominal)
+            .join(CnAlokasi, CnAlokasi.credit_note_id == CreditNote.id)
+            .filter(CnAlokasi.claim_id == c.id)
+            .all()
+        )
+        cn_links = [
+            {
+                "id": str(cn_obj.id),
+                "no_cn": cn_obj.no_cn,
+                "status": cn_obj.status,
+                "nominal": float(alloc_nom),
+            }
+            for cn_obj, alloc_nom in cn_rows
+        ]
 
         baris_data = [
             {
@@ -201,6 +264,13 @@ class ClaimService:
             "amount_approved": float(c.amount_approved) if c.amount_approved is not None else None,
             "selisih": float(c.selisih) if c.selisih is not None else None,
             "status": c.status,
+            "is_hidden": bool(c.is_hidden),
+            "hidden_reason": c.hidden_reason,
+            "visibility_status": visibility_status_for(c.status, bool(c.is_hidden)),
+            "cn_ceiling": float(cn_ceiling),
+            "cn_allocated": float(cn_allocated),
+            "cn_remaining": float(cn_remaining),
+            "cn_links": cn_links,
             "principal_status": c.principal_status,
             "status_principal": c.principal_status,
             "amount_approved_principal": float(c.amount_approved) if c.amount_approved is not None else None,
@@ -270,6 +340,39 @@ class ClaimService:
         amount_approved = Decimal(str(data["amount_approved"])) if "amount_approved" in data and data["amount_approved"] is not None else None
         selisih = (amount_approved - total_claim) if amount_approved is not None else None
 
+        # Program association (multi-promo D5) validated before creating records
+        programs_input = list(data.get("programs", []))
+        if not programs_input and "promo_id" in data:
+            programs_input = [{"promo_id": data["promo_id"], "nominal": total_claim, "is_primary": True}]
+
+        if not programs_input:
+            raise ValueError("Klaim harus memiliki minimal 1 program terkait.")
+
+        if len(programs_input) == 1:
+            p_nom_raw = programs_input[0].get("nominal") if programs_input[0].get("nominal") is not None else programs_input[0].get("nominal_diajukan")
+            if p_nom_raw is None or Decimal(str(p_nom_raw)) == 0:
+                programs_input[0]["nominal"] = total_claim
+            else:
+                programs_input[0]["nominal"] = Decimal(str(p_nom_raw))
+
+        parsed_programs = []
+        for idx, p_item in enumerate(programs_input):
+            p_uuid = uuid.UUID(str(p_item["promo_id"]))
+            promo = db.session.get(Promo, p_uuid)
+            if not promo or promo.division_id != division_id:
+                raise ValueError(f"Promo {p_uuid} tidak ditemukan atau bukan milik divisi ini.")
+            p_nom_raw = p_item.get("nominal") if p_item.get("nominal") is not None else p_item.get("nominal_diajukan", total_claim)
+            p_nom = Decimal(str(p_nom_raw))
+            if p_nom <= Decimal("0.00"):
+                raise ValueError("Nominal program claim harus lebih besar dari 0.")
+            parsed_programs.append({
+                "promo_id": p_uuid,
+                "nominal": p_nom,
+                "is_primary": p_item.get("is_primary", (idx == 0)),
+            })
+
+        validate_claim_promo_budget(parsed_programs)
+
         claim = Claim(
             division_id=division_id,
             no_claim=no_claim,
@@ -290,33 +393,13 @@ class ClaimService:
         db.session.add(claim)
         db.session.flush()
 
-        # Program association (multi-promo D5)
-        programs_input = data.get("programs", [])
-        if not programs_input and "promo_id" in data:
-            programs_input = [{"promo_id": data["promo_id"], "nominal": total_claim, "is_primary": True}]
-
-        if not programs_input:
-            raise ValueError("Klaim harus memiliki minimal 1 program terkait.")
-
-        if len(programs_input) == 1:
-            p_nom_raw = programs_input[0].get("nominal") if programs_input[0].get("nominal") is not None else programs_input[0].get("nominal_diajukan")
-            if p_nom_raw is None or Decimal(str(p_nom_raw)) == 0:
-                programs_input[0]["nominal"] = total_claim
-            else:
-                programs_input[0]["nominal"] = Decimal(str(p_nom_raw))
-
-        for idx, p_item in enumerate(programs_input):
-            p_uuid = uuid.UUID(str(p_item["promo_id"]))
-            p_nom_raw = p_item.get("nominal") if p_item.get("nominal") is not None else p_item.get("nominal_diajukan", total_claim)
-            p_nom = Decimal(str(p_nom_raw))
-            is_prim = p_item.get("is_primary", (idx == 0))
-
+        for p_item in parsed_programs:
             cp = ClaimProgram(
                 claim_id=claim.id,
                 division_id=division_id,
-                promo_id=p_uuid,
-                nominal=p_nom,
-                is_primary=is_prim,
+                promo_id=p_item["promo_id"],
+                nominal=p_item["nominal"],
+                is_primary=p_item["is_primary"],
             )
             db.session.add(cp)
 
@@ -342,6 +425,9 @@ class ClaimService:
             division_id=division_id,
             new_val={"no_claim": no_claim, "total_claim": float(total_claim)},
         )
+        db.session.flush()
+        sync_promo_visibility([p["promo_id"] for p in parsed_programs])
+        sync_claim_visibility([claim.id])
         db.session.commit()
         return ClaimService.get_claim_detail(claim.id)
 
@@ -359,6 +445,12 @@ class ClaimService:
             if abs(total_prog - c.total_claim) > Decimal("0.05"):
                 raise ValueError(f"Total nominal program (Rp {total_prog:,.2f}) tidak sama dengan Total Claim (Rp {c.total_claim:,.2f}).")
 
+        programs_for_budget = [
+            {"promo_id": cp.promo_id, "nominal": cp.nominal}
+            for cp in c.programs
+        ]
+        validate_claim_promo_budget(programs_for_budget, exclude_claim_id=c.id)
+
         c.status = "SUBMITTED"
         c.submitted_at = datetime.now(timezone.utc)
         ClaimService.log_audit(
@@ -367,6 +459,9 @@ class ClaimService:
             actor_id=user_id,
             division_id=c.division_id,
         )
+        db.session.flush()
+        sync_promo_visibility([cp.promo_id for cp in c.programs])
+        sync_claim_visibility([c.id])
         db.session.commit()
         return {"status": "SUBMITTED", "id": str(c.id)}
 
@@ -416,6 +511,15 @@ class ClaimService:
             division_id=c.division_id,
             new_val={"reason": reason},
         )
+        db.session.flush()
+        realisasi_ids = [
+            al.realisasi_baris.realisasi_id
+            for al in c.alokasi
+            if al.realisasi_baris and al.realisasi_baris.realisasi_id
+        ]
+        sync_promo_visibility([cp.promo_id for cp in c.programs])
+        sync_realisasi_visibility(realisasi_ids)
+        sync_claim_visibility([c.id])
         db.session.commit()
         return {"status": "REJECTED", "id": str(c.id), "reason": reason}
 
@@ -467,5 +571,7 @@ class ClaimService:
             old_val={"principal_status": old_status},
             new_val={"principal_status": new_status, "amount_approved": float(c.amount_approved) if c.amount_approved else None},
         )
+        db.session.flush()
+        sync_claim_visibility([c.id])
         db.session.commit()
         return ClaimService.get_claim_detail(c.id)

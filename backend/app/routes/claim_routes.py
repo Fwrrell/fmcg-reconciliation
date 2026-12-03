@@ -46,7 +46,9 @@ def export_claims():
     q = request.args.get("q")
 
     query = Claim.query.filter_by(division_id=division_id)
-    if status:
+    if status == "HIDDEN":
+        query = query.filter(Claim.is_hidden.is_(True))
+    elif status:
         query = query.filter(Claim.status == status)
     if principal_status:
         query = query.filter(Claim.principal_status == principal_status)
@@ -123,6 +125,7 @@ def list_claims():
     periode_from = request.args.get("periode_from")
     periode_to = request.args.get("periode_to")
     q = request.args.get("q")
+    for_assign = request.args.get("for_assign", "").strip().lower() == "true"
     page = max(1, int(request.args.get("page", 1)))
     size = min(100, max(1, int(request.args.get("size", 25))))
 
@@ -134,6 +137,7 @@ def list_claims():
         periode_from=periode_from,
         periode_to=periode_to,
         q=q,
+        for_assign=for_assign,
         page=page,
         size=size,
     )

@@ -6,6 +6,7 @@ from app import db
 from app.models.audit import PromoAudit
 from app.models.claim import Claim, ClaimAlokasi, ClaimProgram
 from app.models.realisasi import Realisasi, RealisasiBaris
+from app.services.budget_service import ACTIVE_STATUSES, sync_realisasi_visibility
 
 
 class AllocationService:
@@ -41,10 +42,16 @@ class AllocationService:
 
         results = []
         for baris, realisasi in candidates:
-            # Hitung seberapa banyak baris ini sudah dialokasikan ke claim manapun
-            total_allocated_to_baris = db.session.query(
-                db.func.coalesce(db.func.sum(ClaimAlokasi.nominal), 0)
-            ).filter(ClaimAlokasi.realisasi_baris_id == baris.id).scalar()
+            # Only count active claims (ignore REJECTED claims)
+            total_allocated_to_baris = (
+                db.session.query(db.func.coalesce(db.func.sum(ClaimAlokasi.nominal), 0))
+                .join(Claim, ClaimAlokasi.claim_id == Claim.id)
+                .filter(
+                    ClaimAlokasi.realisasi_baris_id == baris.id,
+                    Claim.status.in_(ACTIVE_STATUSES),
+                )
+                .scalar()
+            )
 
             sisa_baris = baris.nilai_realisasi - Decimal(str(total_allocated_to_baris))
             is_already_in_this_claim = baris.id in existing_alokasi_baris_ids
@@ -54,28 +61,40 @@ class AllocationService:
 
             # Hitung skor kecocokan
             score = 60
+            reasons = ["Program promo cocok"]
             if baris.tgl_invoice and claim.tgl_claim:
                 diff_days = abs((claim.tgl_claim - baris.tgl_invoice).days)
                 if diff_days <= 30:
                     score += 25
+                    reasons.append("Tanggal berdekatan (<= 30 hari)")
                 elif diff_days <= 60:
                     score += 15
+                    reasons.append("Tanggal berdekatan (<= 60 hari)")
 
             if abs(baris.nilai_realisasi - claim.total_claim) < Decimal("500000"):
                 score += 15
+                reasons.append("Nominal mendekati total claim")
+
+            remaining_val = float(max(Decimal("0.00"), sisa_baris))
+            doc_label = baris.no_invoice or realisasi.no_nd or f"REAL-{str(realisasi.id)[:8].upper()}"
+            kode_promo_str = baris.kode_principal or (baris.promo.kode_promo if hasattr(baris, "promo") and baris.promo else None)
 
             results.append({
                 "realisasi_baris_id": str(baris.id),
                 "realisasi_id": str(realisasi.id),
                 "promo_id": str(baris.promo_id),
+                "kode_promo": kode_promo_str,
                 "no_invoice": baris.no_invoice,
+                "no_dokumen": doc_label,
                 "tgl_invoice": baris.tgl_invoice.isoformat() if baris.tgl_invoice else None,
                 "outlet_name": baris.outlet_name,
                 "outlet_code": baris.outlet_code,
                 "nilai_realisasi": float(baris.nilai_realisasi),
-                "sisa_dapat_dialokasikan": float(max(Decimal("0.00"), sisa_baris)),
+                "sisa_dapat_dialokasikan": remaining_val,
+                "remaining_unallocated": remaining_val,
                 "is_already_allocated_here": is_already_in_this_claim,
                 "confidence_score": min(100, score),
+                "match_reasons": reasons,
             })
 
         results.sort(key=lambda x: x["confidence_score"], reverse=True)
@@ -124,12 +143,16 @@ class AllocationService:
             )
 
         # Cek alokasi baris realisasi tidak over-allocate terhadap nilai baris kwitansi
-        current_baris_allocated = db.session.query(
-            db.func.coalesce(db.func.sum(ClaimAlokasi.nominal), 0)
-        ).filter(
-            ClaimAlokasi.realisasi_baris_id == realisasi_baris_id,
-            ClaimAlokasi.claim_id != claim_id,
-        ).scalar()
+        current_baris_allocated = (
+            db.session.query(db.func.coalesce(db.func.sum(ClaimAlokasi.nominal), 0))
+            .join(Claim, ClaimAlokasi.claim_id == Claim.id)
+            .filter(
+                ClaimAlokasi.realisasi_baris_id == realisasi_baris_id,
+                ClaimAlokasi.claim_id != claim_id,
+                Claim.status.in_(ACTIVE_STATUSES),
+            )
+            .scalar()
+        )
 
         new_total_baris_allocation = Decimal(str(current_baris_allocated)) + nominal
         if new_total_baris_allocation > baris.nilai_realisasi:
@@ -167,6 +190,8 @@ class AllocationService:
             detail={"realisasi_baris_id": str(realisasi_baris_id), "nominal": float(nominal)},
         )
         db.session.add(audit)
+        db.session.flush()
+        sync_realisasi_visibility([baris.realisasi_id])
         db.session.commit()
 
         return {
@@ -187,6 +212,10 @@ class AllocationService:
         if claim.status not in ["DRAFT", "REJECTED"]:
             raise ValueError(f"Tidak dapat menghapus alokasi pada claim berstatus {claim.status}.")
 
+        rel_id = alokasi.realisasi_baris.realisasi_id if alokasi.realisasi_baris else None
         db.session.delete(alokasi)
+        db.session.flush()
+        if rel_id:
+            sync_realisasi_visibility([rel_id])
         db.session.commit()
         return True

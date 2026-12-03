@@ -10,9 +10,12 @@ from app.models.document import Document
 from app.models.intake import IntakeItem, IntakeJob
 from app.models.promo import PromoEntri
 from app.parsers.values import parse_amount
+from app.services.budget_service import sync_promo_visibility, validate_entri_budget
 from app.services.intake_queue import process_batch, refresh_job
 from app.services.intake_service import evaluate_status
 from app.services.promo_service import PromoService, _compute_pph, _to_date
+from app.core.errors import ApiError
+from app.utils.money import quantize_money
 from app.utils.security import require_auth, require_permission
 from app.utils.upload import validate_and_save_file
 
@@ -224,6 +227,7 @@ def submit_all_job(job_id):
 
     submitted = 0
     skipped = []
+    affected_promo_ids = []
 
     for item in items:
         try:
@@ -233,9 +237,15 @@ def submit_all_job(job_id):
                     existing = db.session.get(PromoEntri, item.promo_entri_id)
                     if existing and existing.status == "DRAFT":
                         _apply_draft_to_entri(existing, item.draft or {})
+                        validate_entri_budget(
+                            existing.promo_id,
+                            quantize_money(existing.nominal),
+                            exclude_entri_id=existing.id,
+                        )
                         existing.status = "SUBMITTED"
                         existing.submitted_at = datetime.now(timezone.utc)
                         item.status = "SUBMITTED"
+                        affected_promo_ids.append(existing.promo_id)
                         PromoService.log_audit(
                             "promo_entri", existing.id, "SUBMIT", g.user.id, job.division_id
                         )
@@ -246,15 +256,18 @@ def submit_all_job(job_id):
                 )
                 item.status = "SUBMITTED"
                 item.promo_entri_id = entri.id
+                affected_promo_ids.append(entri.promo_id)
                 PromoService.log_audit(
                     "promo_entri", entri.id, "SUBMIT", g.user.id, job.division_id
                 )
             submitted += 1
         except Exception as exc:
+            msg = exc.message if isinstance(exc, ApiError) else str(exc)
             item.status = "NEED_REVIEW"
-            item.last_error = str(exc)
-            skipped.append({"item_id": str(item.id), "reason": str(exc)})
+            item.last_error = msg
+            skipped.append({"item_id": str(item.id), "reason": msg})
 
+    sync_promo_visibility(affected_promo_ids)
     db.session.commit()
     refresh_job(job.id)
 
@@ -285,6 +298,7 @@ def save_job_drafts(job_id):
     created_count = 0
     updated_count = 0
     skipped_count = 0
+    affected_promo_ids = []
 
     for item in items:
         draft = item.draft or {}
@@ -300,20 +314,28 @@ def save_job_drafts(job_id):
                     existing = db.session.get(PromoEntri, item.promo_entri_id)
                     if existing and existing.status == "DRAFT":
                         _apply_draft_to_entri(existing, draft)
+                        validate_entri_budget(
+                            existing.promo_id,
+                            quantize_money(existing.nominal),
+                            exclude_entri_id=existing.id,
+                        )
+                        affected_promo_ids.append(existing.promo_id)
                         updated_count += 1
                         continue
                 entri = PromoService.create_entri_from_draft(
                     draft, job.division_id, g.user.id, status="DRAFT"
                 )
                 item.promo_entri_id = entri.id
+                affected_promo_ids.append(entri.promo_id)
                 PromoService.log_audit(
                     "promo_entri", entri.id, "CREATE", g.user.id, job.division_id
                 )
                 created_count += 1
         except Exception as exc:
             skipped_count += 1
-            item.last_error = str(exc)
+            item.last_error = exc.message if isinstance(exc, ApiError) else str(exc)
 
+    sync_promo_visibility(affected_promo_ids)
     db.session.commit()
     return jsonify({"created": created_count, "updated": updated_count, "skipped": skipped_count}), 200
 
