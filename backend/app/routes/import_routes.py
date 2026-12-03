@@ -4,6 +4,7 @@ from flask import Blueprint, g, jsonify, request
 from werkzeug.exceptions import BadRequest, Forbidden, NotFound
 
 from app import db
+from app.core.errors import ApiError
 from app.models.import_model import ImportBatch, ImportRow
 from app.services.import_engine import (
     cancel_staging_batch,
@@ -270,12 +271,37 @@ def post_batch(batch_id):
         raise NotFound("Batch impor tidak ditemukan.")
     assert_division_access(g.user, batch.division_id)
 
+    payload = request.get_json(silent=True) or {}
+    allow_over_usage = bool(payload.get("allow_over_usage", False))
+    override_reason = str(payload.get("override_reason") or "").strip()
+
+    if allow_over_usage:
+        if not g.user.is_admin:
+            raise ApiError(
+                "FORBIDDEN",
+                "Hanya Admin atau Superadmin yang dapat melakukan override saldo CN BR4.",
+                403,
+            )
+        if len(override_reason) < 5:
+            raise ApiError(
+                "VALIDATION_ERROR",
+                "Alasan override wajib diisi minimal 5 karakter.",
+                422,
+            )
+
     try:
-        result = post_staging_batch(batch_id, g.user.id)
+        result = post_staging_batch(
+            batch_id,
+            g.user.id,
+            allow_over_usage=allow_over_usage,
+            override_reason=override_reason or None,
+        )
         return jsonify({
             "message": "Seluruh baris staging berhasil diposting ke database.",
             "data": result,
         }), 200
+    except ApiError:
+        raise
     except ValueError as e:
         raise BadRequest(str(e))
     except Exception as e:

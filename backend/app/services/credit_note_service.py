@@ -13,6 +13,15 @@ from app.models.claim import Claim
 from app.models.cn import CnAlokasi, CnNoAlias, CreditNote
 from app.models.cn_usage import CnUsage, CnUsageCn
 from app.models.user import AppUser
+from app.services.budget_service import (
+    BUDGET_TOLERANCE,
+    get_claim_cn_ceiling_base,
+    get_claim_cn_usage,
+    get_cn_active_usage,
+    sync_claim_visibility,
+    sync_cn_visibility,
+    visibility_status_for,
+)
 from app.services.cn_usage_service import _spent_by_cn_map
 from app.services.setting_service import (
     get_pph_rate,
@@ -149,12 +158,63 @@ def _resolve_tax_and_total(
     }
 
 
+def _check_claim_cn_warning(
+    division_id: uuid.UUID,
+    items: List[Dict[str, Any]],
+    exclude_cn_id: Optional[uuid.UUID] = None,
+    confirm_over_claim: bool = False,
+) -> List[Dict[str, Any]]:
+    """Verify FR-66 claim ceiling and require explicit confirmation when exceeded."""
+    claim_ids = [item["claim"].id for item in items]
+    used_map = get_claim_cn_usage(claim_ids, exclude_cn_id=exclude_cn_id)
+    toleransi = get_toleransi_cn(division_id)
+    warnings: List[Dict[str, Any]] = []
+
+    for item in items:
+        claim = item["claim"]
+        nominal = item["nominal"]
+        ceiling_base = get_claim_cn_ceiling_base(claim)
+        if ceiling_base <= Decimal("0.00"):
+            continue
+        already_allocated = used_map.get(claim.id, Decimal("0.00"))
+        projected = quantize_money(already_allocated + nominal)
+        if projected > quantize_money(ceiling_base + toleransi):
+            excess = quantize_money(projected - ceiling_base)
+            warnings.append(
+                {
+                    "claim_id": str(claim.id),
+                    "no_claim": claim.no_claim,
+                    "ceiling": float(ceiling_base),
+                    "already_allocated": float(already_allocated),
+                    "attempted": float(nominal),
+                    "projected_total": float(projected),
+                    "excess_amount": float(excess),
+                }
+            )
+
+    if warnings and not confirm_over_claim:
+        first = warnings[0]
+        raise ApiError(
+            "CLAIM_ALLOCATION_WARNING_CONFIRM_REQUIRED",
+            (
+                f"Alokasi CN untuk Claim {first['no_claim']} melebihi batas klaim "
+                f"(Rp {first['ceiling']:,.2f}; teralokasi + diajukan Rp {first['projected_total']:,.2f}, "
+                f"lebih Rp {first['excess_amount']:,.2f}). Konfirmasi diperlukan untuk melanjutkan."
+            ),
+            422,
+            details={"warnings": warnings},
+        )
+    return warnings
+
+
 def _validate_allocations(
     division_id: uuid.UUID,
     total_cn: Decimal,
     alokasi_input: Any,
     allow_negative: bool = False,
-) -> List[Dict[str, Any]]:
+    exclude_cn_id: Optional[uuid.UUID] = None,
+    confirm_over_claim: bool = False,
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     if not alokasi_input or not isinstance(alokasi_input, list):
         raise ApiError(
             "CN_ALOKASI_TIDAK_LENGKAP",
@@ -198,6 +258,12 @@ def _validate_allocations(
                 "Akses ditolak: Claim berada di divisi berbeda.",
                 403,
             )
+        if not allow_negative and claim.status != "APPROVED":
+            raise ApiError(
+                "CLAIM_BELUM_APPROVED",
+                f"Claim {claim.no_claim} berstatus {claim.status}. Hanya Claim berstatus APPROVED yang dapat dialokasikan ke Credit Note.",
+                422,
+            )
 
         nominal = quantize_money(item["nominal"])
         if nominal == Decimal("0.00"):
@@ -231,7 +297,16 @@ def _validate_allocations(
             422,
         )
 
-    return resolved
+    over_claim_warnings: List[Dict[str, Any]] = []
+    if not allow_negative:
+        over_claim_warnings = _check_claim_cn_warning(
+            division_id=division_id,
+            items=resolved,
+            exclude_cn_id=exclude_cn_id,
+            confirm_over_claim=confirm_over_claim,
+        )
+
+    return resolved, over_claim_warnings
 
 
 def _get_cn_or_raise(
@@ -329,8 +404,14 @@ class CreditNoteService:
             query = query.filter(
                 CreditNote.tgl_cn <= _parse_periode_bound(periode_to, is_end=True)
             )
-        if status:
+        if status == "HIDDEN":
+            query = query.filter(CreditNote.is_hidden.is_(True))
+        elif status:
             query = query.filter(CreditNote.status == status)
+            if not (q and q.strip()):
+                query = query.filter(CreditNote.is_hidden.is_(False))
+        elif not (q and q.strip()):
+            query = query.filter(CreditNote.is_hidden.is_(False))
         if sumber:
             query = query.filter(CreditNote.sumber == sumber)
         if claim_id:
@@ -367,7 +448,9 @@ class CreditNoteService:
             .all()
         )
 
-        spent_map = _spent_by_cn_map([cn.id for cn in items])
+        cn_ids = [cn.id for cn in items]
+        spent_map = _spent_by_cn_map(cn_ids)
+        active_used_map = get_cn_active_usage(cn_ids)
         toleransi = get_toleransi_cn(division_id)
         data: List[Dict[str, Any]] = []
         for cn in items:
@@ -381,8 +464,10 @@ class CreditNoteService:
                 for al in cn.alokasi
             ]
             total_terpakai = spent_map.get(cn.id, Decimal("0.00"))
+            total_reserved = active_used_map.get(cn.id, Decimal("0.00"))
+            total_dipesan = max(Decimal("0.00"), quantize_money(total_reserved - total_terpakai))
             total_cn_dec = quantize_money(cn.total_cn)
-            sisa_dec = quantize_money(total_cn_dec - total_terpakai)
+            sisa_dec = max(Decimal("0.00"), quantize_money(total_cn_dec - total_reserved)) if total_cn_dec > Decimal("0.00") else quantize_money(total_cn_dec - total_reserved)
             pay_status = calc_status_pembayaran_cn(total_terpakai, total_cn_dec, toleransi)
             data.append(
                 {
@@ -397,6 +482,9 @@ class CreditNoteService:
                     "pph_amount": float(cn.pph_amount) if cn.pph_amount is not None else None,
                     "total_net": float(cn.total_net) if cn.total_net is not None else None,
                     "status": cn.status,
+                    "is_hidden": bool(cn.is_hidden),
+                    "hidden_reason": cn.hidden_reason,
+                    "visibility_status": visibility_status_for(cn.status, bool(cn.is_hidden)),
                     "sumber": cn.sumber,
                     "is_locked": cn.is_locked,
                     "koreksi_dari_id": str(cn.koreksi_dari_id)
@@ -405,6 +493,7 @@ class CreditNoteService:
                     "claim_summary": claim_summary,
                     "jumlah_claim": len(claim_summary),
                     "total_terpakai": float(total_terpakai),
+                    "total_dipesan": float(total_dipesan),
                     "sisa": float(sisa_dec),
                     "status_pembayaran": pay_status,
                     "created_by": str(cn.created_by),
@@ -536,7 +625,9 @@ class CreditNoteService:
             )
 
         total_cn_dec = quantize_money(cn.total_cn)
-        sisa_dec = quantize_money(total_cn_dec - total_terpakai)
+        active_reserved = get_cn_active_usage([cn.id]).get(cn.id, Decimal("0.00"))
+        total_dipesan = max(Decimal("0.00"), quantize_money(active_reserved - total_terpakai))
+        sisa_dec = quantize_money(total_cn_dec - active_reserved) if total_cn_dec > Decimal("0.00") else quantize_money(total_cn_dec - total_terpakai)
         pay_status = calc_status_pembayaran_cn(total_terpakai, total_cn_dec, toleransi)
 
         return {
@@ -555,6 +646,9 @@ class CreditNoteService:
             "pph_amount": float(cn.pph_amount) if cn.pph_amount is not None else None,
             "total_net": float(cn.total_net) if cn.total_net is not None else None,
             "status": cn.status,
+            "is_hidden": bool(cn.is_hidden),
+            "hidden_reason": cn.hidden_reason,
+            "visibility_status": visibility_status_for(cn.status, bool(cn.is_hidden)),
             "sumber": cn.sumber,
             "status_source": cn.status_source,
             "is_locked": cn.is_locked,
@@ -575,6 +669,7 @@ class CreditNoteService:
             "updated_at": cn.updated_at.isoformat() if cn.updated_at else None,
             "status_pembayaran": pay_status,
             "total_terpakai": float(total_terpakai),
+            "total_dipesan": float(total_dipesan),
             "sisa": float(sisa_dec),
             "belum_tersedia": False,
             "alokasi": alokasi_data,
@@ -626,10 +721,11 @@ class CreditNoteService:
                 "VALIDATION_ERROR", "Total CN harus lebih besar dari 0.", 422
             )
 
-        resolved_allocations = _validate_allocations(
+        resolved_allocations, over_claim_warnings = _validate_allocations(
             division_id=division_id,
             total_cn=tax_fields["total_cn"],
             alokasi_input=data.get("alokasi"),
+            confirm_over_claim=bool(data.get("confirm_over_claim")),
         )
 
         cn = CreditNote(
@@ -692,6 +788,17 @@ class CreditNoteService:
             division_id=division_id,
             new_val={"no_cn": no_cn, "total_cn": str(tax_fields["total_cn"])},
         )
+        if over_claim_warnings:
+            CreditNoteService.log_audit(
+                entity_id=cn.id,
+                action="FR66_OVER_CLAIM_CONFIRMED",
+                actor_id=user_id,
+                division_id=division_id,
+                new_val={"warnings": over_claim_warnings},
+            )
+        db.session.flush()
+        sync_claim_visibility([item["claim"].id for item in resolved_allocations])
+        sync_cn_visibility([cn.id])
         db.session.commit()
         return CreditNoteService.get_credit_note_detail(cn.id, division_id)
 
@@ -772,12 +879,16 @@ class CreditNoteService:
             cn.total_net = tax_fields["total_net"]
 
         allow_negative = cn.koreksi_dari_id is not None
+        old_claim_ids = [al.claim_id for al in cn.alokasi]
+        over_claim_warnings: List[Dict[str, Any]] = []
         if "alokasi" in data:
-            resolved_allocations = _validate_allocations(
+            resolved_allocations, over_claim_warnings = _validate_allocations(
                 division_id=division_id,
                 total_cn=cn.total_cn,
                 alokasi_input=data["alokasi"],
                 allow_negative=allow_negative,
+                exclude_cn_id=cn.id,
+                confirm_over_claim=bool(data.get("confirm_over_claim")),
             )
             cn.alokasi.clear()
             db.session.flush()
@@ -814,6 +925,17 @@ class CreditNoteService:
                 "tgl_cn": cn.tgl_cn.isoformat() if cn.tgl_cn else None,
             },
         )
+        if over_claim_warnings:
+            CreditNoteService.log_audit(
+                entity_id=cn.id,
+                action="FR66_OVER_CLAIM_CONFIRMED",
+                actor_id=user_id,
+                division_id=division_id,
+                new_val={"warnings": over_claim_warnings},
+            )
+        db.session.flush()
+        sync_claim_visibility(old_claim_ids + [al.claim_id for al in cn.alokasi])
+        sync_cn_visibility([cn.id])
         db.session.commit()
         return CreditNoteService.get_credit_note_detail(cn.id, division_id)
 
@@ -822,6 +944,7 @@ class CreditNoteService:
         cn_id: uuid.UUID,
         user_id: uuid.UUID,
         division_id: Optional[uuid.UUID] = None,
+        confirm_over_claim: bool = False,
     ) -> Dict[str, Any]:
         cn = _get_cn_or_raise(cn_id, division_id)
         if cn.status not in EDITABLE_STATUSES:
@@ -847,6 +970,41 @@ class CreditNoteService:
                 422,
             )
 
+        if cn.koreksi_dari_id is None:
+            for al in cn.alokasi:
+                if al.claim and al.claim.status != "APPROVED":
+                    raise ApiError(
+                        "CLAIM_BELUM_APPROVED",
+                        f"Claim {al.claim.no_claim} berstatus {al.claim.status}. Hanya Claim APPROVED yang dapat dialokasikan.",
+                        422,
+                    )
+            already_confirmed = (
+                PromoAudit.query.filter_by(
+                    entity="credit_note",
+                    entity_id=cn.id,
+                    action="FR66_OVER_CLAIM_CONFIRMED",
+                ).first()
+                is not None
+            )
+            warnings = _check_claim_cn_warning(
+                division_id=cn.division_id,
+                items=[
+                    {"claim": al.claim, "nominal": al.nominal}
+                    for al in cn.alokasi
+                    if al.claim
+                ],
+                exclude_cn_id=cn.id,
+                confirm_over_claim=(confirm_over_claim or already_confirmed),
+            )
+            if warnings and confirm_over_claim and not already_confirmed:
+                CreditNoteService.log_audit(
+                    entity_id=cn.id,
+                    action="FR66_OVER_CLAIM_CONFIRMED",
+                    actor_id=user_id,
+                    division_id=cn.division_id,
+                    new_val={"warnings": warnings},
+                )
+
         old_status = cn.status
         cn.status = "SUBMITTED"
         cn.submitted_at = datetime.now(timezone.utc)
@@ -858,6 +1016,9 @@ class CreditNoteService:
             old_val={"status": old_status},
             new_val={"status": "SUBMITTED"},
         )
+        db.session.flush()
+        sync_claim_visibility([al.claim_id for al in cn.alokasi])
+        sync_cn_visibility([cn.id])
         db.session.commit()
         return {"id": str(cn.id), "status": cn.status}
 
@@ -894,6 +1055,9 @@ class CreditNoteService:
             old_val={"status": "SUBMITTED"},
             new_val={"status": "APPROVED"},
         )
+        db.session.flush()
+        sync_claim_visibility([al.claim_id for al in cn.alokasi])
+        sync_cn_visibility([cn.id])
         db.session.commit()
         return {"id": str(cn.id), "status": cn.status}
 
@@ -930,6 +1094,9 @@ class CreditNoteService:
             old_val={"status": "SUBMITTED"},
             new_val={"status": "REJECTED", "reason": cleaned_reason},
         )
+        db.session.flush()
+        sync_claim_visibility([al.claim_id for al in cn.alokasi])
+        sync_cn_visibility([cn.id])
         db.session.commit()
         return {"id": str(cn.id), "status": cn.status, "reason": cleaned_reason}
 
@@ -960,6 +1127,12 @@ class CreditNoteService:
                 "Akses ditolak: Claim berada di divisi berbeda.",
                 403,
             )
+        if cn.koreksi_dari_id is None and claim.status != "APPROVED":
+            raise ApiError(
+                "CLAIM_BELUM_APPROVED",
+                f"Claim {claim.no_claim} berstatus {claim.status}. Hanya Claim berstatus APPROVED yang dapat dialokasikan.",
+                422,
+            )
 
         if any(al.claim_id == claim_uuid for al in cn.alokasi):
             raise ApiError(
@@ -974,6 +1147,15 @@ class CreditNoteService:
         if cn.koreksi_dari_id is None and nominal <= Decimal("0.00"):
             raise ApiError(
                 "VALIDATION_ERROR", "Nominal alokasi harus lebih besar dari 0.", 422
+            )
+
+        over_claim_warnings: List[Dict[str, Any]] = []
+        if cn.koreksi_dari_id is None:
+            over_claim_warnings = _check_claim_cn_warning(
+                division_id=division_id,
+                items=[{"claim": claim, "nominal": nominal}],
+                exclude_cn_id=cn.id,
+                confirm_over_claim=bool(data.get("confirm_over_claim")),
             )
 
         selisih = selisih_cn(nominal, claim.total_claim)
@@ -996,6 +1178,16 @@ class CreditNoteService:
             division_id=division_id,
             new_val={"claim_id": str(claim.id), "nominal": str(nominal)},
         )
+        if over_claim_warnings:
+            CreditNoteService.log_audit(
+                entity_id=cn.id,
+                action="FR66_OVER_CLAIM_CONFIRMED",
+                actor_id=user_id,
+                division_id=division_id,
+                new_val={"warnings": over_claim_warnings},
+            )
+        db.session.flush()
+        sync_claim_visibility([claim.id])
         db.session.commit()
         db.session.refresh(cn)
 
@@ -1019,6 +1211,7 @@ class CreditNoteService:
             raise ApiError("NOT_FOUND", "Alokasi CN tidak ditemukan.", 404)
 
         old_nominal = str(al.nominal)
+        over_claim_warnings: List[Dict[str, Any]] = []
         if "nominal" in data and data["nominal"] is not None:
             nominal = quantize_money(data["nominal"])
             if nominal == Decimal("0.00"):
@@ -1028,6 +1221,13 @@ class CreditNoteService:
                     "VALIDATION_ERROR",
                     "Nominal alokasi harus lebih besar dari 0.",
                     422,
+                )
+            if cn.koreksi_dari_id is None and al.claim:
+                over_claim_warnings = _check_claim_cn_warning(
+                    division_id=division_id,
+                    items=[{"claim": al.claim, "nominal": nominal}],
+                    exclude_cn_id=cn.id,
+                    confirm_over_claim=bool(data.get("confirm_over_claim")),
                 )
             al.nominal = nominal
             if al.claim:
@@ -1046,6 +1246,16 @@ class CreditNoteService:
             old_val={"alokasi_id": str(alokasi_id), "nominal": old_nominal},
             new_val={"alokasi_id": str(alokasi_id), "nominal": str(al.nominal)},
         )
+        if over_claim_warnings:
+            CreditNoteService.log_audit(
+                entity_id=cn.id,
+                action="FR66_OVER_CLAIM_CONFIRMED",
+                actor_id=user_id,
+                division_id=division_id,
+                new_val={"warnings": over_claim_warnings},
+            )
+        db.session.flush()
+        sync_claim_visibility([al.claim_id])
         db.session.commit()
         db.session.refresh(cn)
 
@@ -1075,6 +1285,7 @@ class CreditNoteService:
             )
 
         was_primary = al.is_primary
+        removed_claim_uuid = al.claim_id
         removed_claim_id = str(al.claim_id)
         cn.alokasi.remove(al)
         db.session.flush()
@@ -1089,6 +1300,8 @@ class CreditNoteService:
             division_id=division_id,
             old_val={"alokasi_id": str(alokasi_id), "claim_id": removed_claim_id},
         )
+        db.session.flush()
+        sync_claim_visibility([removed_claim_uuid])
         db.session.commit()
         db.session.refresh(cn)
 
@@ -1190,14 +1403,26 @@ class CreditNoteService:
                 "total_cn": str(kor.total_cn),
             },
         )
+        db.session.flush()
+        sync_claim_visibility([orig_al.claim_id for orig_al in orig.alokasi])
         db.session.commit()
         return CreditNoteService.get_credit_note_detail(kor.id, division_id)
 
     @staticmethod
     def search_credit_notes(
-        division_id: uuid.UUID, q: str = "", limit: int = 20
+        division_id: uuid.UUID,
+        q: str = "",
+        limit: int = 20,
+        for_assign: bool = False,
     ) -> List[Dict[str, Any]]:
         query = CreditNote.query.filter_by(division_id=division_id)
+        if for_assign:
+            query = query.filter(
+                CreditNote.status == "APPROVED",
+                CreditNote.koreksi_dari_id.is_(None),
+                CreditNote.total_cn > Decimal("0.00"),
+                CreditNote.is_hidden.is_(False),
+            )
         if q and q.strip():
             raw_term = f"%{q.strip()}%"
             norm_val = normalize_cn_no(q)
@@ -1220,16 +1445,22 @@ class CreditNoteService:
         safe_limit = min(50, max(1, limit))
         items = (
             query.order_by(CreditNote.tgl_cn.desc(), CreditNote.created_at.desc())
-            .limit(safe_limit)
+            .limit(safe_limit * 2 if for_assign else safe_limit)
             .all()
         )
-        spent_map = _spent_by_cn_map([cn.id for cn in items])
+        cn_ids = [cn.id for cn in items]
+        spent_map = _spent_by_cn_map(cn_ids)
+        active_used_map = get_cn_active_usage(cn_ids)
         toleransi = get_toleransi_cn(division_id)
         results: List[Dict[str, Any]] = []
         for cn in items:
             total_terpakai = spent_map.get(cn.id, Decimal("0.00"))
+            total_reserved = active_used_map.get(cn.id, Decimal("0.00"))
+            total_dipesan = max(Decimal("0.00"), quantize_money(total_reserved - total_terpakai))
             total_cn_dec = quantize_money(cn.total_cn)
-            sisa_dec = quantize_money(total_cn_dec - total_terpakai)
+            sisa_dec = max(Decimal("0.00"), quantize_money(total_cn_dec - total_reserved)) if total_cn_dec > Decimal("0.00") else quantize_money(total_cn_dec - total_terpakai)
+            if for_assign and sisa_dec <= toleransi:
+                continue
             pay_status = calc_status_pembayaran_cn(total_terpakai, total_cn_dec, toleransi)
             results.append(
                 {
@@ -1239,10 +1470,15 @@ class CreditNoteService:
                     "jenis": cn.jenis,
                     "total_cn": float(cn.total_cn),
                     "total_terpakai": float(total_terpakai),
+                    "total_dipesan": float(total_dipesan),
                     "sisa": float(sisa_dec),
                     "status_pembayaran": pay_status,
                     "status": cn.status,
+                    "is_hidden": bool(cn.is_hidden),
+                    "visibility_status": visibility_status_for(cn.status, bool(cn.is_hidden)),
                     "sumber": cn.sumber,
                 }
             )
+            if len(results) >= safe_limit:
+                break
         return results

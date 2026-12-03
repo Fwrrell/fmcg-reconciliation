@@ -80,8 +80,9 @@ def search_credit_notes():
     division_id = _get_division_id()
     q = request.args.get("q", "")
     limit = _parse_int_arg("limit", 20)
+    for_assign = request.args.get("for_assign", "").strip().lower() == "true"
     data = CreditNoteService.search_credit_notes(
-        division_id=division_id, q=q, limit=limit
+        division_id=division_id, q=q, limit=limit, for_assign=for_assign
     )
     return jsonify({"data": data}), 200
 
@@ -135,8 +136,12 @@ def update_credit_note(cn_id):
 @require_permission("cn.write")
 def submit_credit_note(cn_id):
     division_id = _get_division_id()
+    payload = request.get_json(silent=True) or {}
     res = CreditNoteService.submit_credit_note(
-        cn_id=cn_id, user_id=g.current_user.id, division_id=division_id
+        cn_id=cn_id,
+        user_id=g.current_user.id,
+        division_id=division_id,
+        confirm_over_claim=bool(payload.get("confirm_over_claim")),
     )
     return jsonify({"message": "Credit Note berhasil diajukan.", "data": res}), 200
 

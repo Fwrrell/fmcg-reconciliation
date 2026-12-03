@@ -8,11 +8,13 @@ from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
 from app import db
+from app.models.audit import PromoAudit
 from app.models.cn import CnNoAlias, CreditNote
 from app.models.cn_usage import CnUsage
 from app.models.import_model import ImportBatch, ImportRow
 from app.models.promo import Promo, PromoEntri
 from app.models.user import Division
+from app.services.budget_service import sync_promo_visibility, validate_entri_budget
 from app.services.cn_usage_service import CnUsageService
 from app.services.importers.br4_importer import parse_br4_excel
 from app.services.importers.fcid_importer import parse_fcid_excel
@@ -250,7 +252,12 @@ def create_staging_batch(
     return batch
 
 
-def post_staging_batch(batch_id: uuid.UUID, user_id: uuid.UUID) -> Dict[str, Any]:
+def post_staging_batch(
+    batch_id: uuid.UUID,
+    user_id: uuid.UUID,
+    allow_over_usage: bool = False,
+    override_reason: Optional[str] = None,
+) -> Dict[str, Any]:
     """Mengeksekusi posting baris staging ke tabel promo dan promo_entri secara atomik."""
     batch = db.session.get(ImportBatch, batch_id)
     if not batch:
@@ -346,8 +353,9 @@ def post_staging_batch(batch_id: uuid.UUID, user_id: uuid.UUID) -> Dict[str, Any
                 "periode_type": sample_master.get("periode_type") or "RANGE",
                 "periode_start": sample_master.get("periode_start"),
                 "periode_end": sample_master.get("periode_end"),
-                "budget_gross": sample_master.get("budget_gross"),
-                "budget_dpp": sample_master.get("budget_dpp"),
+                # Never populate budget_gross from Vermis payment imports.
+                "budget_gross": None,
+                "budget_dpp": None,
                 "status": "APPROVED",
             }
             promo = PromoService.get_or_create_promo(promo_payload, user_id)
@@ -388,8 +396,9 @@ def post_staging_batch(batch_id: uuid.UUID, user_id: uuid.UUID) -> Dict[str, Any
                 "jenis_promo": sample_master.get("jenis_promo") or "RETUR",
                 "periode_type": "MONTH",
                 "periode_month": sample_master.get("periode_month"),
-                "budget_gross": sample_master.get("budget_gross"),
-                "budget_dpp": sample_master.get("budget_dpp"),
+                # Never populate budget_gross from Nota Retur non-budget imports.
+                "budget_gross": None,
+                "budget_dpp": None,
                 "status": "APPROVED",
             }
             promo = PromoService.get_or_create_promo(promo_payload, user_id)
@@ -506,7 +515,20 @@ def post_staging_batch(batch_id: uuid.UUID, user_id: uuid.UUID) -> Dict[str, Any
             items=items_payload,
             cn_rows_by_do=cn_matches,
             catatan=f"Import BR4: {batch.filename}",
+            allow_over_usage=allow_over_usage,
         )
+        if allow_over_usage:
+            db.session.add(
+                PromoAudit(
+                    entity="import_batch",
+                    entity_id=batch.id,
+                    action="BR4_ADMIN_OVERRIDE",
+                    actor_id=user_id,
+                    division_id=batch.division_id,
+                    new_value=override_reason or "Override saldo CN oleh Admin",
+                    detail={"filename": batch.filename, "usage_id": str(usage.id)},
+                )
+            )
         created_usages_count = 1
         created_usage_id = str(usage.id)
 

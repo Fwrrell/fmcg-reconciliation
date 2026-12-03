@@ -13,6 +13,7 @@ from app.models.audit import PromoAudit
 from app.models.cn import CnNoAlias, CreditNote
 from app.models.cn_usage import CnUsage, CnUsageCn, CnUsageDo, CnUsageLink
 from app.models.user import AppUser, Division
+from app.services.budget_service import get_cn_active_usage, sync_cn_visibility
 from app.services.setting_service import get_setting, get_toleransi_cn
 from app.utils.money import (
     quantize_money,
@@ -215,11 +216,75 @@ def _validate_and_prepare_items(
     return parsed_items, quantize_money(header_total), quantize_money(abs_total)
 
 
+def _validate_cn_entries_against_balance(
+    division_id: uuid.UUID,
+    entries: List[Dict[str, Any]],
+    exclude_usage_id: Optional[uuid.UUID] = None,
+    allow_over_usage: bool = False,
+) -> None:
+    if not entries:
+        return
+
+    cns = [item["cn"] for item in entries]
+    if not allow_over_usage:
+        for cn in cns:
+            if cn.koreksi_dari_id is not None:
+                raise ApiError(
+                    "CN_KOREKSI_INVALID",
+                    f"Credit Note {cn.no_cn} adalah dokumen koreksi dan tidak dapat digunakan.",
+                    422,
+                )
+            if cn.status != "APPROVED":
+                raise ApiError(
+                    "CN_BELUM_APPROVED",
+                    f"Credit Note {cn.no_cn} berstatus {cn.status}. Hanya CN berstatus APPROVED yang dapat dipakai.",
+                    422,
+                )
+
+    reserved_map = get_cn_active_usage(
+        [cn.id for cn in cns], exclude_usage_id=exclude_usage_id
+    )
+    toleransi = get_toleransi_cn(division_id)
+    shortages: List[Dict[str, Any]] = []
+
+    for item in entries:
+        cn = item["cn"]
+        nominal = quantize_money(item["nominal"])
+        total_cn = quantize_money(cn.total_cn)
+        used = reserved_map.get(cn.id, Decimal("0.00"))
+        remaining = max(Decimal("0.00"), quantize_money(total_cn - used))
+        if nominal > remaining + toleransi:
+            shortages.append(
+                {
+                    "credit_note_id": str(cn.id),
+                    "no_cn": cn.no_cn,
+                    "total_cn": float(total_cn),
+                    "used": float(used),
+                    "remaining": float(remaining),
+                    "requested": float(nominal),
+                    "shortage": float(quantize_money(nominal - remaining)),
+                }
+            )
+
+    if shortages and not allow_over_usage:
+        first = shortages[0]
+        raise ApiError(
+            "CN_SALDO_TIDAK_CUKUP",
+            (
+                f"Pemakaian CN {first['no_cn']} melebihi sisa saldo "
+                f"(sisa Rp {first['remaining']:,.2f}, diminta Rp {first['requested']:,.2f})."
+            ),
+            422,
+            details={"shortages": shortages},
+        )
+
+
 def _validate_and_resolve_cns(
     division_id: uuid.UUID,
     abs_total: Decimal,
     cn_ids_input: Any,
     cn_amounts_input: Any,
+    exclude_usage_id: Optional[uuid.UUID] = None,
 ) -> Tuple[List[Dict[str, Any]], List[str]]:
     raw_amounts: Dict[str, Any] = (
         cn_amounts_input if isinstance(cn_amounts_input, dict) else {}
@@ -302,6 +367,12 @@ def _validate_and_resolve_cns(
             f"Total potongan DO ({abs_total}) tidak sama dengan total CN ({sum_cn}). Selisih residual: {residual}.",
             422,
         )
+
+    _validate_cn_entries_against_balance(
+        division_id=division_id,
+        entries=resolved,
+        exclude_usage_id=exclude_usage_id,
+    )
 
     return resolved, []
 
@@ -805,6 +876,8 @@ class CnUsageService:
                 "jumlah_cn": len(cns_used),
             },
         )
+        db.session.flush()
+        sync_cn_visibility([cn.id for cn in cns_used])
         db.session.commit()
 
         detail = CnUsageService.get_usage_detail(usage.id, division_id)
@@ -821,10 +894,40 @@ class CnUsageService:
         cn_rows_by_do: List[Dict[str, Any]],
         unit: Optional[str] = None,
         catatan: Optional[str] = None,
+        allow_over_usage: bool = False,
     ) -> CnUsage:
         existing = CnUsage.query.filter_by(import_batch_id=import_batch_id).first()
         if existing:
             return existing
+
+        precomputed_cn_totals: Dict[uuid.UUID, Decimal] = {}
+        for idx, item in enumerate(items):
+            cn_match = cn_rows_by_do[idx] if idx < len(cn_rows_by_do) else None
+            if cn_match and cn_match.get("credit_note_id") is not None:
+                cn_uuid = cn_match["credit_note_id"]
+                abs_nominal = quantize_money(abs(item["nilai"]))
+                if abs_nominal > Decimal("0.00"):
+                    precomputed_cn_totals[cn_uuid] = quantize_money(
+                        precomputed_cn_totals.get(cn_uuid, Decimal("0.00")) + abs_nominal
+                    )
+
+        if precomputed_cn_totals:
+            cns_map = {
+                cn.id: cn
+                for cn in CreditNote.query.filter(
+                    CreditNote.id.in_(list(precomputed_cn_totals.keys()))
+                ).all()
+            }
+            balance_entries = [
+                {"cn": cns_map[cid], "nominal": nom}
+                for cid, nom in precomputed_cn_totals.items()
+                if cid in cns_map
+            ]
+            _validate_cn_entries_against_balance(
+                division_id=division_id,
+                entries=balance_entries,
+                allow_over_usage=allow_over_usage,
+            )
 
         header_total = quantize_money(
             sum((item["nilai"] for item in items), Decimal("0.00"))
@@ -899,6 +1002,9 @@ class CnUsageService:
                         nominal=nominal,
                     )
                 )
+
+        db.session.flush()
+        sync_cn_visibility(list(cn_totals.keys()))
 
         CnUsageService.log_audit(
             entity_id=usage.id,
@@ -989,6 +1095,8 @@ class CnUsageService:
                 sum((abs(b.nilai) for b in usage.baris), Decimal("0.00"))
             )
 
+        old_cn_ids = [uc.credit_note_id for uc in usage.pemakaian_cn]
+
         if "cn_ids" in data or "cn_amounts" in data:
             cn_ids_input = data.get("cn_ids")
             if cn_ids_input is None:
@@ -998,6 +1106,7 @@ class CnUsageService:
                 abs_total=abs_total,
                 cn_ids_input=cn_ids_input,
                 cn_amounts_input=data.get("cn_amounts"),
+                exclude_usage_id=usage.id,
             )
             usage.pemakaian_cn.clear()
             db.session.flush()
@@ -1022,6 +1131,16 @@ class CnUsageService:
                     422,
                 )
             cns_used = [uc.credit_note for uc in usage.pemakaian_cn if uc.credit_note]
+            if usage.koreksi_dari_id is None and usage.pemakaian_cn:
+                _validate_cn_entries_against_balance(
+                    division_id=division_id,
+                    entries=[
+                        {"cn": uc.credit_note, "nominal": uc.nominal}
+                        for uc in usage.pemakaian_cn
+                        if uc.credit_note
+                    ],
+                    exclude_usage_id=usage.id,
+                )
 
         warnings = _collect_cn_date_warnings(cns_used, usage.tgl_bayar)
 
@@ -1037,6 +1156,8 @@ class CnUsageService:
                 "tgl_bayar": usage.tgl_bayar.isoformat() if usage.tgl_bayar else None,
             },
         )
+        db.session.flush()
+        sync_cn_visibility(old_cn_ids + [cn.id for cn in cns_used])
         db.session.commit()
 
         detail = CnUsageService.get_usage_detail(usage.id, division_id)
@@ -1084,6 +1205,27 @@ class CnUsageService:
                     422,
                 )
 
+        if usage.koreksi_dari_id is None and usage.pemakaian_cn:
+            has_br4_override = (
+                usage.import_batch_id is not None
+                and PromoAudit.query.filter_by(
+                    entity="import_batch",
+                    entity_id=usage.import_batch_id,
+                    action="BR4_ADMIN_OVERRIDE",
+                ).first()
+                is not None
+            )
+            if not has_br4_override:
+                _validate_cn_entries_against_balance(
+                    division_id=usage.division_id,
+                    entries=[
+                        {"cn": uc.credit_note, "nominal": uc.nominal}
+                        for uc in usage.pemakaian_cn
+                        if uc.credit_note
+                    ],
+                    exclude_usage_id=usage.id,
+                )
+
         old_status = usage.status
         usage.status = "SUBMITTED"
         usage.submitted_at = datetime.now(timezone.utc)
@@ -1095,6 +1237,8 @@ class CnUsageService:
             old_val={"status": old_status},
             new_val={"status": "SUBMITTED"},
         )
+        db.session.flush()
+        sync_cn_visibility([uc.credit_note_id for uc in usage.pemakaian_cn])
         db.session.commit()
         return {"id": str(usage.id), "status": usage.status}
 
@@ -1118,6 +1262,27 @@ class CnUsageService:
                 403,
             )
 
+        if usage.koreksi_dari_id is None and usage.pemakaian_cn:
+            has_br4_override = (
+                usage.import_batch_id is not None
+                and PromoAudit.query.filter_by(
+                    entity="import_batch",
+                    entity_id=usage.import_batch_id,
+                    action="BR4_ADMIN_OVERRIDE",
+                ).first()
+                is not None
+            )
+            if not has_br4_override:
+                _validate_cn_entries_against_balance(
+                    division_id=usage.division_id,
+                    entries=[
+                        {"cn": uc.credit_note, "nominal": uc.nominal}
+                        for uc in usage.pemakaian_cn
+                        if uc.credit_note
+                    ],
+                    exclude_usage_id=usage.id,
+                )
+
         usage.status = "APPROVED"
         usage.approved_by = user_id
         usage.approved_at = datetime.now(timezone.utc)
@@ -1131,6 +1296,8 @@ class CnUsageService:
             old_val={"status": "SUBMITTED"},
             new_val={"status": "APPROVED"},
         )
+        db.session.flush()
+        sync_cn_visibility([uc.credit_note_id for uc in usage.pemakaian_cn])
         db.session.commit()
         return {"id": str(usage.id), "status": usage.status}
 
@@ -1167,6 +1334,8 @@ class CnUsageService:
             old_val={"status": "SUBMITTED"},
             new_val={"status": "REJECTED", "reason": cleaned},
         )
+        db.session.flush()
+        sync_cn_visibility([uc.credit_note_id for uc in usage.pemakaian_cn])
         db.session.commit()
         return {"id": str(usage.id), "status": usage.status, "reason": cleaned}
 
@@ -1269,6 +1438,8 @@ class CnUsageService:
                 "total": str(kor.total),
             },
         )
+        db.session.flush()
+        sync_cn_visibility([uc.credit_note_id for uc in orig.pemakaian_cn])
         db.session.commit()
         return CnUsageService.get_usage_detail(kor.id, division_id)
 
