@@ -301,6 +301,16 @@ def usage_env():
             },
         )
 
+        # Approve seeded CNs so they are eligible for CnUsage consumption.
+        for cid, div in [
+            (cn1["id"], div_a.id),
+            (cn2["id"], div_a.id),
+            (cn3["id"], div_a.id),
+            (cn_b["id"], div_b.id),
+        ]:
+            CreditNoteService.submit_credit_note(uuid.UUID(cid), maker.id, div)
+            CreditNoteService.approve_credit_note(uuid.UUID(cid), checker.id, div)
+
         yield {
             "app": app,
             "div_a": div_a,
@@ -606,18 +616,56 @@ def test_derived_payment_status_lifecycle_and_reversal(usage_env):
     CnUsageService.approve_usage(u2_id, checker.id, div_a.id)
     assert CnUsageService.status_pembayaran_cn(cn1)["status"] == "TERPAKAI_PENUH"
 
-    u3 = CnUsageService.create_usage(
+    br4_batch = ImportBatch(
         division_id=div_a.id,
-        user_id=maker.id,
-        data={
-            "tgl_bayar": "2026-05-22",
-            "items": [{"no_do": "0000000003", "nilai": "200000.00"}],
-            "cn_ids": [str(cn1)],
-        },
+        file_type="CN_BR4",
+        filename="br4_over_lifecycle.xlsx",
+        file_hash=uuid.uuid4().hex,
+        status="POSTED",
+        total_rows=1,
+        valid_rows=1,
+        warning_rows=0,
+        error_rows=0,
+        created_by=checker.id,
     )
-    u3_id = uuid.UUID(u3["id"])
-    CnUsageService.submit_usage(u3_id, maker.id, div_a.id)
-    CnUsageService.approve_usage(u3_id, checker.id, div_a.id)
+    db.session.add(br4_batch)
+    db.session.flush()
+    u3 = CnUsageService.create_usage_from_import(
+        division_id=div_a.id,
+        user_id=checker.id,
+        import_batch_id=br4_batch.id,
+        tgl_bayar=date(2026, 5, 22),
+        items=[
+            {
+                "no_do": "0000000003",
+                "no_do_norm": "0000000003",
+                "jenis_dokumen": "DO",
+                "tgl_dokumen": date(2026, 5, 22),
+                "nilai": Decimal("-200000.00"),
+            }
+        ],
+        cn_rows_by_do=[{"credit_note_id": cn1}],
+        allow_over_usage=True,
+    )
+    db.session.commit()
+    u3_id = u3.id
+    with pytest.raises(ApiError) as over_manual_exc:
+        CnUsageService.create_usage(
+            division_id=div_a.id,
+            user_id=maker.id,
+            data={
+                "tgl_bayar": "2026-05-22",
+                "items": [{"no_do": "0000000004", "nilai": "200000.00"}],
+                "cn_ids": [str(cn1)],
+            },
+        )
+    assert over_manual_exc.value.code == "CN_SALDO_TIDAK_CUKUP"
+    assert over_manual_exc.value.http_status == 422
+
+    # Simulate approved BR4 admin-override usage -> LEBIH_PAKAI
+    u3.status = "APPROVED"
+    u3.approved_by = checker.id
+    db.session.commit()
     assert CnUsageService.status_pembayaran_cn(cn1)["status"] == "LEBIH_PAKAI"
 
     # Reversal of u3 steps status back to TERPAKAI_PENUH
