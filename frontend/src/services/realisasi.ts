@@ -23,10 +23,26 @@ export interface ListRealisasiResponse {
   };
 }
 
+export interface GenerateKwitansiEntry {
+  entri_id: string;
+  promo_id: string;
+  kode_promo: string | null;
+  nama_promo: string | null;
+  outlet_name: string | null;
+  no_dokumen: string | null;
+  tgl_dokumen: string | null;
+  nominal_kwitansi: number;
+  already_realized: number;
+  direct_claimed: number;
+  remaining_nominal: number;
+  pph_amount: number;
+}
+
 export interface GenerateRealisasiPayload {
   division_id?: string;
   periode_month: string;
   promo_ids?: string[];
+  selected_entries?: { entri_id: string; nominal: number }[];
   dry_run?: boolean;
 }
 
@@ -49,6 +65,7 @@ export interface GenerateDryRunSummary {
   kwitansi_sudah_terpakai?: number;
   budget_errors?: BudgetError[];
   budget_ok?: boolean;
+  entries?: GenerateKwitansiEntry[];
   per_promo: {
     promo_id: string;
     kode_promo: string;
@@ -84,9 +101,10 @@ export interface CreateManualRealisasiPayload {
   porsi_distributor?: number;
   is_ppn_included?: boolean;
   ppn_rate?: number;
-  pph_rate?: number;
+  pph_amount?: number;
   programs?: RealisasiProgramInput[];
   items?: {
+    promo_entri_id?: string | null;
     outlet_name?: string;
     no_dokumen?: string;
     no_nd?: string;
@@ -110,7 +128,7 @@ export interface UpdateRealisasiPayload {
   porsi_distributor?: number;
   is_ppn_included?: boolean;
   ppn_rate?: number;
-  pph_rate?: number;
+  pph_amount?: number;
   programs?: RealisasiProgramInput[];
 }
 

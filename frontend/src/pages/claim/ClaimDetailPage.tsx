@@ -199,14 +199,27 @@ export default function ClaimDetailPage() {
     () => [
       {
         key: "no_invoice",
-        header: "No Invoice",
+        header: "No Invoice / Dokumen",
         primary: true,
-        accessor: (r) => r.no_invoice || "-",
-        width: "180px",
+        multiline: true,
+        accessor: (r) => r.no_invoice || r.no_dokumen || "-",
+        width: "220px",
         cell: (r) => (
-          <span className="font-mono text-xs font-bold text-neutral-900 dark:text-neutral-100">
-            {r.no_invoice || "-"}
-          </span>
+          <div className="space-y-0.5">
+            <span className="font-mono text-xs font-bold text-neutral-900 dark:text-neutral-100">
+              {r.no_invoice || r.no_dokumen || "-"}
+            </span>
+            {r.target_type === "PROMO_ENTRI" && (
+              <div>
+                <Link
+                  to={r.promo_entri_id ? `/promo/entri/${r.promo_entri_id}` : "#"}
+                  className="inline-flex items-center rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 hover:underline dark:bg-emerald-950/40 dark:text-emerald-300"
+                >
+                  Langsung Entri{r.kode_promo ? ` · ${r.kode_promo}` : ""}
+                </Link>
+              </div>
+            )}
+          </div>
         ),
       },
       {

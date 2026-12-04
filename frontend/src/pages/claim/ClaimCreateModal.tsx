@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { X, Plus, Trash2, Calculator, AlertCircle, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/form";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { createClaim, type CreateClaimPayload } from "@/services/claim";
 import { searchMasterPromos } from "@/services/promo";
 import { formatRupiah } from "@/lib/promo";
@@ -23,7 +24,10 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
   const [periodeClaim, setPeriodeClaim] = useState(new Date().toISOString().slice(0, 7));
   const [dpp, setDpp] = useState<number>(0);
   const [ppn, setPpn] = useState<number>(0);
-  const [pph, setPph] = useState<number>(0);
+  const [pphInput, setPphInput] = useState<string>("");
+
+  const parsedPph = pphInput.trim() !== "" ? Number(pphInput) : NaN;
+  const pph = Number.isFinite(parsedPph) && parsedPph >= 0 ? parsedPph : 0;
 
   // Program links (D5 Multi-promo support)
   const [selectedPrograms, setSelectedPrograms] = useState<{ promo_id: string; nominal: number }[]>([
@@ -45,11 +49,10 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
     enabled: Boolean(activeDivisionId) && isOpen,
   });
 
-  // Calculate DPP, PPN, PPh and formula D7
+  // Calculate DPP, PPN, manual PPh and formula D7
   const handleDppChange = (val: number) => {
     setDpp(val);
     setPpn(Math.round(val * 0.11)); // standard PPN 11%
-    setPph(Math.round(val * 0.02)); // standard PPh 2%
   };
 
   const totalClaim = useMemo(() => {
@@ -86,6 +89,10 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
     }
     if (dpp <= 0) {
       setErrorMsg("DPP harus lebih besar dari 0.");
+      return;
+    }
+    if (pphInput.trim() === "" || Number.isNaN(parsedPph) || parsedPph < 0) {
+      setErrorMsg("Nominal PPh wajib diisi (isi 0 jika tidak ada PPh).");
       return;
     }
     if (selectedPrograms.length === 0) {
@@ -255,14 +262,16 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
               </div>
               <div>
                 <label className="mb-1 block text-xs text-neutral-600 dark:text-neutral-400">
-                  PPh (2%)
+                  Nominal PPh (Rp) *
                 </label>
                 <Input
                   type="number"
                   min="0"
-                  step="1000"
-                  value={pph || ""}
-                  onChange={(e) => setPph(parseFloat(e.target.value) || 0)}
+                  step="any"
+                  placeholder="0 (isi 0 jika tidak ada)"
+                  value={pphInput}
+                  onChange={(e) => setPphInput(e.target.value)}
+                  required
                 />
               </div>
             </div>
@@ -303,21 +312,21 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
               <div className="space-y-2">
                 {selectedPrograms.map((prog, idx) => (
                   <div key={idx} className="grid grid-cols-[minmax(0,1fr)_160px_36px] items-center gap-2">
-                    <select
+                    <SearchableSelect
                       value={prog.promo_id}
-                      onChange={(e) => handleProgramChange(idx, "promo_id", e.target.value)}
-                      className="w-full min-w-0 rounded-lg border border-neutral-200 bg-white p-2 text-xs text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
-                    >
-                      <option value="">Pilih program promo</option>
-                      {promos?.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.kode_promo} - {p.nama_promo}
-                          {typeof p.claim_remaining === "number"
-                            ? ` (Sisa claim ${formatRupiah(p.claim_remaining)})`
-                            : ""}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(val) => handleProgramChange(idx, "promo_id", val)}
+                      placeholder="Pilih program promo"
+                      searchPlaceholder="Cari kode atau nama promo..."
+                      options={(promos ?? []).map((p) => ({
+                        value: p.id,
+                        label: `${p.kode_promo} - ${p.nama_promo}`,
+                        sublabel:
+                          typeof p.claim_remaining === "number"
+                            ? `Sisa claim ${formatRupiah(p.claim_remaining)}`
+                            : undefined,
+                        keywords: `${p.kode_promo} ${p.nama_promo}`,
+                      }))}
+                    />
                     <Input
                       type="number"
                       placeholder="Nominal dialokasikan"

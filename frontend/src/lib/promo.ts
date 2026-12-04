@@ -32,7 +32,6 @@ export const EMPTY_PROMO_VALUES: PromoFormValues = {
   grossAmount: "",
   useTax: false,
   taxRate: "11",
-  pphRate: "2",
   pphAmount: "",
   notes: "",
 };
@@ -115,6 +114,9 @@ export function getMissingFields(values: PromoFormValues) {
   if (!values.promoType) missing.push("Jenis Promo");
   if (!values.namaPromo.trim()) missing.push("Nama Promo");
   if (parseNumericInput(values.grossAmount) <= 0) missing.push("Nominal");
+  if (values.pphAmount.trim() === "" || parseNumericInput(values.pphAmount) < 0) {
+    missing.push("Nominal PPh");
+  }
 
   if (values.useTax) {
     const taxRate = parseTaxRate(values.taxRate);
@@ -250,7 +252,6 @@ export function formValuesFromDraft(draft: IntakeDraftPayload): PromoFormValues 
     grossAmount: draft.nominal ? String(draft.nominal) : "",
     useTax: draft.is_ppn_included !== false,
     taxRate: "11",
-    pphRate: draft.pph_rate != null ? String(draft.pph_rate) : "2",
     pphAmount: draft.pph_amount != null ? String(draft.pph_amount) : "",
     notes: "",
   };
@@ -267,7 +268,7 @@ export function draftFieldsPatch(draft: PromoDraft) {
     no_dokumen: draft.noDokumen.trim() || null,
     nominal: parseNumericInput(draft.grossAmount),
     is_ppn_included: draft.useTax,
-    pph_rate: draft.pphRate ? parseTaxRate(draft.pphRate) : null,
-    pph_amount: draft.pphAmount ? parseNumericInput(draft.pphAmount) : null,
+    pph_rate: null,
+    pph_amount: draft.pphAmount.trim() !== "" ? parseNumericInput(draft.pphAmount) : null,
   };
 }

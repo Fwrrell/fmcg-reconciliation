@@ -2,6 +2,7 @@ import { AxiosError } from "axios";
 
 import { api } from "@/services/api";
 import type {
+  CheckMasterPromoCodeResult,
   IntakeItemDetail,
   IntakeJob,
   MasterPromo,
@@ -52,6 +53,58 @@ export async function getMasterPromoDetail(
 ): Promise<MasterPromoDetail> {
   const response = await api.get(`/promo/master/${promoId}`);
   return response.data.data as MasterPromoDetail;
+}
+
+export async function checkMasterPromoCode(
+  divisionId: string,
+  kodePromo: string,
+): Promise<CheckMasterPromoCodeResult> {
+  const response = await api.get("/promo/master/check-code", {
+    params: {
+      division_id: divisionId,
+      kode_promo: kodePromo.trim(),
+    },
+  });
+  return response.data.data as CheckMasterPromoCodeResult;
+}
+
+export interface ExistingCodeCheckSummary {
+  blockedReasons: string[];
+  existingPromos: MasterPromo[];
+}
+
+/** Check normalized promo codes against Master Promo before submitting entries. */
+export async function checkPromoCodesBeforeSubmit(
+  divisionId: string,
+  codes: string[],
+): Promise<ExistingCodeCheckSummary> {
+  const seen = new Set<string>();
+  const uniqueCodes: string[] = [];
+  for (const raw of codes) {
+    const trimmed = raw.trim();
+    const key = trimmed.toUpperCase();
+    if (trimmed && !seen.has(key)) {
+      seen.add(key);
+      uniqueCodes.push(trimmed);
+    }
+  }
+
+  const blockedReasons: string[] = [];
+  const existingPromos: MasterPromo[] = [];
+
+  for (const code of uniqueCodes) {
+    const res = await checkMasterPromoCode(divisionId, code);
+    if (!res.exists || !res.promo) continue;
+    if (!res.can_add_entri) {
+      blockedReasons.push(
+        res.block_reason || `Kode promo ${res.promo.kode_promo} sudah mencapai batas entri.`,
+      );
+    } else {
+      existingPromos.push(res.promo);
+    }
+  }
+
+  return { blockedReasons, existingPromos };
 }
 
 export interface UploadResponse {
@@ -156,6 +209,7 @@ export interface ManualEntryPayload {
   pph_rate?: number | null;
   pph_amount?: number | null;
   submit_now?: boolean;
+  confirm_existing_promo?: boolean;
 }
 
 export async function createManualEntry(
@@ -169,6 +223,7 @@ export interface PromoEntryFilters {
   divisionId?: string;
   status?: string;
   source?: string;
+  forAssign?: boolean;
   q?: string;
   page?: number;
   size?: number;
@@ -186,6 +241,10 @@ export interface PromoEntryRow {
   no_dokumen: string | null;
   tgl_dokumen: string | null;
   nominal: number;
+  realized_amount?: number;
+  direct_claimed_amount?: number;
+  claimed_amount?: number;
+  outstanding_amount?: number;
   status: string;
   is_realized?: boolean;
   is_hidden?: boolean;
@@ -195,7 +254,6 @@ export interface PromoEntryRow {
   created_at: string;
   created_by: string | null;
   reject_reason: string | null;
-  pph_rate?: number | null;
   pph_amount?: number | null;
 }
 
@@ -217,6 +275,7 @@ export async function listPromoEntries(
       division_id: filters.divisionId,
       status: filters.status || undefined,
       source: filters.source || undefined,
+      for_assign: filters.forAssign ? "true" : undefined,
       q: filters.q || undefined,
       page: filters.page ?? 1,
       size: filters.size ?? 25,
@@ -273,6 +332,25 @@ export interface PromoEntryAuditRow {
   actor: string | null;
 }
 
+export interface PromoEntryRealisasiLink {
+  id: string;
+  baris_id: string;
+  periode_month: string;
+  no_nd: string | null;
+  status: string;
+  nominal: number;
+}
+
+export interface PromoEntryClaimLink {
+  id: string;
+  alokasi_id: string;
+  no_claim: string;
+  periode_claim: string;
+  status: string;
+  nominal: number;
+  source: "DIRECT" | "REALISASI";
+}
+
 export interface PromoEntryDetail extends PromoEntryRow {
   is_ppn_included?: boolean;
   created_by_id?: string | null;
@@ -290,6 +368,8 @@ export interface PromoEntryDetail extends PromoEntryRow {
     page_count: number | null;
   } | null;
   audit_trail: PromoEntryAuditRow[];
+  realisasi_links?: PromoEntryRealisasiLink[];
+  claim_links?: PromoEntryClaimLink[];
 }
 
 export async function getPromoEntryDetail(entriId: string): Promise<PromoEntryDetail> {
@@ -311,7 +391,6 @@ export async function updatePromoEntry(
     periode_month?: string | null;
     is_ppn_included?: boolean;
     kriteria?: string | null;
-    pph_rate?: number | null;
     pph_amount?: number | null;
     submit_now?: boolean;
   },
@@ -333,6 +412,9 @@ export interface MasterPromoPayload {
   budget_dpp?: number | null;
   budget_soft?: number | null;
   is_ppn_included?: boolean;
+  allow_multi_entri?: boolean;
+  max_entri?: number | null;
+  is_budget_locked?: boolean;
 }
 
 export async function createMasterPromo(
@@ -406,6 +488,14 @@ export interface ImportBatchDetail extends ImportBatchItem {
   valid_rows: number;
   warning_rows: number;
   error_rows: number;
+  existing_promo_warning?: {
+    promo_id: string;
+    kode_promo: string;
+    nama_promo: string;
+    entri_count: number;
+    allow_multi_entri: boolean;
+    max_entri: number | null;
+  } | null;
 }
 
 export interface ImportRowItem {

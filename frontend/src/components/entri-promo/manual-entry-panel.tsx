@@ -8,10 +8,20 @@ import {
   parseNumericInput,
   parseTaxRate,
 } from "@/lib/promo";
-import { createManualEntry, getApiErrorMessage } from "@/services/promo";
+import {
+  checkMasterPromoCode,
+  createManualEntry,
+  getApiErrorMessage,
+} from "@/services/promo";
+import { ExistingPromoConfirmModal } from "./ExistingPromoConfirmModal";
 import { NoticeBanner } from "./draft-badges";
 import { PromoFields } from "./promo-fields";
-import type { MasterPromo, Notice, PromoFormValues } from "@/types/promo";
+import type {
+  CheckMasterPromoCodeResult,
+  MasterPromo,
+  Notice,
+  PromoFormValues,
+} from "@/types/promo";
 
 interface ManualEntryPanelProps {
   divisionId: string;
@@ -25,10 +35,16 @@ export function ManualEntryPanel({ divisionId, onSaved }: ManualEntryPanelProps)
   const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [matchedPromo, setMatchedPromo] = useState<MasterPromo | null>(null);
+  const [checkResult, setCheckResult] = useState<CheckMasterPromoCodeResult | null>(null);
+  const [confirmPromos, setConfirmPromos] = useState<MasterPromo[]>([]);
+  const [pendingSubmitNow, setPendingSubmitNow] = useState(false);
 
   const errors = useMemo(() => {
     const next: Partial<
-      Record<"promoCode" | "promoType" | "namaPromo" | "grossAmount" | "taxRate", string>
+      Record<
+        "promoCode" | "promoType" | "namaPromo" | "grossAmount" | "taxRate" | "pphAmount",
+        string
+      >
     > = {};
 
     if (!values.promoCode.trim()) next.promoCode = "Kode promo wajib diisi.";
@@ -36,6 +52,9 @@ export function ManualEntryPanel({ divisionId, onSaved }: ManualEntryPanelProps)
     if (!values.namaPromo.trim()) next.namaPromo = "Nama promo wajib diisi.";
     if (parseNumericInput(values.grossAmount) <= 0) {
       next.grossAmount = "Nominal harus lebih dari 0.";
+    }
+    if (values.pphAmount.trim() === "" || parseNumericInput(values.pphAmount) < 0) {
+      next.pphAmount = "Nominal PPh wajib diisi (isi 0 jika tidak ada PPh).";
     }
     if (values.useTax) {
       const rate = parseTaxRate(values.taxRate);
@@ -53,6 +72,44 @@ export function ManualEntryPanel({ divisionId, onSaved }: ManualEntryPanelProps)
   const handleChange = (patch: Partial<PromoFormValues>) => {
     setValues((current) => ({ ...current, ...patch }));
     setNotice(null);
+  };
+
+  const executeSubmit = async (submitNow: boolean, confirmExistingPromo: boolean) => {
+    setSubmitting(true);
+
+    try {
+      await createManualEntry({
+        division_id: divisionId,
+        jenis_promo: values.promoType as string,
+        kode_promo: values.promoCode.trim(),
+        nama_promo: values.namaPromo.trim(),
+        periode_type: "MONTH",
+        periode_month: values.periodeMonth || null,
+        nominal: parseNumericInput(values.grossAmount),
+        outlet_name: values.outletName.trim() || null,
+        no_dokumen: values.noDokumen.trim() || null,
+        kriteria: values.criteria.trim() || null,
+        is_ppn_included: values.useTax,
+        pph_amount: values.pphAmount.trim() !== "" ? parseNumericInput(values.pphAmount) : 0,
+        submit_now: submitNow,
+        confirm_existing_promo: confirmExistingPromo,
+      });
+
+      setConfirmPromos([]);
+      setSubmitted(true);
+      const msg = submitNow
+        ? "Entri manual berhasil diajukan ke antrean approval validator."
+        : "Entri manual berhasil disimpan sebagai draf.";
+      setNotice({
+        tone: "success",
+        message: msg,
+      });
+      onSaved(msg);
+    } catch (error) {
+      setNotice({ tone: "warning", message: getApiErrorMessage(error) });
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleSubmit = async (submitNow = false) => {
@@ -74,6 +131,7 @@ export function ManualEntryPanel({ divisionId, onSaved }: ManualEntryPanelProps)
 
     const reqNominal = parseNumericInput(values.grossAmount);
     if (
+      matchedPromo?.is_budget_locked &&
       matchedPromo?.budget_gross != null &&
       matchedPromo.budget_gross > 0 &&
       matchedPromo.budget_remaining != null &&
@@ -81,45 +139,38 @@ export function ManualEntryPanel({ divisionId, onSaved }: ManualEntryPanelProps)
     ) {
       setNotice({
         tone: "warning",
-        message: `Nominal entri (${formatRupiah(reqNominal)}) melebihi sisa budget promo ${matchedPromo.kode_promo} (${formatRupiah(matchedPromo.budget_remaining)}).`,
+        message: `Nominal entri (${formatRupiah(reqNominal)}) melebihi sisa plafon budget promo ${matchedPromo.kode_promo} (${formatRupiah(matchedPromo.budget_remaining)}).`,
       });
       return;
     }
 
-    setSubmitting(true);
-
+    // Re-check latest Master Promo state before submitting
+    let latestCheck = checkResult;
     try {
-      await createManualEntry({
-        division_id: divisionId,
-        jenis_promo: values.promoType as string,
-        kode_promo: values.promoCode.trim(),
-        nama_promo: values.namaPromo.trim(),
-        periode_type: "MONTH",
-        periode_month: values.periodeMonth || null,
-        nominal: parseNumericInput(values.grossAmount),
-        outlet_name: values.outletName.trim() || null,
-        no_dokumen: values.noDokumen.trim() || null,
-        kriteria: values.criteria.trim() || null,
-        is_ppn_included: values.useTax,
-        pph_rate: values.pphRate ? parseTaxRate(values.pphRate) : null,
-        pph_amount: values.pphAmount ? parseNumericInput(values.pphAmount) : null,
-        submit_now: submitNow,
-      });
-
-      setSubmitted(true);
-      const msg = submitNow
-        ? "Entri manual berhasil diajukan ke antrean approval validator."
-        : "Entri manual berhasil disimpan sebagai draf.";
-      setNotice({
-        tone: "success",
-        message: msg,
-      });
-      onSaved(msg);
-    } catch (error) {
-      setNotice({ tone: "warning", message: getApiErrorMessage(error) });
-    } finally {
-      setSubmitting(false);
+      latestCheck = await checkMasterPromoCode(divisionId, values.promoCode.trim());
+      setCheckResult(latestCheck.exists ? latestCheck : null);
+    } catch {
+      // Fallback to debounced checkResult
     }
+
+    if (latestCheck?.exists) {
+      if (!latestCheck.can_add_entri) {
+        setNotice({
+          tone: "warning",
+          message:
+            latestCheck.block_reason ||
+            `Program ${values.promoCode.trim()} sudah mencapai batas entri.`,
+        });
+        return;
+      }
+      if (latestCheck.promo) {
+        setPendingSubmitNow(submitNow);
+        setConfirmPromos([latestCheck.promo]);
+        return;
+      }
+    }
+
+    await executeSubmit(submitNow, false);
   };
 
   const handleReset = () => {
@@ -173,6 +224,7 @@ export function ManualEntryPanel({ divisionId, onSaved }: ManualEntryPanelProps)
           divisionId={divisionId}
           onChange={handleChange}
           onMasterResolved={setMatchedPromo}
+          onCheckResolved={setCheckResult}
           disabled={submitted || submitting}
         />
 
@@ -180,7 +232,7 @@ export function ManualEntryPanel({ divisionId, onSaved }: ManualEntryPanelProps)
           <p className="text-[11px] text-ink-11">
             {submitted
               ? "Entri tersimpan. Tekan “Entri Baru” untuk menambah lagi."
-              : "Kode promo yang sudah ada akan dipakai ulang."}
+              : "Kode promo baru otomatis dibuatkan Master Promo dari entri ini."}
           </p>
 
           <div className="flex items-center gap-2">
@@ -229,6 +281,14 @@ export function ManualEntryPanel({ divisionId, onSaved }: ManualEntryPanelProps)
           </div>
         </div>
       </Form>
+
+      <ExistingPromoConfirmModal
+        open={confirmPromos.length > 0}
+        promos={confirmPromos}
+        submitting={submitting}
+        onCancel={() => setConfirmPromos([])}
+        onConfirm={() => void executeSubmit(pendingSubmitNow, true)}
+      />
     </div>
   );
 }

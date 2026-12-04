@@ -28,9 +28,6 @@ export function EditPromoEntryModal({
     entry.periode && entry.periode.length === 7 ? entry.periode : "",
   );
   const [kriteria, setKriteria] = useState(entry.kriteria || "UMUM");
-  const [pphRate, setPphRate] = useState<string>(
-    entry.pph_rate != null ? String(entry.pph_rate) : "2",
-  );
   const [pphAmount, setPphAmount] = useState<string>(
     entry.pph_amount != null ? String(entry.pph_amount) : "",
   );
@@ -50,7 +47,6 @@ export function EditPromoEntryModal({
         entry.periode && entry.periode.length === 7 ? entry.periode : "",
       );
       setKriteria(entry.kriteria || "UMUM");
-      setPphRate(entry.pph_rate != null ? String(entry.pph_rate) : "2");
       setPphAmount(entry.pph_amount != null ? String(entry.pph_amount) : "");
       setError(null);
     }
@@ -61,15 +57,24 @@ export function EditPromoEntryModal({
       setError("Nominal harus lebih dari 0.");
       return;
     }
+    const trimmedPph = pphAmount.trim();
+    const parsedPphAmount = trimmedPph !== "" ? parseFloat(trimmedPph) : null;
+    if (submitNow) {
+      if (parsedPphAmount === null || Number.isNaN(parsedPphAmount) || parsedPphAmount < 0) {
+        setError("Nominal PPh wajib diisi (isi 0 jika tidak ada PPh).");
+        return;
+      }
+    } else if (parsedPphAmount !== null && (Number.isNaN(parsedPphAmount) || parsedPphAmount < 0)) {
+      setError("Nominal PPh tidak boleh negatif.");
+      return;
+    }
+
     setError(null);
     if (submitNow) {
       setSubmittingNow(true);
     } else {
       setSaving(true);
     }
-
-    const parsedPphRate = pphRate ? parseFloat(pphRate) : null;
-    const parsedPphAmount = pphAmount ? parseFloat(pphAmount) : null;
 
     try {
       await updatePromoEntry(entry.id, {
@@ -80,7 +85,6 @@ export function EditPromoEntryModal({
         tgl_dokumen: tglDokumen || null,
         periode_month: periodeMonth.trim() || null,
         kriteria: kriteria.trim() || "UMUM",
-        pph_rate: parsedPphRate != null && !Number.isNaN(parsedPphRate) ? parsedPphRate : null,
         pph_amount: parsedPphAmount != null && !Number.isNaN(parsedPphAmount) ? parsedPphAmount : null,
         submit_now: submitNow,
       });
@@ -254,23 +258,7 @@ export function EditPromoEntryModal({
 
           <div>
             <label className="text-xs font-medium text-ink-11">
-              Tarif PPh (%)
-            </label>
-            <input
-              type="number"
-              min="0"
-              max="100"
-              step="any"
-              value={pphRate}
-              onChange={(e) => setPphRate(e.target.value)}
-              placeholder="2"
-              className="mt-1 w-full rounded-lg border border-line bg-panel p-2 text-sm text-ink-12 outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
-            />
-          </div>
-
-          <div>
-            <label className="text-xs font-medium text-ink-11">
-              Nominal PPh (Rp)
+              Nominal PPh (Rp) * <span className="font-normal text-ink-9">(isi 0 jika tidak ada)</span>
             </label>
             <input
               type="number"

@@ -34,7 +34,6 @@ export interface PromoFormValues {
   grossAmount: string;
   useTax: boolean;
   taxRate: string;
-  pphRate: string;
   pphAmount: string;
   notes: string;
 }
@@ -50,7 +49,7 @@ export type PromoFormField =
   | "grossAmount";
 
 export type PromoFieldErrors = Partial<
-  Record<PromoFormField | "taxRate" | "pphRate" | "pphAmount", string>
+  Record<PromoFormField | "taxRate" | "pphAmount", string>
 >;
 
 export interface Provenance {
@@ -134,11 +133,21 @@ export interface MasterPromo {
   entri_count?: number;
   entri_active_total?: number;
   is_claimable?: boolean;
+  allow_multi_entri?: boolean;
+  max_entri?: number | null;
+  is_budget_locked?: boolean;
   status?: string;
   is_hidden?: boolean;
   hidden_reason?: string | null;
   visibility_status?: string;
   created_at?: string | null;
+}
+
+export interface CheckMasterPromoCodeResult {
+  exists: boolean;
+  can_add_entri: boolean;
+  block_reason?: string | null;
+  promo: MasterPromo | null;
 }
 
 export interface MasterPromoRealisasiLink {

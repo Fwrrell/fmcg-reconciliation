@@ -132,8 +132,12 @@ export interface ClaimNoAlias {
 export interface ClaimAlokasi {
   id: string;
   claim_id?: string;
-  realisasi_baris_id: string;
-  no_invoice: string | null;
+  target_type?: "REALISASI_BARIS" | "PROMO_ENTRI";
+  realisasi_baris_id?: string | null;
+  promo_entri_id?: string | null;
+  no_invoice?: string | null;
+  no_dokumen?: string | null;
+  kode_promo?: string | null;
   outlet_name: string | null;
   nominal: number;
   catatan?: string | null;
@@ -178,8 +182,10 @@ export interface Claim {
 }
 
 export interface AlokasiSuggestion {
-  realisasi_baris_id: string;
-  realisasi_id: string;
+  target_type?: "REALISASI_BARIS" | "PROMO_ENTRI";
+  realisasi_baris_id: string | null;
+  realisasi_id: string | null;
+  promo_entri_id?: string | null;
   kode_promo: string | null;
   outlet_name: string | null;
   no_dokumen: string | null;

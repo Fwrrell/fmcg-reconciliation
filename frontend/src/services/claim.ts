@@ -82,7 +82,8 @@ export interface UpdatePrincipalStatusPayload {
 }
 
 export interface AllocateClaimPayload {
-  realisasi_baris_id: string;
+  realisasi_baris_id?: string | null;
+  promo_entri_id?: string | null;
   nominal: number;
   catatan?: string;
 }

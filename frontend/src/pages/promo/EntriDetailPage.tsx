@@ -166,9 +166,6 @@ export default function EntriDetailPage() {
       label: "Tanggal Input",
       value: entry.created_at ? new Date(entry.created_at).toLocaleString("id-ID") : "–",
     },
-    ...(entry.pph_rate != null
-      ? [{ label: "PPH Rate", value: `${entry.pph_rate}%` }]
-      : []),
     ...(entry.pph_amount != null
       ? [{ label: "PPH", value: `Rp ${entry.pph_amount.toLocaleString("id-ID")}` }]
       : []),
@@ -255,6 +252,92 @@ export default function EntriDetailPage() {
             </div>
           ))}
         </dl>
+
+        {/* Outstanding & Penggunaan Dana Entri Promo */}
+        <div className="mt-6 rounded-xl border border-line bg-ink-2/60 p-4 space-y-4">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="rounded-lg border border-line bg-panel p-3">
+              <p className="text-[11px] font-medium text-ink-10">Nominal Kwitansi</p>
+              <p className="mt-1 font-mono text-sm font-semibold text-ink-12">
+                Rp {entry.nominal.toLocaleString("id-ID")}
+              </p>
+            </div>
+            <div className="rounded-lg border border-line bg-panel p-3">
+              <p className="text-[11px] font-medium text-ink-10">Terpakai (Realisasi + Claim Langsung)</p>
+              <p className="mt-1 font-mono text-sm font-semibold text-ink-12">
+                Rp {((entry.realized_amount ?? 0) + (entry.direct_claimed_amount ?? 0)).toLocaleString("id-ID")}
+              </p>
+              <p className="mt-0.5 text-[11px] text-ink-9">
+                Realisasi Rp {(entry.realized_amount ?? 0).toLocaleString("id-ID")} · Claim Langsung Rp {(entry.direct_claimed_amount ?? 0).toLocaleString("id-ID")}
+              </p>
+            </div>
+            <div className="rounded-lg border border-line bg-panel p-3">
+              <p className="text-[11px] font-medium text-ink-10">Sisa (Outstanding)</p>
+              <p className="mt-1 font-mono text-sm font-semibold text-emerald-600 dark:text-emerald-400">
+                Rp {(entry.outstanding_amount ?? entry.nominal).toLocaleString("id-ID")}
+              </p>
+            </div>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <h4 className="text-xs font-semibold text-ink-11">
+                Alokasi ke Realisasi ({entry.realisasi_links?.length ?? 0})
+              </h4>
+              {entry.realisasi_links && entry.realisasi_links.length > 0 ? (
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {entry.realisasi_links.map((link) => (
+                    <Link
+                      key={link.baris_id}
+                      to={`/realisasi/${link.id}`}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-100 dark:border-blue-800/60 dark:bg-blue-950/40 dark:text-blue-300"
+                    >
+                      <span>
+                        {link.periode_month}
+                        {link.no_nd ? ` · ${link.no_nd}` : ""}
+                      </span>
+                      <span className="font-mono font-semibold">
+                        Rp {link.nominal.toLocaleString("id-ID")}
+                      </span>
+                      <span className="rounded bg-white/80 px-1 text-[10px] dark:bg-neutral-900">
+                        {link.status}
+                      </span>
+                    </Link>
+                  ))}
+                </div>
+              ) : (
+                <p className="mt-1.5 text-xs text-ink-9">Belum dialokasikan ke Realisasi.</p>
+              )}
+            </div>
+
+            <div>
+              <h4 className="text-xs font-semibold text-ink-11">
+                Alokasi ke Claim ({entry.claim_links?.length ?? 0})
+              </h4>
+              {entry.claim_links && entry.claim_links.length > 0 ? (
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {entry.claim_links.map((link) => (
+                    <Link
+                      key={link.alokasi_id}
+                      to={`/claim/${link.id}`}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-emerald-300"
+                    >
+                      <span>{link.no_claim}</span>
+                      <span className="rounded bg-white/80 px-1 text-[10px] dark:bg-neutral-900">
+                        {link.source === "DIRECT" ? "Langsung" : "via Realisasi"}
+                      </span>
+                      <span className="font-mono font-semibold">
+                        Rp {link.nominal.toLocaleString("id-ID")}
+                      </span>
+                    </Link>
+                  ))}
+                </div>
+              ) : (
+                <p className="mt-1.5 text-xs text-ink-9">Belum dialokasikan ke Claim.</p>
+              )}
+            </div>
+          </div>
+        </div>
 
         {/* Lampiran Dokumen jika ada */}
         {entry.document && (

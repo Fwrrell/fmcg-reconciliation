@@ -4,12 +4,13 @@ import { Plus, Trash2, AlertCircle, Loader2 } from "lucide-react";
 import { SettleModal } from "@/components/easyui/settle-modal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/form";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import {
   createManualRealisasi,
   updateRealisasi,
   type RealisasiProgramInput,
 } from "@/services/realisasi";
-import { searchMasterPromos } from "@/services/promo";
+import { listPromoEntries, searchMasterPromos } from "@/services/promo";
 import { formatRupiah } from "@/lib/promo";
 import { useAuthStore } from "@/store/useAuthStore";
 import { getApiErrorMessage } from "@/lib/errors";
@@ -20,6 +21,16 @@ interface RealisasiCreateModalProps {
   onClose: () => void;
   onSuccess: () => void;
   initial?: Realisasi;
+}
+
+interface LinkedEntriLine {
+  promo_entri_id: string;
+  promo_id: string;
+  kode_promo: string;
+  outlet_name: string | null;
+  no_dokumen: string | null;
+  remaining: number;
+  nominal: number;
 }
 
 const KATEGORI_OPTIONS = [
@@ -50,11 +61,13 @@ export function RealisasiCreateModal({
   const [noNd, setNoNd] = useState("");
   const [totalPembanding, setTotalPembanding] = useState("");
   const [ppnRate, setPpnRate] = useState(11);
-  const [pphRate, setPphRate] = useState(2);
+  const [pphAmountInput, setPphAmountInput] = useState("");
   const [isPpnIncluded, setIsPpnIncluded] = useState(true);
   const [programs, setPrograms] = useState<{ promo_id: string; nominal: number }[]>([
     { promo_id: "", nominal: 0 },
   ]);
+  const [linkedEntries, setLinkedEntries] = useState<LinkedEntriLine[]>([]);
+  const [pickedEntriId, setPickedEntriId] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -67,6 +80,17 @@ export function RealisasiCreateModal({
         size: 100,
       }),
     enabled: Boolean(activeDivisionId) && isOpen,
+  });
+
+  const { data: assignableEntri } = useQuery({
+    queryKey: ["entri-for-assign", activeDivisionId],
+    queryFn: () =>
+      listPromoEntries({
+        divisionId: activeDivisionId,
+        forAssign: true,
+        size: 100,
+      }),
+    enabled: Boolean(activeDivisionId) && isOpen && !initial,
   });
 
   const promoOptions = useMemo(() => {
@@ -108,7 +132,11 @@ export function RealisasiCreateModal({
             : ""
         );
         setPpnRate(initial.ppn_rate !== undefined && initial.ppn_rate !== null ? Number(initial.ppn_rate) : 11);
-        setPphRate(initial.pph_rate !== undefined && initial.pph_rate !== null ? Number(initial.pph_rate) : 2);
+        setPphAmountInput(
+          initial.pph_amount !== undefined && initial.pph_amount !== null
+            ? String(initial.pph_amount)
+            : ""
+        );
         setIsPpnIncluded(initial.is_ppn_included ?? true);
         if (initial.programs && initial.programs.length > 0) {
           setPrograms(
@@ -130,10 +158,12 @@ export function RealisasiCreateModal({
         setNoNd("");
         setTotalPembanding("");
         setPpnRate(11);
-        setPphRate(2);
+        setPphAmountInput("");
         setIsPpnIncluded(true);
         setPrograms([{ promo_id: "", nominal: 0 }]);
       }
+      setLinkedEntries([]);
+      setPickedEntriId("");
       setErrorMsg(null);
     }
   }, [isOpen, initial]);
@@ -141,6 +171,9 @@ export function RealisasiCreateModal({
   const totalBruto = useMemo(() => {
     return programs.reduce((sum, p) => sum + (Number(p.nominal) || 0), 0);
   }, [programs]);
+
+  const parsedPphAmount = pphAmountInput.trim() !== "" ? Number(pphAmountInput) : NaN;
+  const pphAmount = Number.isFinite(parsedPphAmount) && parsedPphAmount >= 0 ? parsedPphAmount : 0;
 
   const taxes = useMemo(() => {
     let dpp: number;
@@ -152,10 +185,9 @@ export function RealisasiCreateModal({
       dpp = totalBruto;
       ppnAmount = Math.round((dpp * (ppnRate / 100)) * 100) / 100;
     }
-    const pphAmount = Math.round((dpp * (pphRate / 100)) * 100) / 100;
     const totalNet = Math.round((dpp + ppnAmount - pphAmount) * 100) / 100;
     return { dpp, ppnAmount, pphAmount, totalNet };
-  }, [totalBruto, isPpnIncluded, ppnRate, pphRate]);
+  }, [totalBruto, isPpnIncluded, ppnRate, pphAmount]);
 
   const handleAddProgram = () => {
     setPrograms((prev) => [...prev, { promo_id: "", nominal: 0 }]);
@@ -177,6 +209,29 @@ export function RealisasiCreateModal({
     });
   };
 
+  const handleAddLinkedEntri = (entriId: string) => {
+    if (!entriId) return;
+    const found = (assignableEntri?.data ?? []).find((e) => e.id === entriId);
+    if (!found || linkedEntries.some((l) => l.promo_entri_id === found.id)) {
+      setPickedEntriId("");
+      return;
+    }
+    const rem = found.outstanding_amount ?? found.nominal;
+    setLinkedEntries((prev) => [
+      ...prev,
+      {
+        promo_entri_id: found.id,
+        promo_id: found.promo_id || "",
+        kode_promo: found.kode_promo,
+        outlet_name: found.outlet_name,
+        no_dokumen: found.no_dokumen,
+        remaining: rem,
+        nominal: rem,
+      },
+    ]);
+    setPickedEntriId("");
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
@@ -187,6 +242,10 @@ export function RealisasiCreateModal({
     }
     if (!tglInput) {
       setErrorMsg("Tanggal input wajib diisi.");
+      return;
+    }
+    if (pphAmountInput.trim() === "" || Number.isNaN(parsedPphAmount) || parsedPphAmount < 0) {
+      setErrorMsg("Nominal PPh wajib diisi (isi 0 jika tidak ada PPh).");
       return;
     }
     if (!programs.length) {
@@ -222,6 +281,19 @@ export function RealisasiCreateModal({
       }
     }
 
+    for (const line of linkedEntries) {
+      if (!line.nominal || line.nominal <= 0) {
+        setErrorMsg(`Nominal kwitansi ${line.no_dokumen || line.kode_promo} harus lebih dari 0.`);
+        return;
+      }
+      if (line.nominal > line.remaining + 0.01) {
+        setErrorMsg(
+          `Nominal kwitansi ${line.no_dokumen || line.kode_promo} (${formatRupiah(line.nominal)}) melebihi sisa (${formatRupiah(line.remaining)}).`
+        );
+        return;
+      }
+    }
+
     setIsSubmitting(true);
     try {
       const programPayload: RealisasiProgramInput[] = programs.map((p) => ({
@@ -250,7 +322,7 @@ export function RealisasiCreateModal({
           porsi_distributor: 0,
           is_ppn_included: isPpnIncluded,
           ppn_rate: ppnRate,
-          pph_rate: pphRate,
+          pph_amount: parsedPphAmount,
           programs: programPayload,
         });
       } else {
@@ -267,8 +339,18 @@ export function RealisasiCreateModal({
           porsi_distributor: 0,
           is_ppn_included: isPpnIncluded,
           ppn_rate: ppnRate,
-          pph_rate: pphRate,
+          pph_amount: parsedPphAmount,
           programs: programPayload,
+          ...(linkedEntries.length > 0
+            ? {
+                items: linkedEntries.map((item) => ({
+                  promo_entri_id: item.promo_entri_id,
+                  outlet_name: item.outlet_name || undefined,
+                  no_dokumen: item.no_dokumen || undefined,
+                  nilai_realisasi: item.nominal,
+                })),
+              }
+            : {}),
         });
       }
       onSuccess();
@@ -453,21 +535,21 @@ export function RealisasiCreateModal({
                   className="grid grid-cols-[minmax(0,1fr)_140px_36px] items-start gap-2"
                 >
                   <div className="min-w-0">
-                    <select
+                    <SearchableSelect
                       value={p.promo_id}
-                      onChange={(e) => handleProgramChange(idx, "promo_id", e.target.value)}
-                      className="h-9 w-full min-w-0 rounded-lg border border-neutral-200 bg-white px-3 text-xs text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
-                    >
-                      <option value="">Pilih program promo</option>
-                      {promoOptions.map((promo) => (
-                        <option key={promo.id} value={promo.id}>
-                          {promo.kode_promo} - {promo.nama_promo}
-                          {typeof promo.budget_remaining === "number"
-                            ? ` (Sisa ${formatRupiah(promo.budget_remaining)})`
-                            : ""}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(val) => handleProgramChange(idx, "promo_id", val)}
+                      placeholder="Pilih program promo"
+                      searchPlaceholder="Cari kode atau nama promo..."
+                      options={promoOptions.map((promo) => ({
+                        value: promo.id,
+                        label: `${promo.kode_promo} - ${promo.nama_promo}`,
+                        sublabel:
+                          typeof promo.budget_remaining === "number"
+                            ? `Sisa ${formatRupiah(promo.budget_remaining)}`
+                            : "Budget belum diset",
+                        keywords: `${promo.kode_promo} ${promo.nama_promo}`,
+                      }))}
+                    />
                     {p.promo_id && (
                       <div className="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400">
                         {typeof selectedPromo?.budget_remaining === "number" ? (
@@ -505,6 +587,78 @@ export function RealisasiCreateModal({
           </div>
         </div>
 
+        {/* Optional Approved Entri Promo Lines */}
+        {!initial && (
+          <div className="space-y-2 rounded-xl border border-neutral-200/80 bg-neutral-50/40 p-3 dark:border-neutral-800 dark:bg-neutral-800/30">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                Tautkan Kwitansi Entri Promo Disetujui (Opsional)
+              </label>
+              <span className="text-[11px] text-neutral-500">
+                Pilih jika ingin mengurangi outstanding kwitansi tertentu secara parsial/penuh
+              </span>
+            </div>
+            <SearchableSelect
+              value={pickedEntriId}
+              onChange={(val) => handleAddLinkedEntri(val)}
+              placeholder="Tambah kwitansi entri promo disetujui..."
+              searchPlaceholder="Cari kode promo, outlet, atau no dokumen..."
+              options={(assignableEntri?.data ?? [])
+                .filter((e) => !linkedEntries.some((l) => l.promo_entri_id === e.id))
+                .map((e) => ({
+                  value: e.id,
+                  label: `${e.kode_promo} · ${e.no_dokumen || "Tanpa No. Dokumen"}`,
+                  sublabel: `${e.outlet_name || "-"} · Sisa ${formatRupiah(e.outstanding_amount ?? e.nominal)}`,
+                  keywords: `${e.kode_promo} ${e.nama_promo} ${e.outlet_name ?? ""} ${e.no_dokumen ?? ""}`,
+                }))}
+            />
+            {linkedEntries.length > 0 && (
+              <div className="space-y-2 pt-1">
+                {linkedEntries.map((item, idx) => (
+                  <div
+                    key={item.promo_entri_id}
+                    className="grid grid-cols-[minmax(0,1fr)_140px_36px] items-center gap-2 rounded-lg border border-neutral-200 bg-white p-2 dark:border-neutral-700 dark:bg-neutral-900"
+                  >
+                    <div className="min-w-0 text-xs">
+                      <div className="truncate font-medium text-neutral-800 dark:text-neutral-200">
+                        {item.kode_promo} · {item.no_dokumen || "-"}
+                      </div>
+                      <div className="truncate text-[11px] text-neutral-500">
+                        {item.outlet_name || "-"} · Maks sisa {formatRupiah(item.remaining)}
+                      </div>
+                    </div>
+                    <Input
+                      type="number"
+                      min="0"
+                      max={item.remaining}
+                      step="any"
+                      value={item.nominal}
+                      onChange={(e) => {
+                        const val = Number(e.target.value) || 0;
+                        setLinkedEntries((prev) =>
+                          prev.map((row, i) => (i === idx ? { ...row, nominal: val } : row))
+                        );
+                      }}
+                      className="h-8 text-xs font-mono"
+                    />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        setLinkedEntries((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                      className="h-8 w-8 p-0 text-neutral-400 hover:text-danger-600"
+                    >
+                      <Trash2 className="size-4" />
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Total Bruto & Tax Summary */}
         <div className="space-y-3 rounded-xl border border-neutral-200 bg-neutral-50/70 p-4 dark:border-neutral-800 dark:bg-neutral-800/40">
           <div className="flex items-center justify-between text-xs">
@@ -533,16 +687,17 @@ export function RealisasiCreateModal({
             </div>
             <div>
               <label className="text-[11px] font-medium text-neutral-500">
-                Tarif PPh (%)
+                Nominal PPh (Rp) *
               </label>
               <Input
                 type="number"
                 min="0"
-                max="100"
-                step="0.1"
-                value={pphRate}
-                onChange={(e) => setPphRate(Number(e.target.value))}
-                className="mt-1 h-8 text-xs"
+                step="any"
+                placeholder="0 (isi 0 jika tidak ada)"
+                value={pphAmountInput}
+                onChange={(e) => setPphAmountInput(e.target.value)}
+                required
+                className="mt-1 h-8 text-xs font-mono"
               />
             </div>
           </div>
@@ -561,7 +716,7 @@ export function RealisasiCreateModal({
               </div>
             </div>
             <div className="rounded-lg bg-white p-2 shadow-xs dark:bg-neutral-900">
-              <div className="text-[10px] text-neutral-500">PPh ({pphRate}%)</div>
+              <div className="text-[10px] text-neutral-500">PPh (Manual)</div>
               <div className="truncate font-mono text-xs font-semibold text-neutral-800 dark:text-neutral-200">
                 {formatRupiah(taxes.pphAmount)}
               </div>

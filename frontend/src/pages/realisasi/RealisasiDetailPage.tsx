@@ -496,7 +496,7 @@ export default function RealisasiDetailPage() {
         </div>
         <div>
           <div className="text-[11px] font-medium text-neutral-500">
-            PPh ({realisasi.pph_rate ?? 2}%)
+            PPh (Manual)
           </div>
           <div className="mt-1 font-mono text-base font-semibold text-neutral-800 dark:text-neutral-200">
             {realisasi.pph_amount !== null && realisasi.pph_amount !== undefined

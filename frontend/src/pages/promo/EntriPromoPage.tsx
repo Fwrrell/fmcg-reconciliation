@@ -201,7 +201,55 @@ export default function EntriPromoPage() {
             {formatRupiah(r.nominal)}
           </span>
         ),
-        width: "130px",
+        width: "145px",
+      },
+      {
+        key: "terpakai",
+        header: "Terpakai",
+        align: "right",
+        multiline: true,
+        accessor: (r) => (r.realized_amount ?? 0) + (r.direct_claimed_amount ?? 0),
+        cell: (r) => {
+          const realized = r.realized_amount ?? 0;
+          const directClaim = r.direct_claimed_amount ?? 0;
+          const used = realized + directClaim;
+          return (
+            <div className="text-right tabular whitespace-nowrap">
+              <div className="text-xs font-medium text-neutral-800 dark:text-neutral-200">
+                {formatRupiah(used)}
+              </div>
+              {used > 0 && (
+                <div className="text-[10px] text-neutral-500">
+                  {realized > 0 ? `R:${formatRupiah(realized)}` : ""}
+                  {realized > 0 && directClaim > 0 ? " · " : ""}
+                  {directClaim > 0 ? `C:${formatRupiah(directClaim)}` : ""}
+                </div>
+              )}
+            </div>
+          );
+        },
+        width: "160px",
+      },
+      {
+        key: "outstanding_amount",
+        header: "Sisa (Outstanding)",
+        align: "right",
+        accessor: (r) => r.outstanding_amount ?? r.nominal,
+        cell: (r) => {
+          const rem = r.outstanding_amount ?? r.nominal;
+          return (
+            <span
+              className={`tabular whitespace-nowrap font-semibold ${
+                rem <= 0
+                  ? "text-neutral-400"
+                  : "text-emerald-700 dark:text-emerald-400"
+              }`}
+            >
+              {formatRupiah(rem)}
+            </span>
+          );
+        },
+        width: "155px",
       },
       {
         key: "status",
@@ -304,7 +352,7 @@ export default function EntriPromoPage() {
               selectable={false}
               searchable={false}
               pageSize={Infinity}
-              minWidth="1080px"
+              minWidth="1340px"
               onRowClick={(row) => navigate(`/promo/entri/${row.id}`, { state: { row } })}
               emptyState={
                 <div className="py-12 text-center">
