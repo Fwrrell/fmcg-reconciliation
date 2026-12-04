@@ -213,9 +213,10 @@ export default function ClaimListPage() {
         header: "Total Claim (D7)",
         accessor: (r) => r.total_claim,
         align: "right",
-        width: "160px",
+        multiline: true,
+        width: "190px",
         cell: (r) => (
-          <div className="text-right font-mono text-xs">
+          <div className="text-right font-mono text-xs whitespace-nowrap">
             <div className="font-bold text-primary-600 dark:text-primary-400">
               {formatRupiah(r.total_claim)}
             </div>
@@ -422,6 +423,7 @@ export default function ClaimListPage() {
               selectable={false}
               searchable={false}
               pageSize={Infinity}
+              minWidth="1380px"
               onRowClick={(r) => navigate(`/claim/${r.id}`)}
             />
           </div>

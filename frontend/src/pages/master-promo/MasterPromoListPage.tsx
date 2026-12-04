@@ -26,7 +26,7 @@ export default function MasterPromoListPage() {
   const divisionId = useAuthStore((state) => state.activeDivisionId) ?? "";
   const divisions = useAuthStore((state) => state.divisions);
   const role = roleFor(divisions, divisionId);
-  const canManage = can(role, "master.write") || can(role, "entri.write");
+  const canManage = can(role, "master.write");
 
   const [search, setSearch] = useState("");
   const [keyword, setKeyword] = useState("");
@@ -89,6 +89,12 @@ export default function MasterPromoListPage() {
               {PROMO_TYPE_LABEL[r.jenis_promo] ?? r.jenis_promo} ·{" "}
               {r.periode_month || (r.periode_type === "MONTH" ? "Bulanan" : "Rentang")}
             </p>
+            <p className="mt-0.5 text-[10px] text-ink-9">
+              Entri: {r.entri_count ?? 0}/
+              {r.allow_multi_entri ? (r.max_entri == null ? "∞" : r.max_entri) : 1}
+              {r.allow_multi_entri ? " (Multi-Entri)" : ""} ·{" "}
+              {r.is_budget_locked ? "Plafon Tetap" : "Akumulasi Entri"}
+            </p>
           </div>
         ),
         width: "2fr",
@@ -97,9 +103,10 @@ export default function MasterPromoListPage() {
         key: "budget_gross",
         header: "Budget (Gross)",
         align: "right",
+        multiline: true,
         accessor: (r) => r.budget_gross ?? 0,
         cell: (r) => (
-          <div className="text-right tabular-nums">
+          <div className="text-right tabular-nums whitespace-nowrap">
             <p className="font-medium text-ink-12">
               {r.budget_gross == null ? "Tanpa Batas" : formatRp(r.budget_gross)}
             </p>
@@ -108,37 +115,39 @@ export default function MasterPromoListPage() {
             )}
           </div>
         ),
-        width: "145px",
+        width: "160px",
       },
       {
         key: "realisasi_quota",
         header: "Terpakai / Sisa Realisasi",
         align: "right",
+        multiline: true,
         accessor: (r) => r.budget_remaining ?? r.budget_used ?? 0,
         cell: (r) => (
-          <div className="text-right tabular-nums">
+          <div className="text-right tabular-nums whitespace-nowrap">
             <p className="font-semibold text-ink-12">
               {r.budget_remaining == null ? "–" : formatRp(r.budget_remaining)}
             </p>
             <p className="text-[11px] text-ink-9">Terpakai {formatRp(r.budget_used ?? 0)}</p>
           </div>
         ),
-        width: "165px",
+        width: "180px",
       },
       {
         key: "claim_quota",
         header: "Terklaim / Sisa Claim",
         align: "right",
+        multiline: true,
         accessor: (r) => r.claim_remaining ?? r.claim_used ?? 0,
         cell: (r) => (
-          <div className="text-right tabular-nums">
+          <div className="text-right tabular-nums whitespace-nowrap">
             <p className="font-semibold text-ink-12">
               {r.claim_remaining == null ? "–" : formatRp(r.claim_remaining)}
             </p>
             <p className="text-[11px] text-ink-9">Terklaim {formatRp(r.claim_used ?? 0)}</p>
           </div>
         ),
-        width: "160px",
+        width: "175px",
       },
       {
         key: "status",
@@ -288,6 +297,7 @@ export default function MasterPromoListPage() {
             selectable={false}
             searchable={false}
             pageSize={Infinity}
+            minWidth="1360px"
           />
         </div>
       )}

@@ -3,6 +3,7 @@ export * from "./form";
 export * from "./login";
 export * from "./animated-tabs";
 export * from "./animated-file-upload";
+export * from "./searchable-select";
 
 // Re-export EasyUI components
 export * from "../easyui/badge";

@@ -216,9 +216,10 @@ export default function RealisasiListPage() {
         header: "Total Realisasi",
         accessor: (r) => r.total_bruto,
         align: "right",
-        width: "155px",
+        multiline: true,
+        width: "200px",
         cell: (r) => (
-          <div className="text-right font-mono text-xs">
+          <div className="text-right font-mono text-xs whitespace-nowrap">
             <div className="font-bold text-neutral-900 dark:text-neutral-100">
               {formatRupiah(r.total_bruto)}
             </div>
@@ -451,6 +452,7 @@ export default function RealisasiListPage() {
               selectable={false}
               searchable={false}
               pageSize={Infinity}
+              minWidth="1560px"
               onRowClick={(r) => navigate(`/realisasi/${r.id}`)}
             />
           </div>

@@ -327,6 +327,7 @@ export default function CnListPage() {
               selectable={false}
               searchable={false}
               pageSize={Infinity}
+              minWidth="1280px"
               onRowClick={(r) => navigate(`/cn/${r.id}`)}
             />
           </div>

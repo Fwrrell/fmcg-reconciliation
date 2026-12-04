@@ -762,7 +762,7 @@ export function DataTable<T extends { id: Id }>({
         {cards && header}
         <motion.div
           layoutScroll
-          className={cx(!cards && "overflow-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden")}
+          className={cx(!cards && "overflow-auto overscroll-contain")}
           style={!cards ? { maxHeight } : undefined}
           tabIndex={!cards ? 0 : undefined}
           aria-label={!cards ? `${ariaLabel} (scrollable)` : undefined}

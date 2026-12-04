@@ -28,6 +28,7 @@ import {
 } from "@/components/easyui/sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/form";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import {
   downloadAgingExcel,
   downloadBukuBesarExcel,
@@ -501,19 +502,23 @@ export default function RekapAgingPage() {
             />
           </div>
 
-          <select
-            aria-label="Filter Promo"
-            value={promoId}
-            onChange={(e) => updateFilter("promo_id", e.target.value)}
-            className="h-9 max-w-[210px] rounded-lg border border-neutral-200 bg-white px-3 text-xs text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
-          >
-            <option value="">Semua Promo</option>
-            {(promosQuery.data ?? []).map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.kode_promo} — {p.nama_promo}
-              </option>
-            ))}
-          </select>
+          <div className="w-60">
+            <SearchableSelect
+              aria-label="Filter Promo"
+              allowEmpty
+              emptyLabel="Semua Promo"
+              placeholder="Semua Promo"
+              searchPlaceholder="Cari kode / nama promo..."
+              value={promoId}
+              onChange={(val) => updateFilter("promo_id", val)}
+              options={(promosQuery.data ?? []).map((p) => ({
+                value: p.id,
+                label: p.kode_promo,
+                sublabel: p.nama_promo,
+                keywords: `${p.kode_promo} ${p.nama_promo}`,
+              }))}
+            />
+          </div>
 
           <select
             aria-label="Filter Status Aging"
@@ -558,6 +563,7 @@ export default function RekapAgingPage() {
             selectable={false}
             searchable={false}
             pageSize={Infinity}
+            minWidth="1280px"
           />
         </div>
       )}

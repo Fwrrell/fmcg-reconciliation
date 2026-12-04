@@ -350,6 +350,7 @@ export default function RekapProgramPage() {
             selectable={false}
             searchable={false}
             pageSize={Infinity}
+            minWidth="1360px"
           />
         </div>
       )}
