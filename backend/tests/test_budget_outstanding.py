@@ -15,6 +15,7 @@ from app.models.promo import Promo, PromoEntri
 from app.models.realisasi import Realisasi, RealisasiBaris, RealisasiProgram
 from app.models.user import AppUser, Division, UserDivision
 from app.services.aging_service import AgingService
+from app.services.allocation_service import AllocationService
 from app.services.auth_service import create_access_token
 from app.services.budget_service import get_budget_usage
 from app.services.claim_service import ClaimService
@@ -25,6 +26,7 @@ from app.services.password_service import hash_password
 from app.services.promo_service import PromoService
 from app.services.realisasi_service import RealisasiService
 from app.services.rekap_service import RekapService
+from app.utils.money import normalize_promo_code
 from app.utils.normalizer import normalize_cn_no
 
 
@@ -178,7 +180,7 @@ def budget_env():
         db.session.commit()
 
 
-def test_master_promo_dpp_sync_and_ocr_null_budget(budget_env):
+def test_master_promo_dpp_sync_and_auto_promo_accumulation(budget_env):
     div = budget_env["div"]
     maker = budget_env["maker"]
 
@@ -198,23 +200,189 @@ def test_master_promo_dpp_sync_and_ocr_null_budget(budget_env):
     )
     assert float(promo.budget_dpp) == 10000000.0
     assert float(promo.budget_gross) == 11100000.0
+    assert promo.is_budget_locked is True
 
-    # OCR auto-created promo must leave budget_gross and budget_dpp NULL
+    # OCR auto-created promo defaults budget_gross from first entry (unlocked, max 1 entri)
     ocr_entri = PromoService.create_entri_from_draft(
         {
-            "kode_promo": "OCR-NOBUDGET-01",
+            "kode_promo": "OCR-AUTO-01",
             "nama_promo": "Auto Created From Scan",
             "jenis_promo": "OFF_INVOICE",
             "periode_month": "2026-09",
             "nominal": 5000000,
+            "pph_amount": 0,
         },
         div.id,
         maker.id,
     )
     ocr_promo = db.session.get(Promo, ocr_entri.promo_id)
-    assert ocr_promo.budget_gross is None
-    assert ocr_promo.budget_dpp is None
+    assert float(ocr_promo.budget_gross) == 5000000.0
+    assert ocr_promo.is_budget_locked is False
+    assert ocr_promo.allow_multi_entri is False
+    assert ocr_promo.max_entri == 1
     assert ocr_promo.is_hidden is False
+
+
+def test_auto_promo_multi_entri_dropdown_limit_and_admin_controls(budget_env):
+    app = budget_env["app"]
+    div = budget_env["div"]
+    maker = budget_env["maker"]
+    checker = budget_env["checker"]
+    client = app.test_client()
+    maker_tok = create_access_token(maker, div.id)
+    checker_tok = create_access_token(checker, div.id)
+    maker_hdr = {"Authorization": f"Bearer {maker_tok}", "X-Division-Id": str(div.id)}
+    checker_hdr = {"Authorization": f"Bearer {checker_tok}", "X-Division-Id": str(div.id)}
+
+    # 1. First manual entry without Master Promo auto-creates Master Promo (1 entri cap, unlocked budget = 5M)
+    r1 = client.post(
+        "/api/promo/entri/manual",
+        headers=maker_hdr,
+        json={
+            "division_id": str(div.id),
+            "kode_promo": "CASH-STAGE-01",
+            "nama_promo": "Cash Pembayaran Bertahap",
+            "jenis_promo": "CASH",
+            "periode_type": "MONTH",
+            "periode_month": "2026-10",
+            "nominal": 5000000,
+            "submit_now": True,
+        },
+    )
+    assert r1.status_code == 201
+    promo_id = r1.get_json()["data"]["promo_id"]
+
+    # Must NOT appear in Entri autocomplete dropdown while allow_multi_entri is False
+    entri_dropdown = client.get(
+        f"/api/promo/master?division_id={div.id}&for_assign=true&assign_context=entri",
+        headers=maker_hdr,
+    ).get_json()["data"]
+    assert all(row["id"] != promo_id for row in entri_dropdown)
+
+    # check-code shows exists=True, can_add_entri=False
+    chk1 = client.get(
+        f"/api/promo/master/check-code?division_id={div.id}&kode_promo=CASH-STAGE-01",
+        headers=maker_hdr,
+    ).get_json()["data"]
+    assert chk1["exists"] is True
+    assert chk1["can_add_entri"] is False
+    assert chk1["promo"]["budget_gross"] == 5000000.0
+
+    # 2nd entry is rejected with ENTRI_LIMIT_REACHED
+    r2_blocked = client.post(
+        "/api/promo/entri/manual",
+        headers=maker_hdr,
+        json={
+            "division_id": str(div.id),
+            "kode_promo": "CASH-STAGE-01",
+            "nama_promo": "Cash Pembayaran Bertahap",
+            "jenis_promo": "CASH",
+            "nominal": 3000000,
+        },
+    )
+    assert r2_blocked.status_code == 422
+    assert r2_blocked.get_json()["error"]["code"] == "ENTRI_LIMIT_REACHED"
+
+    # Staff (maker) cannot modify Master Promo settings
+    staff_patch = client.patch(
+        f"/api/promo/master/{promo_id}",
+        headers=maker_hdr,
+        json={"allow_multi_entri": True, "max_entri": 2},
+    )
+    assert staff_patch.status_code == 403
+
+    # Admin (checker) enables multi-entri (max 2) keeping budget unlocked -> auto-accumulates!
+    admin_patch = client.patch(
+        f"/api/promo/master/{promo_id}",
+        headers=checker_hdr,
+        json={"allow_multi_entri": True, "max_entri": 2, "is_budget_locked": False},
+    )
+    assert admin_patch.status_code == 200
+    assert admin_patch.get_json()["data"]["allow_multi_entri"] is True
+    assert admin_patch.get_json()["data"]["max_entri"] == 2
+
+    # Now it appears in Entri autocomplete dropdown & check-code allows entry #2
+    entri_dropdown2 = client.get(
+        f"/api/promo/master?division_id={div.id}&for_assign=true&assign_context=entri",
+        headers=maker_hdr,
+    ).get_json()["data"]
+    assert any(row["id"] == promo_id for row in entri_dropdown2)
+
+    chk2 = client.get(
+        f"/api/promo/master/check-code?division_id={div.id}&kode_promo=CASH-STAGE-01",
+        headers=maker_hdr,
+    ).get_json()["data"]
+    assert chk2["exists"] is True
+    assert chk2["can_add_entri"] is True
+
+    # 2nd confirmed entry (3M) succeeds and budget_gross auto-accumulates to 8M
+    r2_ok = client.post(
+        "/api/promo/entri/manual",
+        headers=maker_hdr,
+        json={
+            "division_id": str(div.id),
+            "kode_promo": "CASH-STAGE-01",
+            "nama_promo": "Cash Pembayaran Bertahap",
+            "jenis_promo": "CASH",
+            "nominal": 3000000,
+            "submit_now": True,
+            "confirm_existing_promo": True,
+        },
+    )
+    assert r2_ok.status_code == 201
+    db.session.expire_all()
+    assert float(db.session.get(Promo, uuid.UUID(promo_id)).budget_gross) == 8000000.0
+
+    # Once 2/2 slots used, 3rd entry hits ENTRI_LIMIT_REACHED & vanishes from dropdown
+    r3_blocked = client.post(
+        "/api/promo/entri/manual",
+        headers=maker_hdr,
+        json={
+            "division_id": str(div.id),
+            "kode_promo": "CASH-STAGE-01",
+            "nama_promo": "Cash Pembayaran Bertahap",
+            "jenis_promo": "CASH",
+            "nominal": 2000000,
+        },
+    )
+    assert r3_blocked.status_code == 422
+    assert r3_blocked.get_json()["error"]["code"] == "ENTRI_LIMIT_REACHED"
+
+    # Admin raises max_entri to 3 and locks budget at 10M -> 3M fails BUDGET_EXCEEDED, 2M passes
+    assert client.patch(
+        f"/api/promo/master/{promo_id}",
+        headers=checker_hdr,
+        json={"allow_multi_entri": True, "max_entri": 3, "budget_gross": 10000000},
+    ).status_code == 200
+
+    r3_over = client.post(
+        "/api/promo/entri/manual",
+        headers=maker_hdr,
+        json={
+            "division_id": str(div.id),
+            "kode_promo": "CASH-STAGE-01",
+            "nama_promo": "Cash Pembayaran Bertahap",
+            "jenis_promo": "CASH",
+            "nominal": 3000000,
+            "confirm_existing_promo": True,
+        },
+    )
+    assert r3_over.status_code == 422
+    assert r3_over.get_json()["error"]["code"] == "BUDGET_EXCEEDED"
+
+    r3_ok = client.post(
+        "/api/promo/entri/manual",
+        headers=maker_hdr,
+        json={
+            "division_id": str(div.id),
+            "kode_promo": "CASH-STAGE-01",
+            "nama_promo": "Cash Pembayaran Bertahap",
+            "jenis_promo": "CASH",
+            "nominal": 2000000,
+            "confirm_existing_promo": True,
+        },
+    )
+    assert r3_ok.status_code == 201
 
 
 def test_entri_realisasi_claim_separate_quotas_hidden_and_detail(budget_env):
@@ -237,6 +405,8 @@ def test_entri_realisasi_claim_separate_quotas_hidden_and_detail(budget_env):
             "periode_type": "MONTH",
             "periode_month": "2026-09",
             "budget_gross": 10000000,
+            "allow_multi_entri": True,
+            "max_entri": None,
             "status": "APPROVED",
         },
         maker.id,
@@ -581,3 +751,299 @@ def test_br4_block_and_admin_override(budget_env):
     UserDivision.query.filter(UserDivision.user_id == approver.id).delete()
     AppUser.query.filter(AppUser.id == approver.id).delete()
     db.session.commit()
+
+
+def test_entri_partial_realisasi_and_direct_claim_outstanding(budget_env):
+    app = budget_env["app"]
+    div = budget_env["div"]
+    maker = budget_env["maker"]
+    checker = budget_env["checker"]
+
+    kode_promo = f"ENT-OUT-{budget_env['suffix']}"
+    promo = Promo(
+        division_id=div.id,
+        kode_promo=kode_promo,
+        kode_promo_norm=normalize_promo_code(kode_promo),
+        nama_promo="Entri Outstanding Demo",
+        jenis_promo="OFF_INVOICE",
+        periode_type="MONTH",
+        periode_month="2026-07",
+        budget_gross=Decimal("2000000.00"),
+        status="APPROVED",
+        created_by=maker.id,
+    )
+    db.session.add(promo)
+    db.session.flush()
+
+    entri = PromoEntri(
+        promo_id=promo.id,
+        division_id=div.id,
+        outlet_name="Toko Sinar",
+        no_dokumen=f"KWT-PARTIAL-{budget_env['suffix']}",
+        periode_month="2026-07",
+        nominal=Decimal("1000000.00"),
+        is_ppn_included=True,
+        kriteria="UMUM",
+        source="MANUAL",
+        status="APPROVED",
+        pph_amount=Decimal("0.00"),
+        created_by=maker.id,
+    )
+    db.session.add(entri)
+    db.session.commit()
+
+    client = app.test_client()
+    tok = create_access_token(maker, div.id)
+    headers = {"Authorization": f"Bearer {tok}", "X-Division-Id": str(div.id)}
+
+    list_resp = client.get("/api/promo/entri?for_assign=true", headers=headers)
+    assert list_resp.status_code == 200
+    rows = [r for r in list_resp.get_json()["data"] if r["id"] == str(entri.id)]
+    assert len(rows) == 1
+    assert rows[0]["outstanding_amount"] == 1000000.0
+    assert rows[0]["realized_amount"] == 0.0
+
+    # Partial Realisasi #1 takes 400,000 of 1,000,000
+    gen1 = RealisasiService.generate_from_kwitansi(
+        div.id,
+        "2026-07",
+        maker.id,
+        dry_run=False,
+        selected_entries=[{"entri_id": str(entri.id), "nominal": 400000}],
+    )
+    assert gen1["created_count"] == 1
+
+    db.session.refresh(entri)
+    assert entri.is_hidden is False
+
+    det1 = client.get(f"/api/promo/entri/{entri.id}", headers=headers).get_json()["data"]
+    assert det1["realized_amount"] == 400000.0
+    assert det1["outstanding_amount"] == 600000.0
+    assert len(det1["realisasi_links"]) == 1
+
+    # Direct Claim without waiting for Realisasi takes 350,000
+    claim_res = ClaimService.create_claim(
+        div.id,
+        maker.id,
+        {
+            "no_claim": f"CLM-DIR-{budget_env['suffix']}",
+            "tgl_claim": "2026-07-15",
+            "periode_claim": "2026-07",
+            "dpp": 350000,
+            "ppn": 0,
+            "pph_amount": 0,
+            "programs": [{"promo_id": str(promo.id), "nominal": 350000}],
+        },
+    )
+    claim_id = uuid.UUID(claim_res["id"])
+    AllocationService.allocate_claim(
+        claim_id=claim_id,
+        realisasi_baris_id=None,
+        promo_entri_id=entri.id,
+        nominal=Decimal("350000.00"),
+        user_id=maker.id,
+    )
+
+    det2 = client.get(f"/api/promo/entri/{entri.id}", headers=headers).get_json()["data"]
+    assert det2["direct_claimed_amount"] == 350000.0
+    assert det2["claimed_amount"] == 350000.0
+    assert det2["outstanding_amount"] == 250000.0
+    assert len(det2["claim_links"]) == 1
+    assert det2["claim_links"][0]["source"] == "DIRECT"
+
+    # Overflow direct claim must fail with 422 ENTRI_ALOKASI_OVER
+    claim2 = ClaimService.create_claim(
+        div.id,
+        maker.id,
+        {
+            "no_claim": f"CLM-OVR-{budget_env['suffix']}",
+            "tgl_claim": "2026-07-16",
+            "periode_claim": "2026-07",
+            "dpp": 300000,
+            "ppn": 0,
+            "pph_amount": 0,
+            "programs": [{"promo_id": str(promo.id), "nominal": 300000}],
+        },
+    )
+    with pytest.raises(ValueError, match="ENTRI_ALOKASI_OVER"):
+        AllocationService.allocate_claim(
+            claim_id=uuid.UUID(claim2["id"]),
+            realisasi_baris_id=None,
+            promo_entri_id=entri.id,
+            nominal=Decimal("300000.00"),
+            user_id=maker.id,
+        )
+
+    # Second Realisasi consumes remaining 250,000 -> Entri becomes HIDDEN
+    gen2 = RealisasiService.generate_from_kwitansi(
+        div.id,
+        "2026-07",
+        maker.id,
+        dry_run=False,
+        selected_entries=[{"entri_id": str(entri.id), "nominal": 250000}],
+    )
+    r2_id = uuid.UUID(gen2["created_ids"][0])
+    db.session.refresh(entri)
+    assert entri.is_hidden is True
+
+    assign_after = client.get("/api/promo/entri?for_assign=true", headers=headers).get_json()["data"]
+    assert all(r["id"] != str(entri.id) for r in assign_after)
+
+    hidden_list = client.get("/api/promo/entri?status=HIDDEN", headers=headers).get_json()["data"]
+    assert any(r["id"] == str(entri.id) for r in hidden_list)
+
+    # Voiding Realisasi #2 restores 250,000 outstanding and un-hides Entri
+    RealisasiService.submit_realisasi(r2_id, maker.id)
+    RealisasiService.void_realisasi(r2_id, checker.id, "Revisi pembagian dana")
+    db.session.refresh(entri)
+    assert entri.is_hidden is False
+
+    det3 = client.get(f"/api/promo/entri/{entri.id}", headers=headers).get_json()["data"]
+    assert det3["outstanding_amount"] == 250000.0
+
+
+def test_generate_kwitansi_elimination_and_accumulation(budget_env):
+    div = budget_env["div"]
+    maker = budget_env["maker"]
+
+    kode_promo = f"GEN-ELIM-{budget_env['suffix']}"
+    promo = Promo(
+        division_id=div.id,
+        kode_promo=kode_promo,
+        kode_promo_norm=normalize_promo_code(kode_promo),
+        nama_promo="Generate Elim Promo",
+        jenis_promo="OFF_INVOICE",
+        periode_type="MONTH",
+        periode_month="2026-08",
+        budget_gross=Decimal("1000000.00"),
+        status="APPROVED",
+        created_by=maker.id,
+    )
+    db.session.add(promo)
+    db.session.flush()
+
+    e1 = PromoEntri(
+        promo_id=promo.id,
+        division_id=div.id,
+        outlet_name="Outlet A",
+        no_dokumen=f"KWT-E1-{budget_env['suffix']}",
+        periode_month="2026-08",
+        nominal=Decimal("500000.00"),
+        is_ppn_included=True,
+        kriteria="UMUM",
+        source="MANUAL",
+        status="APPROVED",
+        pph_amount=Decimal("10000.00"),
+        created_by=maker.id,
+    )
+    e2 = PromoEntri(
+        promo_id=promo.id,
+        division_id=div.id,
+        outlet_name="Outlet B",
+        no_dokumen=f"KWT-E2-{budget_env['suffix']}",
+        periode_month="2026-08",
+        nominal=Decimal("300000.00"),
+        is_ppn_included=True,
+        kriteria="UMUM",
+        source="MANUAL",
+        status="APPROVED",
+        pph_amount=Decimal("0.00"),
+        created_by=maker.id,
+    )
+    db.session.add_all([e1, e2])
+    db.session.commit()
+
+    preview = RealisasiService.generate_from_kwitansi(div.id, "2026-08", maker.id, dry_run=True)
+    entry_ids = {item["entri_id"] for item in preview["entries"]}
+    assert str(e1.id) in entry_ids
+    assert str(e2.id) in entry_ids
+
+    # Eliminate E2 by selecting only E1
+    res = RealisasiService.generate_from_kwitansi(
+        div.id,
+        "2026-08",
+        maker.id,
+        dry_run=False,
+        selected_entries=[{"entri_id": str(e1.id), "nominal": 500000}],
+    )
+    assert res["created_count"] == 1
+    real = db.session.get(Realisasi, uuid.UUID(res["created_ids"][0]))
+    assert float(real.total_bruto) == 500000.0
+    assert float(real.pph_amount) == 10000.0
+
+    db.session.refresh(e1)
+    db.session.refresh(e2)
+    assert e1.is_hidden is True
+    assert e2.is_hidden is False
+
+
+def test_manual_pph_required_accepts_zero_and_rejects_empty(budget_env):
+    app = budget_env["app"]
+    div = budget_env["div"]
+    maker = budget_env["maker"]
+
+    kode_promo = f"PPH-MAN-{budget_env['suffix']}"
+    promo = Promo(
+        division_id=div.id,
+        kode_promo=kode_promo,
+        kode_promo_norm=normalize_promo_code(kode_promo),
+        nama_promo="Manual PPh Promo",
+        jenis_promo="OFF_INVOICE",
+        periode_type="MONTH",
+        periode_month="2026-09",
+        budget_gross=Decimal("1000000.00"),
+        status="APPROVED",
+        created_by=maker.id,
+    )
+    db.session.add(promo)
+    db.session.commit()
+
+    client = app.test_client()
+    tok = create_access_token(maker, div.id)
+    headers = {"Authorization": f"Bearer {tok}", "X-Division-Id": str(div.id)}
+
+    # Submit with empty pph_amount fails 422
+    bad_empty = client.post(
+        "/api/promo/entri/manual",
+        headers=headers,
+        json={
+            "division_id": str(div.id),
+            "promo_id": str(promo.id),
+            "nominal": 200000,
+            "pph_amount": "",
+            "submit_now": True,
+        },
+    )
+    assert bad_empty.status_code == 422
+
+    # Submit with negative pph_amount fails 422
+    bad_neg = client.post(
+        "/api/promo/entri/manual",
+        headers=headers,
+        json={
+            "division_id": str(div.id),
+            "promo_id": str(promo.id),
+            "nominal": 200000,
+            "pph_amount": -500,
+            "submit_now": True,
+        },
+    )
+    assert bad_neg.status_code == 422
+
+    # Submit with 0 PPh succeeds and pph_rate stays None
+    ok_zero = client.post(
+        "/api/promo/entri/manual",
+        headers=headers,
+        json={
+            "division_id": str(div.id),
+            "promo_id": str(promo.id),
+            "nominal": 200000,
+            "pph_amount": 0,
+            "submit_now": True,
+        },
+    )
+    assert ok_zero.status_code == 201
+    entri_id = uuid.UUID(ok_zero.get_json()["data"]["entri_id"])
+    saved = db.session.get(PromoEntri, entri_id)
+    assert float(saved.pph_amount) == 0.0
+    assert saved.pph_rate is None
