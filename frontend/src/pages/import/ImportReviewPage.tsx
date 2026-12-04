@@ -747,6 +747,25 @@ export default function ImportReviewPage() {
             )}
           </div>
 
+          {batch.existing_promo_warning && !isBr4 && (
+            <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200 space-y-1">
+              <div className="font-semibold">Peringatan: Kode Promo Sudah Ada di Master Promo</div>
+              <p>
+                Kode <strong>{batch.existing_promo_warning.kode_promo}</strong> ({batch.existing_promo_warning.nama_promo}) sudah terdaftar dengan{" "}
+                <strong>{batch.existing_promo_warning.entri_count}</strong> entri aktif.
+              </p>
+              {!batch.existing_promo_warning.allow_multi_entri ? (
+                <p className="text-[11px] font-medium text-red-700 dark:text-red-300">
+                  Program ini saat ini tidak mengizinkan Multi-Entri. Hubungi Admin untuk mengaktifkannya di halaman Master Promo jika memang pembayaran bertahap.
+                </p>
+              ) : (
+                <p className="text-[11px]">
+                  Tekan Ya, Posting Sekarang hanya jika baris impor ini memang ditujukan ke program tersebut.
+                </p>
+              )}
+            </div>
+          )}
+
           {br4ShortageMsg && isBr4 && (
             <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
               <div className="font-semibold">Saldo CN Tidak Cukup (BR4)</div>

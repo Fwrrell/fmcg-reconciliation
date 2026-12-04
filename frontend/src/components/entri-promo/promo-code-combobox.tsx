@@ -185,14 +185,15 @@ export function PromoCodeCombobox({
                         {promo.kode_promo}
                       </p>
                       <span className="shrink-0 text-[10px] font-medium tabular-nums text-ink-10">
-                        {promo.budget_remaining == null
-                          ? "Tanpa batas budget"
-                          : `Sisa Rp ${promo.budget_remaining.toLocaleString("id-ID")}`}
+                        {promo.is_budget_locked && promo.budget_remaining != null
+                          ? `Sisa Rp ${promo.budget_remaining.toLocaleString("id-ID")}`
+                          : "Akumulasi Entri"}
                       </span>
                     </div>
                     <p className="truncate text-[11px] text-ink-11">
-                      {promo.nama_promo} · {promo.jenis_promo.replaceAll("_", " ")}
-                      {(promo.entri_count ?? 0) > 0 ? ` · ${promo.entri_count} entri aktif` : ""}
+                      {promo.nama_promo} · {promo.jenis_promo.replaceAll("_", " ")} · Entri{" "}
+                      {promo.entri_count ?? 0}/
+                      {promo.max_entri == null ? "∞" : promo.max_entri}
                     </p>
                   </div>
                 </button>
@@ -200,13 +201,13 @@ export function PromoCodeCombobox({
 
             {!loading && filtered.length === 0 && (
               <p className="px-3 py-4 text-center text-xs text-ink-10">
-                Belum ada kode yang cocok. Kode baru akan dibuat saat disimpan.
+                Belum ada program Multi-Entri yang cocok. Ketik kode promo langsung untuk membuat program baru.
               </p>
             )}
           </div>
 
           <div className="flex items-center justify-between border-t border-line px-3 py-2 text-[10px] text-ink-10">
-            <span>Master Promo divisi ini</span>
+            <span>Hanya program Multi-Entri aktif</span>
             <span>↑↓ pilih · Enter gunakan</span>
           </div>
         </div>

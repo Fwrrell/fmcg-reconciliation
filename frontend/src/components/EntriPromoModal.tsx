@@ -6,6 +6,7 @@ import { ScanSinglePanel } from "./entri-promo/scan-single-panel";
 import { ScanBulkPanel } from "./entri-promo/scan-bulk-panel";
 import { ExcelImportPanel } from "./entri-promo/excel-import-panel";
 import { ManualEntryPanel } from "./entri-promo/manual-entry-panel";
+import { ExistingPromoConfirmModal } from "./entri-promo/ExistingPromoConfirmModal";
 import { useAuthStore } from "@/store/useAuthStore";
 import { usePromoStore } from "@/store/usePromoStore";
 import {
@@ -18,6 +19,7 @@ import {
 } from "@/lib/promo";
 import {
   cancelIntakeJob,
+  checkPromoCodesBeforeSubmit,
   fetchDocumentPreview,
   getApiErrorMessage,
   getIntakeJob,
@@ -31,6 +33,7 @@ import type { UploadFileItem } from "./ui/animated-file-upload";
 import type {
   IntakeJob,
   IntakeJobItem,
+  MasterPromo,
   Notice,
   PromoDraft,
   PromoFormField,
@@ -68,6 +71,8 @@ export default function EntriPromoModal() {
   const [submitting, setSubmitting] = useState(false);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [uploaderKey, setUploaderKey] = useState(0);
+  const [confirmPromos, setConfirmPromos] = useState<MasterPromo[]>([]);
+  const [pendingSubmitAction, setPendingSubmitAction] = useState<"single" | "bulk" | null>(null);
 
   const filesRef = useRef<File[]>([]);
   const methodRef = useRef<"scan" | "bulk">("scan");
@@ -355,26 +360,12 @@ export default function EntriPromoModal() {
     }, 600);
   };
 
-  const submitSingle = async () => {
+  const executeSubmitSingle = async () => {
     const draft = drafts.find((item) => item.method === "scan") ?? null;
-    if (!draft) return;
+    if (!draft || !jobId) return;
 
-    if (!jobId) {
-      setNotice({
-        tone: "warning",
-        message: "Sesi upload tidak ditemukan. Unggah ulang dokumen.",
-      });
-      return;
-    }
-
-    if (!isDraftReady(draft)) {
-      setNotice({
-        tone: "warning",
-        message: "Lengkapi field wajib dan periksa nilai yang ditandai.",
-      });
-      return;
-    }
-
+    setConfirmPromos([]);
+    setPendingSubmitAction(null);
     setSubmitting(true);
     try {
       await patchIntakeItem(draft.itemId, draftFieldsPatch(draft));
@@ -406,12 +397,54 @@ export default function EntriPromoModal() {
     }
   };
 
-  const submitAll = async () => {
+  const submitSingle = async () => {
+    const draft = drafts.find((item) => item.method === "scan") ?? null;
+    if (!draft) return;
+
+    if (!jobId) {
+      setNotice({
+        tone: "warning",
+        message: "Sesi upload tidak ditemukan. Unggah ulang dokumen.",
+      });
+      return;
+    }
+
+    if (!isDraftReady(draft)) {
+      setNotice({
+        tone: "warning",
+        message: "Lengkapi field wajib dan periksa nilai yang ditandai.",
+      });
+      return;
+    }
+
+    if (divisionId && draft.promoCode.trim()) {
+      try {
+        const summary = await checkPromoCodesBeforeSubmit(divisionId, [draft.promoCode.trim()]);
+        if (summary.blockedReasons.length > 0) {
+          setNotice({ tone: "warning", message: summary.blockedReasons[0] });
+          return;
+        }
+        if (summary.existingPromos.length > 0) {
+          setPendingSubmitAction("single");
+          setConfirmPromos(summary.existingPromos);
+          return;
+        }
+      } catch {
+        // Fallback to server-side validation
+      }
+    }
+
+    await executeSubmitSingle();
+  };
+
+  const executeSubmitAll = async () => {
     if (!jobId) return;
 
     const ready = drafts.filter(isDraftReady);
     if (ready.length === 0) return;
 
+    setConfirmPromos([]);
+    setPendingSubmitAction(null);
     setSubmitting(true);
     try {
       for (const draft of ready) {
@@ -440,6 +473,35 @@ export default function EntriPromoModal() {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const submitAll = async () => {
+    if (!jobId) return;
+
+    const ready = drafts.filter(isDraftReady);
+    if (ready.length === 0) return;
+
+    if (divisionId) {
+      try {
+        const summary = await checkPromoCodesBeforeSubmit(
+          divisionId,
+          ready.map((d) => d.promoCode),
+        );
+        if (summary.blockedReasons.length > 0) {
+          setNotice({ tone: "warning", message: summary.blockedReasons[0] });
+          return;
+        }
+        if (summary.existingPromos.length > 0) {
+          setPendingSubmitAction("bulk");
+          setConfirmPromos(summary.existingPromos);
+          return;
+        }
+      } catch {
+        // Fallback to server-side validation
+      }
+    }
+
+    await executeSubmitAll();
   };
 
   const runPending = async () => {
@@ -490,6 +552,8 @@ export default function EntriPromoModal() {
     setDrafts([]);
     setSelectedId(null);
     setNotice(null);
+    setConfirmPromos([]);
+    setPendingSubmitAction(null);
     setActiveTab("scan");
     setUploaderKey((key) => key + 1);
   };
@@ -599,23 +663,42 @@ export default function EntriPromoModal() {
   ];
 
   return (
-    <SettleModal
-      open={isOpen}
-      onClose={handleClose}
-      title="Entri Promo"
-      description="Catat klaim promosi lewat scan PDF, tambah banyak, input Excel, atau input manual."
-      size="xl"
-      closeOnBackdrop={false}
-    >
-      <AnimatedTabs
-        tabs={tabs}
-        activeTab={activeTab}
-        onChange={(tabId) => {
-          setActiveTab(tabId as PromoMethod);
-          setNotice(null);
+    <>
+      <SettleModal
+        open={isOpen}
+        onClose={handleClose}
+        title="Entri Promo"
+        description="Catat klaim promosi lewat scan PDF, tambah banyak, input Excel, atau input manual."
+        size="xl"
+        closeOnBackdrop={false}
+      >
+        <AnimatedTabs
+          tabs={tabs}
+          activeTab={activeTab}
+          onChange={(tabId) => {
+            setActiveTab(tabId as PromoMethod);
+            setNotice(null);
+          }}
+          fullWidth
+        />
+      </SettleModal>
+
+      <ExistingPromoConfirmModal
+        open={confirmPromos.length > 0}
+        promos={confirmPromos}
+        submitting={submitting}
+        onCancel={() => {
+          setConfirmPromos([]);
+          setPendingSubmitAction(null);
         }}
-        fullWidth
+        onConfirm={() => {
+          if (pendingSubmitAction === "single") {
+            void executeSubmitSingle();
+          } else {
+            void executeSubmitAll();
+          }
+        }}
       />
-    </SettleModal>
+    </>
   );
 }

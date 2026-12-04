@@ -46,6 +46,10 @@ export function MasterPromoModal({
   const [budgetGross, setBudgetGross] = useState<number | "">("");
   const [budgetDpp, setBudgetDpp] = useState<number | "">("");
   const [budgetSoft, setBudgetSoft] = useState<number | "">("");
+  const [allowMultiEntri, setAllowMultiEntri] = useState(false);
+  const [unlimitedEntri, setUnlimitedEntri] = useState(false);
+  const [maxEntri, setMaxEntri] = useState<number | "">(2);
+  const [isBudgetLocked, setIsBudgetLocked] = useState(false);
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -58,13 +62,23 @@ export function MasterPromoModal({
         setJenisPromo(promo.jenis_promo || "OFF_INVOICE");
         setPeriodeType(promo.periode_type === "RANGE" ? "RANGE" : "MONTH");
         setPeriodeMonth(promo.periode_month || "");
-        setPeriodeStart(promo.periode_start || "");
-        setPeriodeEnd(promo.periode_end || "");
+        setPeriodeStart(promo.periode_start ? promo.periode_start.slice(0, 10) : "");
+        setPeriodeEnd(promo.periode_end ? promo.periode_end.slice(0, 10) : "");
         setIsPpnIncluded(promo.is_ppn_included ?? true);
         setPpnRate(promo.ppn_rate ?? 11);
         setBudgetGross(promo.budget_gross != null ? promo.budget_gross : "");
         setBudgetDpp(promo.budget_dpp != null ? promo.budget_dpp : "");
         setBudgetSoft(promo.budget_soft != null ? promo.budget_soft : "");
+        const multi = Boolean(promo.allow_multi_entri);
+        setAllowMultiEntri(multi);
+        if (multi) {
+          setUnlimitedEntri(promo.max_entri == null);
+          setMaxEntri(promo.max_entri != null ? promo.max_entri : 2);
+        } else {
+          setUnlimitedEntri(false);
+          setMaxEntri(promo.max_entri ?? 1);
+        }
+        setIsBudgetLocked(Boolean(promo.is_budget_locked));
       } else {
         setKodePromo("");
         setNamaPromo("");
@@ -78,6 +92,10 @@ export function MasterPromoModal({
         setBudgetGross("");
         setBudgetDpp("");
         setBudgetSoft("");
+        setAllowMultiEntri(false);
+        setUnlimitedEntri(false);
+        setMaxEntri(2);
+        setIsBudgetLocked(false);
       }
       setError(null);
     }
@@ -92,6 +110,7 @@ export function MasterPromoModal({
     const val = Number(raw);
     if (Number.isNaN(val)) return;
     setBudgetGross(val);
+    setIsBudgetLocked(val > 0);
     const dpp = isPpnIncluded
       ? Math.round((val / (1 + ppnRate / 100)) * 100) / 100
       : val;
@@ -107,6 +126,7 @@ export function MasterPromoModal({
     const val = Number(raw);
     if (Number.isNaN(val)) return;
     setBudgetDpp(val);
+    setIsBudgetLocked(val > 0);
     const gross = isPpnIncluded
       ? Math.round(val * (1 + ppnRate / 100) * 100) / 100
       : val;
@@ -124,6 +144,27 @@ export function MasterPromoModal({
       return;
     }
 
+    const activeCount = promo?.entri_count ?? 0;
+    if (!allowMultiEntri && activeCount > 1) {
+      setError(
+        `Program ini sudah memiliki ${activeCount} entri aktif sehingga Multi-Entri tidak dapat dimatikan.`,
+      );
+      return;
+    }
+    if (allowMultiEntri && !unlimitedEntri) {
+      const capNum = Number(maxEntri);
+      if (!Number.isInteger(capNum) || capNum < 1) {
+        setError("Maksimal entri promo harus berupa bilangan bulat minimal 1.");
+        return;
+      }
+      if (capNum < activeCount) {
+        setError(
+          `Maksimal entri (${capNum}) tidak boleh lebih kecil dari entri aktif saat ini (${activeCount}).`,
+        );
+        return;
+      }
+    }
+
     setSaving(true);
     setError(null);
 
@@ -137,8 +178,25 @@ export function MasterPromoModal({
       periode_start: periodeType === "RANGE" ? periodeStart || null : null,
       periode_end: periodeType === "RANGE" ? periodeEnd || null : null,
       is_ppn_included: isPpnIncluded,
-      budget_gross: budgetGross === "" ? null : Number(budgetGross),
-      budget_dpp: budgetDpp === "" ? null : Number(budgetDpp),
+      allow_multi_entri: allowMultiEntri,
+      max_entri: allowMultiEntri
+        ? unlimitedEntri
+          ? null
+          : Number(maxEntri)
+        : 1,
+      is_budget_locked: isBudgetLocked,
+      budget_gross:
+        !isBudgetLocked && isEdit
+          ? undefined
+          : budgetGross === ""
+            ? null
+            : Number(budgetGross),
+      budget_dpp:
+        !isBudgetLocked && isEdit
+          ? undefined
+          : budgetDpp === ""
+            ? null
+            : Number(budgetDpp),
       budget_soft: budgetSoft === "" ? null : Number(budgetSoft),
     };
 
@@ -348,7 +406,7 @@ export function MasterPromoModal({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="sm:col-span-2 flex items-center gap-2">
             <input
               id="master-ppn-inc"
               type="checkbox"
@@ -370,7 +428,89 @@ export function MasterPromoModal({
             </label>
           </div>
 
-          <div>
+          <div className="sm:col-span-2 rounded-xl border border-line bg-ink-2/30 p-3.5 space-y-3">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold text-ink-12">
+                  Pembayaran Bertahap &amp; Batas Entri Promo
+                </p>
+                <p className="mt-0.5 text-[11px] text-ink-10">
+                  Secara default 1 Master Promo hanya menerima 1 Entri Promo. Aktifkan opsi di bawah jika program ini menerima entri bertahap (misal pembayaran Cash berkali-kali).
+                </p>
+              </div>
+            </div>
+
+            <label className="flex items-center gap-2 text-xs text-ink-12 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={allowMultiEntri}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setAllowMultiEntri(checked);
+                  if (checked && !unlimitedEntri && (maxEntri === "" || Number(maxEntri) < 2)) {
+                    setMaxEntri(Math.max(2, promo?.entri_count ?? 2));
+                  }
+                }}
+                className="h-4 w-4 rounded border-line"
+              />
+              <span>
+                Izinkan lebih dari 1 Entri Promo (tampilkan di autocomplete Entri Promo)
+              </span>
+            </label>
+
+            {allowMultiEntri && (
+              <div className="grid gap-3 sm:grid-cols-2 pl-6">
+                <div>
+                  <label className="text-xs font-medium text-ink-11">
+                    Maksimal Entri Promo
+                  </label>
+                  <input
+                    type="number"
+                    min={Math.max(1, promo?.entri_count ?? 1)}
+                    step={1}
+                    disabled={unlimitedEntri}
+                    value={unlimitedEntri ? "" : maxEntri}
+                    onChange={(e) =>
+                      setMaxEntri(e.target.value === "" ? "" : Number(e.target.value))
+                    }
+                    placeholder="cth: 3"
+                    className="mt-1 w-full rounded-lg border border-line bg-panel p-2 text-sm text-ink-12 outline-none focus:ring-2 focus:ring-[var(--focus-ring)] disabled:bg-ink-3"
+                  />
+                  {promo?.entri_count != null && promo.entri_count > 0 && (
+                    <p className="mt-1 text-[11px] text-ink-9">
+                      Saat ini terpakai: {promo.entri_count} entri aktif.
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex items-center pt-5">
+                  <label className="flex items-center gap-2 text-xs text-ink-11 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={unlimitedEntri}
+                      onChange={(e) => setUnlimitedEntri(e.target.checked)}
+                      className="h-4 w-4 rounded border-line"
+                    />
+                    <span>Tanpa batas jumlah entri (∞)</span>
+                  </label>
+                </div>
+              </div>
+            )}
+
+            <label className="flex items-center gap-2 text-xs text-ink-11 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={isBudgetLocked}
+                onChange={(e) => setIsBudgetLocked(e.target.checked)}
+                className="h-4 w-4 rounded border-line"
+              />
+              <span>
+                Kunci nilai Budget sebagai plafon tetap (jika dimatikan, budget mengikuti akumulasi otomatis dari entri aktif)
+              </span>
+            </label>
+          </div>
+
+          <div className="sm:col-span-2">
             <label className="text-xs font-medium text-ink-11">
               Budget Soft Claim (Plafon Rp)
             </label>

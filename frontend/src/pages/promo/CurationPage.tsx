@@ -5,7 +5,9 @@ import { PageHeader } from "@/components/common/PageHeader";
 import { StatusBadge } from "@/components/common/StatusBadge";
 import { ErrorState } from "@/components/common/ErrorState";
 import { CurationSplitView } from "@/components/entri-promo/curation-split-view";
+import { ExistingPromoConfirmModal } from "@/components/entri-promo/ExistingPromoConfirmModal";
 import {
+  checkPromoCodesBeforeSubmit,
   fetchDocumentPreview,
   getApiErrorMessage,
   getIntakeItem,
@@ -14,7 +16,7 @@ import {
   submitAllIntake,
 } from "@/services/promo";
 import { draftFieldsPatch, draftMetaFromProvenance, formValuesFromDraft } from "@/lib/promo";
-import type { IntakeJob, IntakeJobItem, PromoDraft, PromoFormValues, PromoSource } from "@/types/promo";
+import type { IntakeJob, IntakeJobItem, MasterPromo, PromoDraft, PromoFormValues, PromoSource } from "@/types/promo";
 import { useAuthStore } from "@/store/useAuthStore";
 
 function toDraft(item: IntakeJobItem): PromoDraft {
@@ -53,6 +55,7 @@ export default function CurationPage() {
   const [saving, setSaving] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [attempted, setAttempted] = useState(false);
+  const [confirmPromos, setConfirmPromos] = useState<MasterPromo[]>([]);
 
   const load = useCallback(async () => {
     if (!jobId) return;
@@ -139,10 +142,9 @@ export default function CurationPage() {
     }
   };
 
-  const handleSubmitAll = async () => {
+  const executeSubmitAll = async () => {
     if (!jobId) return;
-    setAttempted(true);
-    setNotice(null);
+    setConfirmPromos([]);
     setSubmitting(true);
     try {
       const result = await submitAllIntake(jobId);
@@ -163,6 +165,33 @@ export default function CurationPage() {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleSubmitAll = async () => {
+    if (!jobId) return;
+    setAttempted(true);
+    setNotice(null);
+
+    if (divisionId) {
+      try {
+        const readyCodes = drafts
+          .filter((d) => !d.submitted && d.promoCode.trim())
+          .map((d) => d.promoCode.trim());
+        const summary = await checkPromoCodesBeforeSubmit(divisionId, readyCodes);
+        if (summary.blockedReasons.length > 0) {
+          setNotice(summary.blockedReasons[0]);
+          return;
+        }
+        if (summary.existingPromos.length > 0) {
+          setConfirmPromos(summary.existingPromos);
+          return;
+        }
+      } catch {
+        // Let backend enforce limits if precheck fails
+      }
+    }
+
+    await executeSubmitAll();
   };
 
   return (
@@ -231,6 +260,14 @@ export default function CurationPage() {
       ) : (
         <div className="rounded-xl border border-line bg-panel p-6 text-sm text-ink-11">Tidak ada item untuk dikurasi.</div>
       )}
+
+      <ExistingPromoConfirmModal
+        open={confirmPromos.length > 0}
+        promos={confirmPromos}
+        submitting={submitting}
+        onCancel={() => setConfirmPromos([])}
+        onConfirm={() => void executeSubmitAll()}
+      />
     </div>
   );
 }

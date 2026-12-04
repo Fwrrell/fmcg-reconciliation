@@ -1,15 +1,18 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, ExternalLink, Info, Layers, Receipt, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Edit2, ExternalLink, Info, Layers, Receipt, ShieldCheck } from "lucide-react";
 import { PageHeader } from "@/components/common/PageHeader";
 import { ErrorState } from "@/components/common/ErrorState";
 import { StatusBadge } from "@/components/common/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/easyui/skeleton";
+import { MasterPromoModal } from "@/components/master-promo/MasterPromoModal";
 import { getMasterPromoDetail } from "@/services/promo";
 import { PROMO_TYPE_LABEL } from "@/types/promo";
 import { getApiErrorMessage } from "@/lib/errors";
+import { useAuthStore } from "@/store/useAuthStore";
+import { can, roleFor } from "@/lib/permissions";
 
 function formatRp(val: number | null | undefined): string {
   if (val == null) return "–";
@@ -19,6 +22,11 @@ function formatRp(val: number | null | undefined): string {
 export default function MasterPromoDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const divisionId = useAuthStore((state) => state.activeDivisionId) ?? "";
+  const divisions = useAuthStore((state) => state.divisions);
+  const role = roleFor(divisions, divisionId);
+  const canManage = can(role, "master.write");
+  const [editOpen, setEditOpen] = useState(false);
 
   const query = useQuery({
     queryKey: ["master-promo-detail", id],
@@ -80,6 +88,17 @@ export default function MasterPromoDetailPage() {
         actions={
           <div className="flex items-center gap-2">
             <StatusBadge status={detail.visibility_status || detail.status || "DRAFT"} />
+            {canManage && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setEditOpen(true)}
+                className="whitespace-nowrap"
+              >
+                <Edit2 className="mr-1.5 size-4" />
+                Edit Aturan &amp; Budget
+              </Button>
+            )}
             <Button
               type="button"
               variant="outline"
@@ -110,6 +129,11 @@ export default function MasterPromoDetailPage() {
             {PROMO_TYPE_LABEL[detail.jenis_promo] ?? detail.jenis_promo}
           </p>
           <p className="mt-1 text-xs text-ink-10">Periode: {periodeLabel}</p>
+          <p className="mt-1 text-xs text-ink-10">
+            Entri: {detail.entri_count ?? 0}/
+            {detail.allow_multi_entri ? (detail.max_entri == null ? "∞" : detail.max_entri) : 1}{" "}
+            {detail.allow_multi_entri ? "(Multi-Entri Aktif)" : "(1 Entri Saja)"}
+          </p>
         </div>
 
         <div className="rounded-xl border border-line bg-panel p-4">
@@ -118,7 +142,8 @@ export default function MasterPromoDetailPage() {
             {detail.budget_gross == null ? "Tanpa Batas" : formatRp(detail.budget_gross)}
           </p>
           <p className="mt-1 text-xs text-ink-10">
-            Budget DPP: {formatRp(detail.budget_dpp)}
+            Budget DPP: {formatRp(detail.budget_dpp)} ·{" "}
+            {detail.is_budget_locked ? "Plafon Tetap" : "Akumulasi Entri"}
           </p>
         </div>
 
@@ -273,6 +298,16 @@ export default function MasterPromoDetailPage() {
           </div>
         )}
       </div>
+
+      {canManage && (
+        <MasterPromoModal
+          open={editOpen}
+          onClose={() => setEditOpen(false)}
+          divisionId={detail.division_id}
+          promo={detail}
+          onSuccess={() => void query.refetch()}
+        />
+      )}
     </div>
   );
 }

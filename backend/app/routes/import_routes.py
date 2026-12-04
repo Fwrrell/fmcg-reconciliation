@@ -6,11 +6,14 @@ from werkzeug.exceptions import BadRequest, Forbidden, NotFound
 from app import db
 from app.core.errors import ApiError
 from app.models.import_model import ImportBatch, ImportRow
+from app.models.promo import Promo, PromoEntri
+from app.services.budget_service import ACTIVE_STATUSES
 from app.services.import_engine import (
     cancel_staging_batch,
     create_staging_batch,
     post_staging_batch,
 )
+from app.utils.money import normalize_promo_code
 from app.utils.security import require_auth, require_permission, assert_division_access
 
 logger = logging.getLogger(__name__)
@@ -155,6 +158,41 @@ def get_batch(batch_id):
 
     assert_division_access(g.user, batch.division_id)
 
+    existing_promo_warning = None
+    if batch.status == "STAGED" and batch.file_type in (
+        "PROMO_VERMIS",
+        "VERMIS_GT",
+        "NOTA_RETUR",
+        "RETUR_DIGITAL",
+    ):
+        first_row = (
+            ImportRow.query.filter_by(batch_id=batch.id, is_ignored=False)
+            .order_by(ImportRow.row_index.asc())
+            .first()
+        )
+        sample_master = (
+            (first_row.parsed_data or {}).get("master_promo") if first_row else None
+        ) or {}
+        kode = (sample_master.get("kode_promo") or "").strip()
+        if kode:
+            existing = Promo.query.filter_by(
+                division_id=batch.division_id,
+                kode_promo_norm=normalize_promo_code(kode),
+            ).first()
+            if existing:
+                active_cnt = PromoEntri.query.filter(
+                    PromoEntri.promo_id == existing.id,
+                    PromoEntri.status.in_(ACTIVE_STATUSES),
+                ).count()
+                existing_promo_warning = {
+                    "promo_id": str(existing.id),
+                    "kode_promo": existing.kode_promo,
+                    "nama_promo": existing.nama_promo,
+                    "entri_count": active_cnt,
+                    "allow_multi_entri": bool(getattr(existing, "allow_multi_entri", False)),
+                    "max_entri": getattr(existing, "max_entri", 1),
+                }
+
     return jsonify({
         "data": {
             "id": str(batch.id),
@@ -168,6 +206,7 @@ def get_batch(batch_id):
             "warning_rows": batch.warning_rows,
             "error_rows": batch.error_rows,
             "summary": batch.summary,
+            "existing_promo_warning": existing_promo_warning,
             "created_at": batch.created_at.isoformat() if batch.created_at else None,
             "posted_at": batch.posted_at.isoformat() if batch.posted_at else None,
         }

@@ -6,6 +6,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Integer,
     Numeric,
     String,
     UniqueConstraint,
@@ -40,6 +41,9 @@ class Promo(db.Model):
     budget_soft: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
 
     is_claimable: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    allow_multi_entri: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    max_entri: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    is_budget_locked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_hidden: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
     hidden_reason: Mapped[str | None] = mapped_column(String(50), nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="DRAFT", nullable=False)
@@ -66,9 +70,15 @@ class Promo(db.Model):
             "status IN ('DRAFT', 'SUBMITTED', 'APPROVED', 'REJECTED', 'ARCHIVED')",
             name="promo_status_check",
         ),
+        CheckConstraint(
+            "max_entri IS NULL OR max_entri >= 1",
+            name="promo_max_entri_check",
+        ),
     )
 
     def __init__(self, **kwargs):
+        if "max_entri" not in kwargs:
+            kwargs["max_entri"] = None if kwargs.get("allow_multi_entri") else 1
         super().__init__(**kwargs)
 
 

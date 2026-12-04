@@ -14,7 +14,12 @@ from app.models.cn_usage import CnUsage
 from app.models.import_model import ImportBatch, ImportRow
 from app.models.promo import Promo, PromoEntri
 from app.models.user import Division
-from app.services.budget_service import sync_promo_visibility, validate_entri_budget
+from app.services.budget_service import (
+    ACTIVE_STATUSES,
+    sync_auto_promo_budget,
+    sync_promo_visibility,
+    validate_entri_budget,
+)
 from app.services.cn_usage_service import CnUsageService
 from app.services.importers.br4_importer import parse_br4_excel
 from app.services.importers.fcid_importer import parse_fcid_excel
@@ -252,6 +257,29 @@ def create_staging_batch(
     return batch
 
 
+def _validate_existing_promo_for_batch(promo: Promo, row_count: int, batch_nominal: Decimal) -> None:
+    """Validate multi-entry allowance, max_entri capacity, and locked budget for an existing promo."""
+    existing_cnt = (
+        db.session.query(PromoEntri)
+        .filter(
+            PromoEntri.promo_id == promo.id,
+            PromoEntri.status.in_(ACTIVE_STATUSES),
+        )
+        .count()
+    )
+    if not bool(getattr(promo, "allow_multi_entri", False)) and (existing_cnt >= 1 or row_count > 1):
+        raise ValueError(
+            f"Program {promo.kode_promo} tidak mengizinkan Multi-Entri. "
+            "Aktifkan Multi-Entri di halaman Master Promo terlebih dahulu."
+        )
+    if promo.max_entri is not None and existing_cnt + row_count > int(promo.max_entri):
+        raise ValueError(
+            f"Jumlah entri impor ({row_count}) melebihi batas maksimal entri program "
+            f"{promo.kode_promo} ({existing_cnt}/{promo.max_entri})."
+        )
+    validate_entri_budget(promo.id, quantize_money(batch_nominal))
+
+
 def post_staging_batch(
     batch_id: uuid.UUID,
     user_id: uuid.UUID,
@@ -332,6 +360,9 @@ def post_staging_batch(
                 "budget_gross": data.get("budget_gross"),
                 "budget_dpp": data.get("budget_dpp"),
                 "budget_soft": data.get("budget_soft"),
+                "is_budget_locked": bool(
+                    data.get("budget_gross") or data.get("budget_dpp")
+                ),
                 "status": "APPROVED",
             }
             promo = PromoService.get_or_create_promo(promo_payload, user_id)
@@ -342,9 +373,12 @@ def post_staging_batch(
 
     # 2. Kasus PROMO_VERMIS (CASH / OFF INVOICE KINO GT) -> Master Promo + N Entri
     elif target_file_type in ["PROMO_VERMIS", "VERMIS_GT"]:
-        # Resolve master promo dulu
         if rows:
             sample_master = rows[0].parsed_data.get("master_promo") or {}
+            first_nom = sum(
+                Decimal(str((r.parsed_data.get("entry") or {}).get("nominal") or 0))
+                for r in rows
+            )
             promo_payload = {
                 "division_id": batch.division_id,
                 "kode_promo": sample_master["kode_promo"],
@@ -353,13 +387,17 @@ def post_staging_batch(
                 "periode_type": sample_master.get("periode_type") or "RANGE",
                 "periode_start": sample_master.get("periode_start"),
                 "periode_end": sample_master.get("periode_end"),
-                # Never populate budget_gross from Vermis payment imports.
-                "budget_gross": None,
-                "budget_dpp": None,
-                "status": "APPROVED",
+                "allow_multi_entri": True,
+                "max_entri": None,
             }
-            promo = PromoService.get_or_create_promo(promo_payload, user_id)
-            created_promos_count = 1
+            promo, promo_created = PromoService.get_or_create_auto_promo(
+                promo_payload, quantize_money(first_nom), user_id
+            )
+            if promo_created:
+                promo.status = "APPROVED"
+                created_promos_count = 1
+            else:
+                _validate_existing_promo_for_batch(promo, len(rows), first_nom)
 
             for r in rows:
                 entry_data = r.parsed_data.get("entry") or {}
@@ -385,10 +423,18 @@ def post_staging_batch(
                 r.resolved_promo_id = promo.id
                 created_entries_count += 1
 
+            db.session.flush()
+            sync_auto_promo_budget(promo.id)
+            sync_promo_visibility([promo.id])
+
     # 3. Kasus NOTA_RETUR (RETUR / REMOVAL) -> Bucket Bulanan + Entri (Q2/Q3)
     elif target_file_type in ["NOTA_RETUR", "RETUR_DIGITAL"]:
         if rows:
             sample_master = rows[0].parsed_data.get("master_promo") or {}
+            first_nom = sum(
+                Decimal(str((r.parsed_data.get("entry") or {}).get("nominal") or 0))
+                for r in rows
+            )
             promo_payload = {
                 "division_id": batch.division_id,
                 "kode_promo": sample_master["kode_promo"],
@@ -396,13 +442,17 @@ def post_staging_batch(
                 "jenis_promo": sample_master.get("jenis_promo") or "RETUR",
                 "periode_type": "MONTH",
                 "periode_month": sample_master.get("periode_month"),
-                # Never populate budget_gross from Nota Retur non-budget imports.
-                "budget_gross": None,
-                "budget_dpp": None,
-                "status": "APPROVED",
+                "allow_multi_entri": True,
+                "max_entri": None,
             }
-            promo = PromoService.get_or_create_promo(promo_payload, user_id)
-            created_promos_count = 1
+            promo, promo_created = PromoService.get_or_create_auto_promo(
+                promo_payload, quantize_money(first_nom), user_id
+            )
+            if promo_created:
+                promo.status = "APPROVED"
+                created_promos_count = 1
+            else:
+                _validate_existing_promo_for_batch(promo, len(rows), first_nom)
 
             for r in rows:
                 entry_data = r.parsed_data.get("entry") or {}
@@ -434,6 +484,10 @@ def post_staging_batch(
                 db.session.add(entri)
                 r.resolved_promo_id = promo.id
                 created_entries_count += 1
+
+            db.session.flush()
+            sync_auto_promo_budget(promo.id)
+            sync_promo_visibility([promo.id])
 
     # 4. Kasus CN_BR4 -> Satu dokumen pemakaian CN per batch (idempoten)
     elif target_file_type == "CN_BR4":
