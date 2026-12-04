@@ -14,6 +14,7 @@ from app.services.budget_service import (
     get_budget_usage,
     get_claim_usage_for_promos,
     get_promo_entri_stats,
+    sync_auto_promo_budget,
     sync_promo_visibility,
     validate_entri_budget,
     visibility_status_for,
@@ -119,6 +120,22 @@ class PromoService:
             budget_dpp = None
 
         periode_type = data.get("periode_type", "MONTH")
+        allow_multi_entri = bool(data.get("allow_multi_entri", False))
+        raw_max_entri = data.get("max_entri")
+        if allow_multi_entri:
+            if raw_max_entri in (None, ""):
+                max_entri = None
+            else:
+                max_entri = int(raw_max_entri)
+                if max_entri < 1:
+                    raise UnprocessableEntity("Maksimal entri minimal harus 1.")
+        else:
+            max_entri = 1
+
+        if "is_budget_locked" in data and data.get("is_budget_locked") is not None:
+            is_budget_locked = bool(data["is_budget_locked"])
+        else:
+            is_budget_locked = bool(budget_gross is not None and budget_gross > 0)
 
         new_promo = Promo(
             division_id=division_id,
@@ -135,6 +152,9 @@ class PromoService:
             ppn_rate=ppn_rate,
             budget_dpp=budget_dpp,
             is_claimable=data.get("is_claimable", True),
+            allow_multi_entri=allow_multi_entri,
+            max_entri=max_entri,
+            is_budget_locked=is_budget_locked,
             status=data.get("status", "DRAFT"),
             created_by=user_id,
         )
@@ -155,6 +175,42 @@ class PromoService:
         if existing:
             return existing
         return PromoService.create_master_promo(data, user_id)
+
+    @staticmethod
+    def get_or_create_auto_promo(
+        data: dict,
+        initial_nominal,
+        user_id: uuid.UUID,
+    ) -> tuple[Promo, bool]:
+        """Find Promo by normalized code, or auto-create an unlocked 1-entry promo from first entry."""
+        kode_norm = normalize_promo_code(data.get("kode_promo"))
+        existing = (
+            db.session.query(Promo)
+            .filter_by(division_id=data["division_id"], kode_promo_norm=kode_norm)
+            .first()
+        )
+        if existing:
+            return existing, False
+
+        auto_payload = {
+            "division_id": data["division_id"],
+            "kode_promo": data.get("kode_promo"),
+            "jenis_promo": data.get("jenis_promo") or "OFF_INVOICE",
+            "nama_promo": data.get("nama_promo") or "-",
+            "periode_type": data.get("periode_type") or "MONTH",
+            "periode_month": data.get("periode_month"),
+            "periode_start": data.get("periode_start"),
+            "periode_end": data.get("periode_end"),
+            "is_ppn_included": data.get("is_ppn_included", True),
+            "ppn_rate": data.get("ppn_rate", 11.0),
+            "budget_gross": initial_nominal,
+            "is_budget_locked": False,
+            "allow_multi_entri": bool(data.get("allow_multi_entri", False)),
+            "max_entri": data.get("max_entri", 1),
+        }
+        promo = PromoService.create_master_promo(auto_payload, user_id)
+        PromoService.log_audit("promo", promo.id, "CREATE", user_id, data["division_id"])
+        return promo, True
 
     @staticmethod
     def create_entri_from_draft(draft: dict, division_id, user_id, source="SCAN", status="SUBMITTED"):
@@ -179,23 +235,24 @@ class PromoService:
             "periode_month": draft.get("periode_month"),
             "periode_start": draft.get("periode_start"),
             "periode_end": draft.get("periode_end"),
+            "is_ppn_included": draft.get("is_ppn_included", True),
+            "ppn_rate": draft.get("ppn_rate", 11.0),
         }
-        promo = PromoService.get_or_create_promo(promo_data, user_id)
+        promo, _created = PromoService.get_or_create_auto_promo(
+            promo_data, quantize_money(nominal), user_id
+        )
 
         validate_entri_budget(promo.id, quantize_money(nominal))
 
-        pph_rate = draft.get("pph_rate")
-        if pph_rate is None or pph_rate == "":
-            pph_rate = 2.0
-        pph_amount = draft.get("pph_amount")
-        if pph_amount == "":
+        raw_pph_amt = draft.get("pph_amount")
+        if raw_pph_amt in (None, ""):
+            if status == "SUBMITTED":
+                raise ValueError("Nominal PPh wajib diisi (isi 0 jika tidak ada PPh).")
             pph_amount = None
-
-        # Compute pph_amount when rate is available but amount is not
-        if pph_rate is not None and pph_amount is None:
-            is_ppn = draft.get("is_ppn_included", True)
-            ppn_rate = float(draft.get("ppn_rate", 11.0) or 11.0)
-            pph_amount = _compute_pph(float(nominal), bool(is_ppn), ppn_rate, float(pph_rate))
+        else:
+            pph_amount = float(quantize_money(raw_pph_amt))
+            if pph_amount < 0:
+                raise ValueError("Nominal PPh tidak boleh negatif.")
 
         entri = PromoEntri(
             promo_id=promo.id,
@@ -209,8 +266,8 @@ class PromoService:
             kriteria=draft.get("kriteria") or "UMUM",
             source=source,
             status=status,
-            pph_rate=float(pph_rate) if pph_rate is not None else None,
-            pph_amount=float(pph_amount) if pph_amount is not None else None,
+            pph_rate=None,
+            pph_amount=pph_amount,
             confidence_min=None,
             provenance=draft.get("provenance") or {},
             created_by=user_id,
@@ -219,6 +276,7 @@ class PromoService:
 
         db.session.add(entri)
         db.session.flush()
+        sync_auto_promo_budget(promo.id)
         sync_promo_visibility([promo.id])
         return entri
 
@@ -342,6 +400,9 @@ class PromoService:
             "entri_count": stats["entri_count"],
             "entri_active_total": stats["entri_active_total"],
             "is_claimable": promo.is_claimable,
+            "allow_multi_entri": bool(getattr(promo, "allow_multi_entri", False)),
+            "max_entri": getattr(promo, "max_entri", 1),
+            "is_budget_locked": bool(getattr(promo, "is_budget_locked", False)),
             "status": promo.status,
             "is_hidden": bool(promo.is_hidden),
             "hidden_reason": promo.hidden_reason,
@@ -350,6 +411,40 @@ class PromoService:
             "realisasi_allocations": realisasi_allocations,
             "claim_allocations": claim_allocations,
             "entri_list": entri_list,
+        }
+
+    @staticmethod
+    def serialize_master_promo(promo: Promo, summary: dict, stats: dict) -> dict:
+        """Serialize a Master Promo row with quota summaries and multi-entry rules."""
+        return {
+            "id": str(promo.id),
+            "kode_promo": promo.kode_promo,
+            "nama_promo": promo.nama_promo,
+            "jenis_promo": promo.jenis_promo,
+            "periode_type": promo.periode_type,
+            "periode_month": promo.periode_month,
+            "periode_start": promo.periode_start.isoformat() if promo.periode_start else None,
+            "periode_end": promo.periode_end.isoformat() if promo.periode_end else None,
+            "is_ppn_included": bool(promo.is_ppn_included),
+            "ppn_rate": float(promo.ppn_rate or 11.0),
+            "budget_dpp": float(promo.budget_dpp) if promo.budget_dpp is not None else None,
+            "budget_gross": summary["budget_gross"],
+            "budget_soft": float(promo.budget_soft) if promo.budget_soft is not None else None,
+            "budget_used": summary["budget_used"],
+            "budget_remaining": summary["budget_remaining"],
+            "claim_used": summary.get("claim_used", 0.0),
+            "claim_remaining": summary.get("claim_remaining"),
+            "entri_count": stats["entri_count"],
+            "entri_active_total": stats["entri_active_total"],
+            "is_claimable": promo.is_claimable,
+            "allow_multi_entri": bool(getattr(promo, "allow_multi_entri", False)),
+            "max_entri": getattr(promo, "max_entri", 1),
+            "is_budget_locked": bool(getattr(promo, "is_budget_locked", False)),
+            "status": promo.status,
+            "is_hidden": bool(promo.is_hidden),
+            "hidden_reason": promo.hidden_reason,
+            "visibility_status": visibility_status_for(promo.status, bool(promo.is_hidden)),
+            "created_at": promo.created_at.isoformat() if promo.created_at else None,
         }
 
     @staticmethod

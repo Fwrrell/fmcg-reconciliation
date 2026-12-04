@@ -10,7 +10,11 @@ from app.models.document import Document
 from app.models.intake import IntakeItem, IntakeJob
 from app.models.promo import PromoEntri
 from app.parsers.values import parse_amount
-from app.services.budget_service import sync_promo_visibility, validate_entri_budget
+from app.services.budget_service import (
+    sync_auto_promo_budget,
+    sync_promo_visibility,
+    validate_entri_budget,
+)
 from app.services.intake_queue import process_batch, refresh_job
 from app.services.intake_service import evaluate_status
 from app.services.promo_service import PromoService, _compute_pph, _to_date
@@ -68,31 +72,18 @@ def _apply_draft_to_entri(entri, draft):
     if draft.get("is_ppn_included") is not None:
         entri.is_ppn_included = bool(draft["is_ppn_included"])
 
-    if "pph_rate" in draft:
-        rate = draft.get("pph_rate")
-        if rate is None or rate == "":
-            entri.pph_rate = None
+    if "pph_amount" in draft:
+        raw_pph = draft.get("pph_amount")
+        if raw_pph in (None, ""):
             entri.pph_amount = None
         else:
             try:
-                entri.pph_rate = float(rate)
+                pph_val = float(raw_pph)
+                if pph_val >= 0:
+                    entri.pph_amount = pph_val
             except (ValueError, TypeError):
                 pass
-
-    if "pph_amount" in draft and draft.get("pph_amount") not in (None, ""):
-        try:
-            entri.pph_amount = float(draft["pph_amount"])
-        except (ValueError, TypeError):
-            pass
-    elif entri.pph_rate is not None and entri.nominal:
-        is_ppn = entri.is_ppn_included if entri.is_ppn_included is not None else True
-        ppn_rate = float(draft.get("ppn_rate", 11.0) or 11.0)
-        entri.pph_amount = _compute_pph(
-            float(entri.nominal),
-            bool(is_ppn),
-            ppn_rate,
-            float(entri.pph_rate),
-        )
+    entri.pph_rate = None
 
 
 @intake_bp.route("/uploads", methods=["POST"])
@@ -237,6 +228,10 @@ def submit_all_job(job_id):
                     existing = db.session.get(PromoEntri, item.promo_entri_id)
                     if existing and existing.status == "DRAFT":
                         _apply_draft_to_entri(existing, item.draft or {})
+                        if existing.pph_amount is None or float(existing.pph_amount) < 0:
+                            raise ValueError(
+                                "Nominal PPh wajib diisi (isi 0 jika tidak ada PPh)."
+                            )
                         validate_entri_budget(
                             existing.promo_id,
                             quantize_money(existing.nominal),
@@ -267,6 +262,8 @@ def submit_all_job(job_id):
             item.last_error = msg
             skipped.append({"item_id": str(item.id), "reason": msg})
 
+    for pid in set(affected_promo_ids):
+        sync_auto_promo_budget(pid)
     sync_promo_visibility(affected_promo_ids)
     db.session.commit()
     refresh_job(job.id)
@@ -335,6 +332,8 @@ def save_job_drafts(job_id):
             skipped_count += 1
             item.last_error = exc.message if isinstance(exc, ApiError) else str(exc)
 
+    for pid in set(affected_promo_ids):
+        sync_auto_promo_budget(pid)
     sync_promo_visibility(affected_promo_ids)
     db.session.commit()
     return jsonify({"created": created_count, "updated": updated_count, "skipped": skipped_count}), 200

@@ -17,6 +17,7 @@ from app.services.budget_service import (
     get_claim_cn_ceiling_base,
     get_claim_cn_usage,
     sync_claim_visibility,
+    sync_entri_visibility,
     sync_promo_visibility,
     sync_realisasi_visibility,
     validate_claim_promo_budget,
@@ -199,18 +200,32 @@ class ClaimService:
             for a in c.aliases
         ]
 
-        alokasi_data = [
-            {
+        alokasi_data = []
+        for al in c.alokasi:
+            if al.realisasi_baris:
+                target_type = "REALISASI_BARIS"
+                doc_no = al.realisasi_baris.no_invoice
+                outlet = al.realisasi_baris.outlet_name
+            elif al.promo_entri:
+                target_type = "PROMO_ENTRI"
+                doc_no = al.promo_entri.no_dokumen
+                outlet = al.promo_entri.outlet_name
+            else:
+                target_type = "UNKNOWN"
+                doc_no = None
+                outlet = None
+
+            alokasi_data.append({
                 "id": str(al.id),
-                "realisasi_baris_id": str(al.realisasi_baris_id),
+                "target_type": target_type,
+                "realisasi_baris_id": str(al.realisasi_baris_id) if al.realisasi_baris_id else None,
                 "realisasi_id": str(al.realisasi_baris.realisasi_id) if al.realisasi_baris else None,
-                "no_invoice": al.realisasi_baris.no_invoice if al.realisasi_baris else None,
-                "outlet_name": al.realisasi_baris.outlet_name if al.realisasi_baris else None,
+                "promo_entri_id": str(al.promo_entri_id) if al.promo_entri_id else None,
+                "no_invoice": doc_no,
+                "outlet_name": outlet,
                 "nominal": float(al.nominal),
                 "catatan": al.catatan,
-            }
-            for al in c.alokasi
-        ]
+            })
         total_alokasi = sum(a["nominal"] for a in alokasi_data)
         cn_usage_map = get_claim_cn_usage([c.id])
         cn_allocated = cn_usage_map.get(c.id, Decimal("0.00"))
@@ -315,21 +330,25 @@ class ClaimService:
 
         tgl_claim = datetime.strptime(data["tgl_claim"], "%Y-%m-%d").date() if "tgl_claim" in data else date.today()
 
-        # Formula Resmi D7: Total Claim = DPP + PPN - PPh
+        # Formula Resmi D7: Total Claim = DPP + PPN - PPh (PPh wajib manual, boleh 0)
         dpp = Decimal(str(data.get("dpp", 0)))
         raw_ppn = data.get("ppn_amount") if data.get("ppn_amount") is not None else data.get("ppn", 0)
-        raw_pph = data.get("pph_amount") if data.get("pph_amount") is not None else data.get("pph", 0)
+        raw_pph = data.get("pph_amount") if data.get("pph_amount") is not None else data.get("pph")
+        if raw_pph is None or (isinstance(raw_pph, str) and raw_pph.strip() == ""):
+            pph_amount = Decimal("0.00")
+        else:
+            pph_amount = Decimal(str(raw_pph))
+            if pph_amount < Decimal("0.00"):
+                raise ValueError("Nominal PPh tidak boleh negatif.")
         ppn_amount = Decimal(str(raw_ppn))
-        pph_amount = Decimal(str(raw_pph))
 
-        # Jika total_claim diisi langsung (mis. input manual tanpa komponen pajak)
+        # Jika total_claim diisi langsung (mis. input manual tanpa komponen DPP/PPN)
         if "total_claim" in data and dpp == 0 and ppn_amount == 0:
             total_claim = Decimal(str(data["total_claim"]))
             ppn_rate = Decimal(str(data.get("ppn_rate", "11.00")))
-            pph_rate = Decimal(str(data.get("pph_rate", "2.00")))
-            dpp = round(total_claim / (Decimal("1") + ppn_rate / Decimal("100")), 2)
-            ppn_amount = total_claim - dpp
-            pph_amount = round(dpp * pph_rate / Decimal("100"), 2)
+            gross_before_pph = total_claim + pph_amount
+            dpp = round(gross_before_pph / (Decimal("1") + ppn_rate / Decimal("100")), 2)
+            ppn_amount = gross_before_pph - dpp
             total_claim = dpp + ppn_amount - pph_amount
         else:
             total_claim = dpp + ppn_amount - pph_amount
@@ -381,6 +400,7 @@ class ClaimService:
             total_claim=total_claim,
             dpp=dpp,
             ppn_amount=ppn_amount,
+            pph_rate=None,
             pph_amount=pph_amount,
             amount_approved=amount_approved,
             selisih=selisih,
@@ -517,8 +537,10 @@ class ClaimService:
             for al in c.alokasi
             if al.realisasi_baris and al.realisasi_baris.realisasi_id
         ]
+        entri_ids = [al.promo_entri_id for al in c.alokasi if al.promo_entri_id]
         sync_promo_visibility([cp.promo_id for cp in c.programs])
         sync_realisasi_visibility(realisasi_ids)
+        sync_entri_visibility(entri_ids)
         sync_claim_visibility([c.id])
         db.session.commit()
         return {"status": "REJECTED", "id": str(c.id), "reason": reason}

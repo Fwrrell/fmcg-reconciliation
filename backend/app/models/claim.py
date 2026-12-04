@@ -249,8 +249,11 @@ class ClaimAlokasi(db.Model):
     claim_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("claim.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    realisasi_baris_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("realisasi_baris.id"), nullable=False, index=True
+    realisasi_baris_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("realisasi_baris.id"), nullable=True, index=True
+    )
+    promo_entri_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("promo_entri.id"), nullable=True, index=True
     )
 
     nominal: Mapped[Decimal] = mapped_column(
@@ -271,10 +274,16 @@ class ClaimAlokasi(db.Model):
     )
 
     realisasi_baris = relationship("RealisasiBaris", foreign_keys=[realisasi_baris_id])
+    promo_entri = relationship("PromoEntri", foreign_keys=[promo_entri_id])
 
     __table_args__ = (
         UniqueConstraint("claim_id", "realisasi_baris_id", name="uq_claim_alokasi_claim_baris"),
+        UniqueConstraint("claim_id", "promo_entri_id", name="uq_claim_alokasi_claim_entri"),
         CheckConstraint("nominal > 0", name="claim_alokasi_nominal_positive"),
+        CheckConstraint(
+            "(realisasi_baris_id IS NOT NULL) OR (promo_entri_id IS NOT NULL)",
+            name="ck_claim_alokasi_target",
+        ),
     )
 
     def __init__(self, **kwargs):

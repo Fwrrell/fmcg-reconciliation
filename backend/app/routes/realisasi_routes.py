@@ -111,6 +111,9 @@ def generate_realisasi():
         promo_ids = [uuid.UUID(p) for p in payload["promo_ids"]]
 
     dry_run = bool(payload.get("dry_run", False))
+    selected_entries = payload.get("selected_entries")
+    if selected_entries is None and isinstance(payload.get("entri_ids"), list):
+        selected_entries = payload.get("entri_ids")
 
     try:
         result = RealisasiService.generate_from_kwitansi(
@@ -119,6 +122,7 @@ def generate_realisasi():
             user_id=g.user.id,
             promo_ids=promo_ids,
             dry_run=dry_run,
+            selected_entries=selected_entries,
         )
     except ValueError as e:
         raise BadRequest(str(e))

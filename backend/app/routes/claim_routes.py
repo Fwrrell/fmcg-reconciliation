@@ -250,10 +250,23 @@ def suggest_alokasi(claim_id):
 @require_permission("claim.allocate")
 def allocate(claim_id):
     payload = request.get_json(silent=True)
-    if not payload or not payload.get("realisasi_baris_id") or "nominal" not in payload:
-        raise BadRequest("realisasi_baris_id dan nominal wajib diisi.")
+    if (
+        not payload
+        or (not payload.get("realisasi_baris_id") and not payload.get("promo_entri_id"))
+        or "nominal" not in payload
+    ):
+        raise BadRequest("realisasi_baris_id atau promo_entri_id serta nominal wajib diisi.")
 
-    baris_id = uuid.UUID(str(payload["realisasi_baris_id"]))
+    baris_id = (
+        uuid.UUID(str(payload["realisasi_baris_id"]))
+        if payload.get("realisasi_baris_id")
+        else None
+    )
+    entri_id = (
+        uuid.UUID(str(payload["promo_entri_id"]))
+        if payload.get("promo_entri_id")
+        else None
+    )
     nominal = Decimal(str(payload["nominal"]))
     catatan = payload.get("catatan")
 
@@ -261,13 +274,18 @@ def allocate(claim_id):
         res = AllocationService.allocate_claim(
             claim_id=claim_id,
             realisasi_baris_id=baris_id,
+            promo_entri_id=entri_id,
             nominal=nominal,
             user_id=g.user.id,
             catatan=catatan,
         )
         return jsonify({"message": "Alokasi berhasil disimpan.", "data": res}), 201
     except ValueError as e:
-        if "CLAIM_ALOKASI_OVER" in str(e) or "BARIS_ALOKASI_OVER" in str(e):
+        if (
+            "CLAIM_ALOKASI_OVER" in str(e)
+            or "BARIS_ALOKASI_OVER" in str(e)
+            or "ENTRI_ALOKASI_OVER" in str(e)
+        ):
             return jsonify({"error": {"code": "CLAIM_ALOKASI_OVER", "message": str(e)}}), 422
         raise BadRequest(str(e))
 

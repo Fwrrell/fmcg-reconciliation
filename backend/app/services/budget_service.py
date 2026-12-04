@@ -12,7 +12,7 @@ from app.models.promo import Promo, PromoEntri
 from app.models.realisasi import Realisasi, RealisasiBaris, RealisasiProgram
 from app.services.setting_service import get_toleransi_cn
 from app.core.errors import ApiError
-from app.utils.money import quantize_money
+from app.utils.money import calculate_dpp, quantize_money
 
 ACTIVE_STATUSES = ("DRAFT", "SUBMITTED", "APPROVED")
 # Keep alias so existing imports in other modules continue to work.
@@ -51,43 +51,171 @@ def visibility_status_for(status: str, is_hidden: bool) -> str:
     return "HIDDEN" if is_hidden else status
 
 
+def get_entri_realisasi_usage(
+    entri_ids: List[uuid.UUID],
+    exclude_realisasi_id: Optional[uuid.UUID] = None,
+) -> Dict[uuid.UUID, Decimal]:
+    """Return {entri_id: total_realized} across active RealisasiBaris rows."""
+    ids = _unique_uuids(entri_ids)
+    if not ids:
+        return {}
+
+    query = (
+        db.session.query(
+            RealisasiBaris.promo_entri_id,
+            func.coalesce(func.sum(RealisasiBaris.nilai_realisasi), 0).label("used"),
+        )
+        .join(Realisasi, RealisasiBaris.realisasi_id == Realisasi.id)
+        .filter(
+            RealisasiBaris.promo_entri_id.in_(ids),
+            Realisasi.status.in_(ACTIVE_STATUSES),
+        )
+    )
+    if exclude_realisasi_id is not None:
+        query = query.filter(RealisasiBaris.realisasi_id != exclude_realisasi_id)
+
+    rows = query.group_by(RealisasiBaris.promo_entri_id).all()
+    return {
+        row.promo_entri_id: quantize_money(Decimal(str(row.used)))
+        for row in rows
+        if row.promo_entri_id is not None
+    }
+
+
+def get_entri_direct_claim_usage(
+    entri_ids: List[uuid.UUID],
+    exclude_claim_id: Optional[uuid.UUID] = None,
+) -> Dict[uuid.UUID, Decimal]:
+    """Return {entri_id: total_direct_claimed} across active direct ClaimAlokasi rows."""
+    ids = _unique_uuids(entri_ids)
+    if not ids:
+        return {}
+
+    query = (
+        db.session.query(
+            ClaimAlokasi.promo_entri_id,
+            func.coalesce(func.sum(ClaimAlokasi.nominal), 0).label("claimed"),
+        )
+        .join(Claim, ClaimAlokasi.claim_id == Claim.id)
+        .filter(
+            ClaimAlokasi.promo_entri_id.in_(ids),
+            Claim.status.in_(ACTIVE_STATUSES),
+        )
+    )
+    if exclude_claim_id is not None:
+        query = query.filter(ClaimAlokasi.claim_id != exclude_claim_id)
+
+    rows = query.group_by(ClaimAlokasi.promo_entri_id).all()
+    return {
+        row.promo_entri_id: quantize_money(Decimal(str(row.claimed)))
+        for row in rows
+        if row.promo_entri_id is not None
+    }
+
+
+def get_entri_via_realisasi_claim_usage(
+    entri_ids: List[uuid.UUID],
+) -> Dict[uuid.UUID, Decimal]:
+    """Return {entri_id: total_claimed_via_realisasi} through linked RealisasiBaris rows."""
+    ids = _unique_uuids(entri_ids)
+    if not ids:
+        return {}
+
+    rows = (
+        db.session.query(
+            RealisasiBaris.promo_entri_id,
+            func.coalesce(func.sum(ClaimAlokasi.nominal), 0).label("claimed"),
+        )
+        .join(ClaimAlokasi, ClaimAlokasi.realisasi_baris_id == RealisasiBaris.id)
+        .join(Claim, ClaimAlokasi.claim_id == Claim.id)
+        .join(Realisasi, RealisasiBaris.realisasi_id == Realisasi.id)
+        .filter(
+            RealisasiBaris.promo_entri_id.in_(ids),
+            Claim.status.in_(ACTIVE_STATUSES),
+            Realisasi.status.in_(ACTIVE_STATUSES),
+        )
+        .group_by(RealisasiBaris.promo_entri_id)
+        .all()
+    )
+    return {
+        row.promo_entri_id: quantize_money(Decimal(str(row.claimed)))
+        for row in rows
+        if row.promo_entri_id is not None
+    }
+
+
+def get_entri_usage_breakdown(
+    entri_ids: List[uuid.UUID],
+    exclude_realisasi_id: Optional[uuid.UUID] = None,
+    exclude_claim_id: Optional[uuid.UUID] = None,
+) -> Dict[uuid.UUID, Dict[str, Decimal]]:
+    """Return realized, direct_claimed, claimed_via_realisasi, and total_used per PromoEntri."""
+    ids = _unique_uuids(entri_ids)
+    if not ids:
+        return {}
+
+    real_map = get_entri_realisasi_usage(ids, exclude_realisasi_id=exclude_realisasi_id)
+    direct_claim_map = get_entri_direct_claim_usage(ids, exclude_claim_id=exclude_claim_id)
+    via_real_claim_map = get_entri_via_realisasi_claim_usage(ids)
+
+    result: Dict[uuid.UUID, Dict[str, Decimal]] = {}
+    for eid in ids:
+        realized = real_map.get(eid, Decimal("0.00"))
+        direct_claimed = direct_claim_map.get(eid, Decimal("0.00"))
+        via_real_claimed = via_real_claim_map.get(eid, Decimal("0.00"))
+        total_used = quantize_money(realized + direct_claimed)
+        claimed_total = quantize_money(direct_claimed + via_real_claimed)
+        result[eid] = {
+            "realized": realized,
+            "direct_claimed": direct_claimed,
+            "claimed_via_realisasi": via_real_claimed,
+            "claimed_total": claimed_total,
+            "total_used": total_used,
+        }
+    return result
+
+
 def get_unrolled_entri_usage(
     promo_ids: List[uuid.UUID],
     exclude_entri_id: Optional[uuid.UUID] = None,
     exclude_entri_ids: Optional[List[uuid.UUID]] = None,
+    exclude_entri_allocations: Optional[Dict[uuid.UUID, Decimal]] = None,
 ) -> Dict[uuid.UUID, Decimal]:
-    """Return {promo_id: nominal} for active PromoEntri rows not yet rolled up to active Realisasi."""
+    """Return {promo_id: unrealized_nominal} across active PromoEntri rows."""
     ids = _unique_uuids(promo_ids)
     if not ids:
         return {}
 
-    rolled_subq = (
-        db.session.query(RealisasiBaris.promo_entri_id)
-        .join(Realisasi, RealisasiBaris.realisasi_id == Realisasi.id)
-        .filter(
-            RealisasiBaris.promo_entri_id.isnot(None),
-            Realisasi.status.in_(ACTIVE_STATUSES),
-        )
-    )
-
-    query = (
-        db.session.query(
-            PromoEntri.promo_id,
-            func.coalesce(func.sum(PromoEntri.nominal), 0).label("used"),
-        )
-        .filter(
-            PromoEntri.promo_id.in_(ids),
-            PromoEntri.status.in_(ACTIVE_STATUSES),
-            ~PromoEntri.id.in_(rolled_subq),
-        )
+    query = db.session.query(PromoEntri).filter(
+        PromoEntri.promo_id.in_(ids),
+        PromoEntri.status.in_(ACTIVE_STATUSES),
     )
     if exclude_entri_id is not None:
         query = query.filter(PromoEntri.id != exclude_entri_id)
     if exclude_entri_ids:
         query = query.filter(~PromoEntri.id.in_(exclude_entri_ids))
 
-    rows = query.group_by(PromoEntri.promo_id).all()
-    return {row.promo_id: quantize_money(Decimal(str(row.used))) for row in rows}
+    entries = query.all()
+    if not entries:
+        return {}
+
+    realized_map = get_entri_realisasi_usage([e.id for e in entries])
+    usage: Dict[uuid.UUID, Decimal] = {}
+    for entry in entries:
+        realized = realized_map.get(entry.id, Decimal("0.00"))
+        excluded_part = (
+            Decimal(str(exclude_entri_allocations.get(entry.id, 0)))
+            if exclude_entri_allocations
+            else Decimal("0.00")
+        )
+        unrolled = max(
+            Decimal("0.00"),
+            Decimal(str(entry.nominal)) - realized - excluded_part,
+        )
+        usage[entry.promo_id] = quantize_money(
+            usage.get(entry.promo_id, Decimal("0.00")) + unrolled
+        )
+    return usage
 
 
 def get_budget_usage(
@@ -95,6 +223,7 @@ def get_budget_usage(
     exclude_realisasi_id: Optional[uuid.UUID] = None,
     exclude_entri_id: Optional[uuid.UUID] = None,
     exclude_entri_ids: Optional[List[uuid.UUID]] = None,
+    exclude_entri_allocations: Optional[Dict[uuid.UUID, Decimal]] = None,
 ) -> Dict[uuid.UUID, Decimal]:
     """Return {promo_id: total_nominal} combining active RealisasiProgram and unrolled active PromoEntri."""
     ids = _unique_uuids(promo_ids)
@@ -119,7 +248,10 @@ def get_budget_usage(
     }
 
     entri_usage = get_unrolled_entri_usage(
-        ids, exclude_entri_id=exclude_entri_id, exclude_entri_ids=exclude_entri_ids
+        ids,
+        exclude_entri_id=exclude_entri_id,
+        exclude_entri_ids=exclude_entri_ids,
+        exclude_entri_allocations=exclude_entri_allocations,
     )
     for pid, nominal in entri_usage.items():
         usage[pid] = quantize_money(usage.get(pid, Decimal("0.00")) + nominal)
@@ -196,6 +328,7 @@ def get_budget_errors(
     exclude_realisasi_id: Optional[uuid.UUID] = None,
     exclude_entri_id: Optional[uuid.UUID] = None,
     exclude_entri_ids: Optional[List[uuid.UUID]] = None,
+    exclude_entri_allocations: Optional[Dict[uuid.UUID, Decimal]] = None,
 ) -> List[Dict[str, Any]]:
     """Return budget violations for Realisasi / Entri against Promo.budget_gross."""
     if not programs:
@@ -208,6 +341,7 @@ def get_budget_errors(
         exclude_realisasi_id=exclude_realisasi_id,
         exclude_entri_id=exclude_entri_id,
         exclude_entri_ids=exclude_entri_ids,
+        exclude_entri_allocations=exclude_entri_allocations,
     )
 
     promos = db.session.query(Promo).filter(Promo.id.in_(promo_ids)).all()
@@ -247,6 +381,7 @@ def validate_budget(
     exclude_realisasi_id: Optional[uuid.UUID] = None,
     exclude_entri_id: Optional[uuid.UUID] = None,
     exclude_entri_ids: Optional[List[uuid.UUID]] = None,
+    exclude_entri_allocations: Optional[Dict[uuid.UUID, Decimal]] = None,
 ) -> None:
     """Raise ValueError with the first budget violation message, if any."""
     errors = get_budget_errors(
@@ -254,9 +389,61 @@ def validate_budget(
         exclude_realisasi_id=exclude_realisasi_id,
         exclude_entri_id=exclude_entri_id,
         exclude_entri_ids=exclude_entri_ids,
+        exclude_entri_allocations=exclude_entri_allocations,
     )
     if errors:
         raise ValueError(errors[0]["message"])
+
+
+def get_entri_limit_error(
+    promo_id: uuid.UUID,
+    exclude_entri_id: Optional[uuid.UUID] = None,
+) -> Optional[Dict[str, Any]]:
+    """Return multi-entry / max_entri violation for PromoEntri, if any."""
+    promo = db.session.get(Promo, promo_id)
+    if promo is None:
+        return None
+
+    query = db.session.query(func.count(PromoEntri.id)).filter(
+        PromoEntri.promo_id == promo_id,
+        PromoEntri.status.in_(ACTIVE_STATUSES),
+    )
+    if exclude_entri_id is not None:
+        query = query.filter(PromoEntri.id != exclude_entri_id)
+
+    active_count = int(query.scalar() or 0)
+    allow_multi = bool(getattr(promo, "allow_multi_entri", False))
+    max_entri = getattr(promo, "max_entri", 1)
+
+    if not allow_multi:
+        if active_count >= 1:
+            return {
+                "promo_id": str(promo.id),
+                "kode_promo": promo.kode_promo,
+                "allow_multi_entri": False,
+                "max_entri": 1,
+                "active_entri_count": active_count,
+                "message": (
+                    f"Program {promo.kode_promo} hanya mengizinkan 1 entri promo "
+                    f"(saat ini sudah ada {active_count} entri aktif). "
+                    f"Hubungi Admin untuk mengaktifkan Multi-Entri di halaman Master Promo."
+                ),
+            }
+        return None
+
+    if max_entri is not None and active_count >= int(max_entri):
+        return {
+            "promo_id": str(promo.id),
+            "kode_promo": promo.kode_promo,
+            "allow_multi_entri": True,
+            "max_entri": int(max_entri),
+            "active_entri_count": active_count,
+            "message": (
+                f"Program {promo.kode_promo} sudah mencapai batas maksimal {max_entri} entri promo "
+                f"(terpakai {active_count}). Hubungi Admin untuk menaikkan batas di Master Promo."
+            ),
+        }
+    return None
 
 
 def get_entri_budget_error(
@@ -264,6 +451,11 @@ def get_entri_budget_error(
     nominal: Decimal,
     exclude_entri_id: Optional[uuid.UUID] = None,
 ) -> Optional[Dict[str, Any]]:
+    promo = db.session.get(Promo, promo_id)
+    # Unlocked auto-accumulating promos expand budget_gross as confirmed entries arrive.
+    if promo is not None and not getattr(promo, "is_budget_locked", False):
+        return None
+
     errors = get_budget_errors(
         [{"promo_id": promo_id, "nominal": nominal}],
         exclude_entri_id=exclude_entri_id,
@@ -276,10 +468,48 @@ def validate_entri_budget(
     nominal: Decimal,
     exclude_entri_id: Optional[uuid.UUID] = None,
 ) -> None:
-    """Raise ApiError 422 if PromoEntri nominal exceeds remaining promo budget."""
+    """Raise ApiError 422 if PromoEntri exceeds max_entri slot or locked promo budget."""
+    limit_err = get_entri_limit_error(promo_id, exclude_entri_id=exclude_entri_id)
+    if limit_err:
+        raise ApiError("ENTRI_LIMIT_REACHED", limit_err["message"], 422, details=limit_err)
+
     err = get_entri_budget_error(promo_id, nominal, exclude_entri_id=exclude_entri_id)
     if err:
-        raise ApiError("BUDGET_EXCEEDED", err["message"], 422)
+        raise ApiError("BUDGET_EXCEEDED", err["message"], 422, details=err)
+
+
+def sync_auto_promo_budget(promo_id: Optional[uuid.UUID]) -> None:
+    """Recalculate budget_gross/budget_dpp from active entries when budget is not locked by Admin/FCID."""
+    if not promo_id:
+        return
+    promo = db.session.get(Promo, promo_id)
+    if promo is None or getattr(promo, "is_budget_locked", False):
+        return
+
+    entri_sum = (
+        db.session.query(func.coalesce(func.sum(PromoEntri.nominal), 0))
+        .filter(
+            PromoEntri.promo_id == promo_id,
+            PromoEntri.status.in_(ACTIVE_STATUSES),
+        )
+        .scalar()
+        or 0
+    )
+    entri_total = quantize_money(Decimal(str(entri_sum)))
+    active_usage = get_budget_usage([promo_id]).get(promo_id, Decimal("0.00"))
+    target_gross = max(entri_total, active_usage)
+
+    if target_gross > Decimal("0.00"):
+        gross_val = float(quantize_money(target_gross))
+        promo.budget_gross = gross_val
+        promo.budget_dpp = calculate_dpp(
+            gross_val,
+            bool(promo.is_ppn_included),
+            float(promo.ppn_rate or 11.0),
+        )
+    else:
+        promo.budget_gross = None
+        promo.budget_dpp = None
 
 
 def get_claim_budget_errors(
@@ -488,26 +718,32 @@ def sync_promo_visibility(promo_ids: Iterable[uuid.UUID]) -> None:
 
 
 def sync_entri_visibility(entri_ids: Iterable[uuid.UUID]) -> None:
-    """Mark PromoEntri hidden when rolled up into an active Realisasi."""
+    """Mark PromoEntri hidden only when its remaining balance is exhausted by Realisasi / direct Claim."""
     ids = _unique_uuids(entri_ids)
     if not ids:
         return
 
-    rolled_rows = (
-        db.session.query(RealisasiBaris.promo_entri_id)
-        .join(Realisasi, RealisasiBaris.realisasi_id == Realisasi.id)
-        .filter(
-            RealisasiBaris.promo_entri_id.in_(ids),
-            Realisasi.status.in_(ACTIVE_STATUSES),
-        )
-        .all()
-    )
-    rolled_set = {row[0] for row in rolled_rows}
+    breakdown = get_entri_usage_breakdown(ids)
     entries = db.session.query(PromoEntri).filter(PromoEntri.id.in_(ids)).all()
     for entry in entries:
-        if entry.status != "REJECTED" and entry.id in rolled_set:
+        if entry.status == "REJECTED":
+            entry.is_hidden = False
+            entry.hidden_reason = None
+            continue
+
+        nom = quantize_money(Decimal(str(entry.nominal or 0)))
+        info = breakdown.get(
+            entry.id,
+            {"realized": Decimal("0.00"), "total_used": Decimal("0.00")},
+        )
+        total_used = info["total_used"]
+        if nom > Decimal("0.00") and is_exhausted(nom, total_used):
             entry.is_hidden = True
-            entry.hidden_reason = "SUDAH_REALISASI"
+            entry.hidden_reason = (
+                "SUDAH_REALISASI"
+                if info["realized"] >= nom - BUDGET_TOLERANCE
+                else "DANA_HABIS"
+            )
         else:
             entry.is_hidden = False
             entry.hidden_reason = None

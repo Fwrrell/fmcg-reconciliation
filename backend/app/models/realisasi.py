@@ -161,7 +161,7 @@ class RealisasiBaris(db.Model):
     )
 
     promo_entri_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("promo_entri.id"), nullable=True, unique=True, index=True
+        ForeignKey("promo_entri.id"), nullable=True, index=True
     )
 
     no_invoice: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
