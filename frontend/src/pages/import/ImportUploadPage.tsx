@@ -10,6 +10,7 @@ import {
   UploadCloud,
 } from "lucide-react";
 import { PageHeader } from "@/components/common/PageHeader";
+import { StatusBadge } from "@/components/common/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { PROMO_TYPE_OPTIONS } from "@/lib/promo";
 import { useAuthStore } from "@/store/useAuthStore";
@@ -108,17 +109,17 @@ export default function ImportUploadPage() {
   return (
     <div className="space-y-8">
       <PageHeader
-        title="Impor Dokumen Promo & Klaim"
-        description="Unggah file batch Excel dari principal ke staging area untuk verifikasi sebelum diposting."
+        title="Import Dokumen Excel"
+        description="Upload file Excel dari principal untuk direview terlebih dahulu sebelum diposting ke sistem."
       />
 
       {/* Upload Box Card */}
       <div className="rounded-2xl border border-line bg-panel p-6 shadow-xs">
         <h3 className="text-base font-semibold text-ink-12">
-          Unggah File Excel
+          Upload File Excel
         </h3>
         <p className="mt-1 text-xs text-ink-10">
-          Pilih profil dokumen dan unggah berkas Excel (.xlsx / .xls) untuk diverifikasi di staging area.
+          Pilih jenis dokumen dan upload file Excel (.xlsx / .xls) untuk direview sebelum diposting.
         </p>
 
         {/* Profile & Category Select */}
@@ -306,20 +307,8 @@ export default function ImportUploadPage() {
                         {errorCount}
                       </td>
                       <td className="px-4 py-3 text-center">
-                        <span
-                          className={`inline-flex rounded px-2 py-0.5 text-[11px] font-semibold ${
-                            b.status === "POSTED"
-                            ? "bg-[var(--status-approved-tint)] text-[var(--status-approved-text)]"
-                            : b.status === "STAGED"
-                            ? "bg-amber-500/10 text-amber-500"
-                            : b.status === "CANCELLED"
-                            ? "bg-ink-3 text-ink-10"
-                            : "bg-[var(--status-rejected-tint)] text-[var(--status-rejected-text)]"
-                        }`}
-                      >
-                        {b.status}
-                      </span>
-                    </td>
+                        <StatusBadge status={b.status} />
+                      </td>
                     <td className="px-4 py-3 text-right">
                       <Button
                         type="button"

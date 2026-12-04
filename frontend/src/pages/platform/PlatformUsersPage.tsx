@@ -167,7 +167,7 @@ export default function PlatformUsersPage() {
             {r.is_admin ? (
               <span
                 className="text-[11px] font-medium text-neutral-400 px-2 py-1"
-                title="Akun Superadmin (owner/developer) tidak dapat di-reset oleh admin."
+                title="Akun Superadmin tidak dapat direset dari menu ini."
               >
                 Superadmin
               </span>

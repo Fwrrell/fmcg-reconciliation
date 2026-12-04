@@ -144,7 +144,7 @@ export default function RekapProgramPage() {
       },
       {
         key: "selisih_realisasi_vs_claim",
-        header: "Variance (Realisasi - Klaim)",
+        header: "Variance (Realisasi - Claim)",
         accessor: (r) => r.selisih_realisasi_vs_claim,
         align: "right",
         width: "180px",
@@ -167,7 +167,7 @@ export default function RekapProgramPage() {
       {
         key: "status_reconciled",
         header: "Status Rekonsiliasi",
-        accessor: (r) => (r.status_reconciled ? "SEIMBANG" : "VARIANCE"),
+        accessor: (r) => (r.status_reconciled ? "Seimbang" : "Variance"),
         width: "130px",
         cell: (r) => (
           <span
@@ -177,7 +177,7 @@ export default function RekapProgramPage() {
                 : "bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300"
             }`}
           >
-            {r.status_reconciled ? "SEIMBANG" : "VARIANCE"}
+            {r.status_reconciled ? "Seimbang" : "Variance"}
           </span>
         ),
       },
@@ -233,8 +233,8 @@ export default function RekapProgramPage() {
     <div className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <PageHeader
-          title="Rekonsiliasi Program (Tahap 3 & 4)"
-          description="Monitoring perbandingan 3-arah: Anggaran vs Realisasi Kwitansi vs Total Klaim Prinsipal."
+          title="Rekap Program"
+          description="Pantau perbandingan anggaran, realisasi, claim, dan Credit Note untuk setiap program promo."
         />
         <Button onClick={handleDownloadExcel} className="flex items-center gap-2 shadow-xs">
           <Download className="size-4" />
@@ -279,7 +279,7 @@ export default function RekapProgramPage() {
 
         <div className="rounded-xl border border-neutral-200/80 bg-white p-4 shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
           <div className="flex items-center justify-between text-neutral-500">
-            <span className="text-xs font-medium">Total Variance (Realisasi - Klaim)</span>
+            <span className="text-xs font-medium">Total Variance (Realisasi - Claim)</span>
             <AlertTriangle className="size-4 text-amber-500" />
           </div>
           <div className="mt-2 font-mono text-xl font-bold text-amber-600 dark:text-amber-400">

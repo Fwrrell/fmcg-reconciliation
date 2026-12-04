@@ -206,8 +206,8 @@ export default function ApprovalPage() {
   return (
     <div>
       <PageHeader
-        title="Antrian Approval"
-        description="Entri berstatus menunggu dari divisi aktif. Pembuat tidak dapat menyetujui entrinya sendiri."
+        title="Antrean Approval"
+        description="Daftar entri promo yang menunggu approval di divisi ini. Pembuat entri tidak dapat approve miliknya sendiri."
         actions={
           <div className="flex items-center gap-2">
             <div className="w-64">
@@ -254,8 +254,8 @@ export default function ApprovalPage() {
             title="Tidak ada entri menunggu"
             description={
               keyword
-                ? `Tidak ada entri menunggu yang cocok dengan "${keyword}". Hapus kata kunci untuk melihat seluruh antrian.`
-                : "Semua entri promo di divisi ini sudah diputuskan."
+                ? `Tidak ada entri menunggu yang cocok dengan "${keyword}". Hapus kata kunci untuk melihat seluruh antrean.`
+                : "Semua pengajuan entri promo di divisi ini sudah ditindaklanjuti."
             }
           />
         </div>

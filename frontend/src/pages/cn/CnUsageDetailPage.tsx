@@ -546,7 +546,7 @@ export default function CnUsageDetailPage() {
                 {isMaker && (
                   <div className="flex items-center gap-1.5 rounded-lg bg-amber-50 px-3 py-1.5 text-xs text-amber-700 dark:bg-amber-950/30 dark:text-amber-300">
                     <Info className="size-4 shrink-0" />
-                    <span>Maker != Checker berlaku</span>
+                    <span>Anda pembuat dokumen ini (tidak dapat approve milik sendiri).</span>
                   </div>
                 )}
                 <Button

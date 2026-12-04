@@ -352,7 +352,7 @@ export default function RekapAgingPage() {
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <PageHeader
           title="Sisa Piutang Program (Aging)"
-          description="Posisi dana program yang tertahan di tiap tahap proses: realisasi, klaim, credit note, hingga pemakaian CN."
+          description="Pantau posisi dana promo yang masih tertahan di setiap proses, mulai dari realisasi, claim, Credit Note, hingga pemakaian CN."
         />
         {canExport && (
           <div className="flex flex-wrap items-center gap-2">
@@ -416,7 +416,7 @@ export default function RekapAgingPage() {
               </div>
               <div className="mt-1 flex items-center justify-between text-xs text-neutral-500">
                 <span>
-                  {cardHasValue ? `${card.jumlah} pasangan promo × periode` : "Belum tersedia"}
+                  {cardHasValue ? `${card.jumlah} program & periode` : "Belum tersedia"}
                 </span>
                 <span className="text-[11px] font-medium text-primary-600 dark:text-primary-400">
                   Rincian →
@@ -433,7 +433,7 @@ export default function RekapAgingPage() {
           <div className="flex items-center gap-2">
             <AlertTriangle className="size-4 text-amber-600 dark:text-amber-400" />
             <h2 className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
-              Anomali Data (Tidak Dimasukkan ke Total Status)
+              Anomali Data (Di Luar Total Status)
             </h2>
           </div>
           <span className="text-xs font-medium text-neutral-600 dark:text-neutral-400">

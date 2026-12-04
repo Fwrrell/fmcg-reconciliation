@@ -175,6 +175,29 @@ def update_realisasi(realisasi_id):
         raise BadRequest(str(e))
 
 
+@realisasi_bp.route("/<uuid:realisasi_id>/nd", methods=["PATCH"])
+@require_auth
+@require_permission("realisasi.create")
+def update_realisasi_nd(realisasi_id):
+    division_id = _get_division_id()
+    payload = request.get_json(silent=True)
+    if payload is None:
+        raise BadRequest("Payload request harus berformat JSON.")
+
+    try:
+        result = RealisasiService.update_nd_pembanding(
+            realisasi_id=realisasi_id,
+            division_id=division_id,
+            user_id=g.user.id,
+            data=payload,
+        )
+        return jsonify({"message": "Data ND & pembanding berhasil diperbarui.", "data": result}), 200
+    except PermissionError as e:
+        raise Forbidden(str(e))
+    except ValueError as e:
+        raise BadRequest(str(e))
+
+
 @realisasi_bp.route("/<uuid:realisasi_id>/submit", methods=["POST"])
 @require_auth
 @require_permission("realisasi.create")

@@ -143,7 +143,7 @@ export default function TeamPage() {
             {r.is_admin ? (
               <span
                 className="text-[11px] font-medium text-neutral-400 px-2 py-1"
-                title="Akun Superadmin tidak dapat di-reset oleh admin."
+                title="Akun Superadmin tidak dapat direset oleh admin divisi."
               >
                 Superadmin
               </span>
@@ -215,7 +215,7 @@ export default function TeamPage() {
         <div className="rounded-2xl border border-neutral-200/70 bg-white p-12 text-center dark:border-neutral-800/70 dark:bg-neutral-900">
           <EmptyState
             title="Belum ada anggota tim"
-            description={`Belum ada pengguna yang di-assign ke divisi ${activeDivision?.label || "ini"}.`}
+            description={`Belum ada anggota tim yang ditugaskan di divisi ${activeDivision?.label || "ini"}.`}
           />
         </div>
       ) : (

@@ -203,7 +203,7 @@ export default function CnUsageListPage() {
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <PageHeader
           title="CN Terpakai"
-          description="Pencatatan pemakaian Credit Note terhadap nomor DO, Kwitansi, dan mutasi BR4."
+          description="Catat pemakaian Credit Note untuk memotong tagihan DO, kwitansi, maupun mutasi BR4."
         />
         {canUsage && (
           <div className="flex flex-wrap items-center gap-2">
@@ -237,7 +237,7 @@ export default function CnUsageListPage() {
           </div>
         </div>
         <div className="rounded-xl border border-neutral-200/80 bg-white p-4 shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
-          <div className="text-xs text-neutral-500">Nilai Pemakaian (Absolut)</div>
+          <div className="text-xs text-neutral-500">Total Nilai Pemakaian</div>
           <div className="mt-1 font-mono text-2xl font-bold text-neutral-900 dark:text-white">
             {formatRupiah(kpi.totalNominal)}
           </div>

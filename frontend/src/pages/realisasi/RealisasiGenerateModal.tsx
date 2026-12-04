@@ -50,10 +50,10 @@ export function RealisasiGenerateModal({
       const data = await generateRealisasiPreview({ periode_month: periodeMonth });
       setPreviewData(data);
       if (data.total_kwitansi_tersedia === 0) {
-        setErrorMsg("Tidak ditemukan kwitansi berstatus APPROVED untuk periode ini yang belum di-generate.");
+        setErrorMsg("Belum ada kwitansi berstatus disetujui yang siap diproses untuk periode ini.");
       }
     } catch (err) {
-      setErrorMsg(getApiErrorMessage(err, "Gagal memuat pratinjau rollup kwitansi."));
+      setErrorMsg(getApiErrorMessage(err, "Gagal memuat preview kwitansi."));
     } finally {
       setIsPreviewing(false);
     }
@@ -65,7 +65,7 @@ export function RealisasiGenerateModal({
     setIsGenerating(true);
     try {
       const res = await executeGenerateRealisasi({ periode_month: periodeMonth });
-      setSuccessMsg(res.message || "Rollup Realisasi berhasil di-generate!");
+      setSuccessMsg(res.message || "Realisasi berhasil di-generate!");
       setTimeout(() => {
         onSuccess();
         onClose();
@@ -87,10 +87,10 @@ export function RealisasiGenerateModal({
             </div>
             <div>
               <h2 className="text-lg font-bold text-neutral-900 dark:text-white">
-                Generate Realisasi dari Kwitansi (Rollup)
+                Generate Realisasi dari Kwitansi
               </h2>
               <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                Mengagregasikan kwitansi berstatus APPROVED menjadi satu draf realisasi per periode yang dapat mencakup beberapa program promo.
+                Gabungkan kwitansi yang sudah disetujui pada periode tertentu menjadi satu draf realisasi.
               </p>
             </div>
           </div>
@@ -143,7 +143,7 @@ export function RealisasiGenerateModal({
                 ) : (
                   <Sparkles className="size-4 text-primary-500" />
                 )}
-                <span>Pratinjau Dry-Run</span>
+                <span>Lihat Preview</span>
               </Button>
             </div>
           </div>
@@ -158,7 +158,7 @@ export function RealisasiGenerateModal({
                   </div>
                 </div>
                 <div className="rounded-lg bg-white p-2.5 shadow-xs dark:bg-neutral-900">
-                  <div className="text-xs text-neutral-500">Kwitansi Siap Rollup</div>
+                  <div className="text-xs text-neutral-500">Kwitansi Siap Diproses</div>
                   <div className="text-lg font-bold text-neutral-900 dark:text-white">
                     {previewData.total_kwitansi_tersedia}
                   </div>
@@ -240,7 +240,7 @@ export function RealisasiGenerateModal({
             ) : (
               <ChevronRight className="size-4" />
             )}
-            <span>Proses Rollup Realisasi Sekarang</span>
+            <span>Generate Realisasi</span>
           </Button>
         </div>
       </div>

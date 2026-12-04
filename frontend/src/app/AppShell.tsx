@@ -67,12 +67,11 @@ export default function AppShell() {
   // Grouped navigation sections
   const sections = useMemo<SidebarSection[]>(() => {
     const klaimItems: NavItem[] = [
-      { id: "dashboard", label: "Dasbor", path: "/", icon: <LayoutDashboard className="size-4" />, show: true },
+      { id: "dashboard", label: "Dashboard", path: "/", icon: <LayoutDashboard className="size-4" />, show: true },
       { id: "entri", label: "Entri Promo", path: "/promo/entri", icon: <ClipboardList className="size-4" />, show: can(role, "entri.write") },
       { id: "realisasi", label: "Realisasi Promo", path: "/realisasi", icon: <Layers className="size-4" />, show: can(role, "monitoring.read") },
       { id: "claim", label: "Klaim Principal", path: "/claim", icon: <Receipt className="size-4" />, show: can(role, "monitoring.read") },
       { id: "cn", label: "Pembayaran CN", path: "/cn", icon: <CreditCard className="size-4" />, show: can(role, "cn.read") },
-    { id: "cn-terpakai", label: "CN Terpakai", path: "/cn-terpakai", icon: <FileCheck2 className="size-4" />, show: can(role, "cn.read") },
       { id: "cn-terpakai", label: "CN Terpakai", path: "/cn-terpakai", icon: <FileCheck2 className="size-4" />, show: can(role, "cn.read") },
       { id: "rekap-program", label: "Rekap Program", path: "/rekap/program", icon: <TrendingUp className="size-4" />, show: can(role, "monitoring.read") },
       { id: "rekap-aging", label: "Rekap Aging", path: "/rekap/aging", icon: <Clock className="size-4" />, show: can(role, "monitoring.read") },
@@ -81,17 +80,17 @@ export default function AppShell() {
     ].filter((item) => item.show);
 
     const persetujuanItems: NavItem[] = [
-      { id: "approval", label: "Antrian Approval", path: "/approval", icon: <ShieldCheck className="size-4" />, show: can(role, "approval.read") },
-      { id: "supervisor", label: "Dasbor Admin", path: "/admin-divisi", icon: <Gauge className="size-4" />, show: can(role, "approval.read") },
+      { id: "approval", label: "Antrean Approval", path: "/approval", icon: <ShieldCheck className="size-4" />, show: can(role, "approval.read") },
+      { id: "supervisor", label: "Dashboard Admin", path: "/admin-divisi", icon: <Gauge className="size-4" />, show: can(role, "approval.read") },
       { id: "tim", label: "Tim & Akses", path: "/tim", icon: <Users className="size-4" />, show: can(role, "team.read") },
     ].filter((item) => item.show);
 
     const platformItems: NavItem[] = [
-      { id: "platform-dashboard", label: "Dasbor platform", path: "/platform", icon: <LayoutDashboard className="size-4" />, show: isAdmin },
+      { id: "platform-dashboard", label: "Dashboard Platform", path: "/platform", icon: <LayoutDashboard className="size-4" />, show: isAdmin },
       { id: "pengguna", label: "Pengguna", path: "/platform/pengguna", icon: <Users className="size-4" />, show: isAdmin },
       { id: "divisi", label: "Divisi", path: "/platform/divisi", icon: <Building2 className="size-4" />, show: isAdmin },
-      { id: "platform-audit", label: "Audit & keamanan", path: "/platform/audit", icon: <ShieldCheck className="size-4" />, show: isAdmin },
-      { id: "platform-sesi", label: "Sesi aktif", path: "/platform/sesi", icon: <MonitorSmartphone className="size-4" />, show: isAdmin },
+      { id: "platform-audit", label: "Audit & Keamanan", path: "/platform/audit", icon: <ShieldCheck className="size-4" />, show: isAdmin },
+      { id: "platform-sesi", label: "Sesi Aktif", path: "/platform/sesi", icon: <MonitorSmartphone className="size-4" />, show: isAdmin },
     ].filter((item) => item.show);
 
     const result: SidebarSection[] = [];
@@ -121,7 +120,7 @@ export default function AppShell() {
   }, [role, isAdmin]);
 
   const allItems = useMemo<NavItem[]>(() => [
-    { id: "dashboard", label: "Dasbor", path: "/", icon: <LayoutDashboard className="size-4" />, show: true },
+    { id: "dashboard", label: "Dashboard", path: "/", icon: <LayoutDashboard className="size-4" />, show: true },
     { id: "entri", label: "Entri Promo", path: "/promo/entri", icon: <ClipboardList className="size-4" />, show: can(role, "entri.write") },
     { id: "realisasi", label: "Realisasi Promo", path: "/realisasi", icon: <Layers className="size-4" />, show: can(role, "monitoring.read") },
     { id: "claim", label: "Klaim Principal", path: "/claim", icon: <Receipt className="size-4" />, show: can(role, "monitoring.read") },
@@ -131,14 +130,14 @@ export default function AppShell() {
     { id: "rekap-aging", label: "Rekap Aging", path: "/rekap/aging", icon: <Clock className="size-4" />, show: can(role, "monitoring.read") },
     { id: "master", label: "Master Promo", path: "/promo/master", icon: <FileSpreadsheet className="size-4" />, show: can(role, "master.read") },
     { id: "laporan", label: "Laporan", path: "/laporan", icon: <Download className="size-4" />, show: can(role, "monitoring.read") },
-    { id: "approval", label: "Antrian Approval", path: "/approval", icon: <ShieldCheck className="size-4" />, show: can(role, "approval.read") },
-    { id: "supervisor", label: "Dasbor Admin", path: "/admin-divisi", icon: <Gauge className="size-4" />, show: can(role, "approval.read") },
+    { id: "approval", label: "Antrean Approval", path: "/approval", icon: <ShieldCheck className="size-4" />, show: can(role, "approval.read") },
+    { id: "supervisor", label: "Dashboard Admin", path: "/admin-divisi", icon: <Gauge className="size-4" />, show: can(role, "approval.read") },
     { id: "tim", label: "Tim & Akses", path: "/tim", icon: <Users className="size-4" />, show: can(role, "team.read") },
-    { id: "platform-dashboard", label: "Dasbor platform", path: "/platform", icon: <LayoutDashboard className="size-4" />, show: isAdmin },
+    { id: "platform-dashboard", label: "Dashboard Platform", path: "/platform", icon: <LayoutDashboard className="size-4" />, show: isAdmin },
     { id: "pengguna", label: "Pengguna", path: "/platform/pengguna", icon: <Users className="size-4" />, show: isAdmin },
     { id: "divisi", label: "Divisi", path: "/platform/divisi", icon: <Building2 className="size-4" />, show: isAdmin },
-    { id: "platform-audit", label: "Audit & keamanan", path: "/platform/audit", icon: <ShieldCheck className="size-4" />, show: isAdmin },
-    { id: "platform-sesi", label: "Sesi aktif", path: "/platform/sesi", icon: <MonitorSmartphone className="size-4" />, show: isAdmin },
+    { id: "platform-audit", label: "Audit & Keamanan", path: "/platform/audit", icon: <ShieldCheck className="size-4" />, show: isAdmin },
+    { id: "platform-sesi", label: "Sesi Aktif", path: "/platform/sesi", icon: <MonitorSmartphone className="size-4" />, show: isAdmin },
     { id: "profil", label: "Profil", path: "/profil", icon: <User className="size-4" />, show: true },
   ], [role, isAdmin]);
 
