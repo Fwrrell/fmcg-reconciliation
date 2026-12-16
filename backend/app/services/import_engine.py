@@ -1,6 +1,7 @@
 import hashlib
 import io
 import logging
+import re
 import uuid
 import zipfile
 from datetime import date, datetime, timezone
@@ -12,7 +13,7 @@ from app.models.audit import PromoAudit
 from app.models.cn import CnNoAlias, CreditNote
 from app.models.cn_usage import CnUsage
 from app.models.import_model import ImportBatch, ImportRow
-from app.models.promo import Promo, PromoEntri
+from app.models.promo import Promo, PromoCodeAlias, PromoEntri
 from app.models.user import Division
 from app.services.budget_service import (
     ACTIVE_STATUSES,
@@ -23,6 +24,7 @@ from app.services.budget_service import (
 from app.services.cn_usage_service import CnUsageService
 from app.services.importers.br4_importer import parse_br4_excel
 from app.services.importers.fcid_importer import parse_fcid_excel
+from app.services.importers.kwitansi_importer import parse_kwitansi_excel
 from app.services.importers.retur_importer import parse_retur_pdf
 from app.services.importers.vermis_importer import parse_vermis_zip
 from app.services.promo_service import PromoService
@@ -40,6 +42,9 @@ NORMALIZE_FILE_TYPE: Dict[str, str] = {
     "PROMO_VERMIS": "PROMO_VERMIS",
     "NOTA_RETUR": "NOTA_RETUR",
     "CN_BR4": "CN_BR4",
+    "KWITANSI_BP": "KWITANSI_BP",
+    "KWITANSI_FFI": "KWITANSI_BP",
+    "PROMO_KWITANSI": "KWITANSI_BP",
 }
 
 
@@ -109,17 +114,25 @@ def create_staging_batch(
     parsed_payload: Dict[str, Any] = {}
     if file_type == "CN_BR4":
         parsed_payload = parse_br4_excel(file_bytes, filename)
+    elif file_type == "KWITANSI_BP":
+        parsed_payload = parse_kwitansi_excel(
+            file_bytes, filename, default_jenis_promo=forced_jenis_promo
+        )
     elif file_type in ["PROMO_FCID", "PROMO_BP"]:
-        parsed_payload = parse_fcid_excel(file_bytes, filename)
+        parsed_payload = parse_fcid_excel(
+            file_bytes, filename, jenis_promo=forced_jenis_promo
+        )
     elif file_type in ["PROMO_VERMIS", "NOTA_RETUR"]:
         raise ValueError(
             f"Tipe file '{file_type}' tidak diizinkan pada alur upload ini. "
-            "Hanya file Excel (FCID_MONITORING, PROMO_FCID, atau CN_BR4) yang dapat diimpor."
+            "Hanya file Excel (FCID_MONITORING, PROMO_FCID, atau KWITANSI_BP) yang dapat diimpor."
         )
     else:
-        parsed_payload = parse_fcid_excel(file_bytes, filename)
+        parsed_payload = parse_fcid_excel(
+            file_bytes, filename, jenis_promo=forced_jenis_promo
+        )
 
-    if forced_jenis_promo:
+    if forced_jenis_promo and file_type != "KWITANSI_BP":
         clean_jenis = forced_jenis_promo.strip()
         if clean_jenis:
             if "master_promos" in parsed_payload:
@@ -148,13 +161,34 @@ def create_staging_batch(
 
     # Jika file tipe FCID (hanya daftar master promo)
     if "master_promos" in parsed_payload:
+        locked_promos = _existing_locked_promo_map(division_id)
         for p in parsed_payload["master_promos"]:
+            kode_norm = normalize_promo_code(p.get("kode_promo") or "")
+            locked_existing = locked_promos.get(kode_norm) if kode_norm else None
+            raw_bg = p.get("budget_gross")
+            has_positive_budget = raw_bg is not None and Decimal(str(raw_bg)) > Decimal("0")
+
+            if locked_existing is not None:
+                val_status = "WARNING"
+                val_msg = (
+                    f"Program {locked_existing.kode_promo} sudah memiliki plafon terkunci "
+                    f"(Rp {float(locked_existing.budget_gross):,.0f}); akan dilewati saat posting."
+                )
+            elif not has_positive_budget or p.get("budget_warning"):
+                val_status = "WARNING"
+                val_msg = "Nilai budget kosong/0. Program tetap disimpan tanpa batas budget (bisa diupdate nanti)."
+            else:
+                val_status = "VALID"
+                val_msg = None
+
             row = ImportRow(
                 batch_id=batch.id,
                 row_index=p["row_index"],
                 raw_data=p.get("raw_data") or {},
                 parsed_data=p,
-                validation_status="VALID",
+                resolved_promo_id=locked_existing.id if locked_existing else None,
+                validation_status=val_status,
+                validation_message=val_msg,
             )
             rows_to_insert.append(row)
 
@@ -218,6 +252,67 @@ def create_staging_batch(
                 )
             )
 
+    # Jika file tipe Kwitansi Excel (No. BP / No. Kwitansi) -> staging Entri Promo
+    elif file_type == "KWITANSI_BP" and "entries" in parsed_payload:
+        code_map, alias_map, name_map = _build_division_promo_lookup(division_id)
+        existing_docs = _existing_active_doc_norms(division_id)
+        seen_docs: set[str] = set()
+
+        for e in parsed_payload["entries"]:
+            row_status = e.get("row_status")
+            matched_promo: Optional[Promo] = None
+            val_status = "VALID"
+            val_msg: Optional[str] = None
+            is_ignored = False
+
+            if row_status == "ERROR":
+                val_status = "ERROR"
+                val_msg = e.get("error_message") or "Baris kwitansi tidak valid."
+            else:
+                matched_promo, match_note = _resolve_promo_for_kwitansi(
+                    e, code_map, alias_map, name_map
+                )
+                doc_norm = _norm_doc_no(e.get("no_dokumen"))
+                warnings: List[str] = []
+                if matched_promo is None:
+                    warnings.append(
+                        match_note
+                        or f"Master Promo untuk '{e.get('nama_promo') or e.get('kode_promo')}' belum terdaftar."
+                    )
+                if doc_norm:
+                    if doc_norm in existing_docs:
+                        warnings.append(
+                            f"No. BP / Kwitansi '{e.get('no_dokumen')}' sudah terdaftar di Entri Promo."
+                        )
+                    elif doc_norm in seen_docs:
+                        warnings.append(
+                            f"Duplikat No. BP / Kwitansi '{e.get('no_dokumen')}' di dalam file ini."
+                        )
+                    seen_docs.add(doc_norm)
+
+                if warnings:
+                    val_status = "WARNING"
+                    val_msg = " ".join(warnings)
+
+            parsed_row = {
+                **e,
+                "matched_kode_promo": matched_promo.kode_promo if matched_promo else None,
+                "matched_nama_promo": matched_promo.nama_promo if matched_promo else None,
+                "resolved_promo_id": str(matched_promo.id) if matched_promo else None,
+            }
+            rows_to_insert.append(
+                ImportRow(
+                    batch_id=batch.id,
+                    row_index=e["row_index"],
+                    raw_data=e.get("raw_data") or {},
+                    parsed_data=parsed_row,
+                    resolved_promo_id=matched_promo.id if matched_promo else None,
+                    validation_status=val_status,
+                    validation_message=val_msg,
+                    is_ignored=is_ignored,
+                )
+            )
+
     # Jika file tipe Vermis / Nota Retur (memiliki master_promo dan daftar entries)
     elif "entries" in parsed_payload:
         master_info = parsed_payload.get("master_promo") or {}
@@ -238,23 +333,130 @@ def create_staging_batch(
     db.session.bulk_save_objects(rows_to_insert)
 
     batch.total_rows = len(rows_to_insert)
-    if file_type == "CN_BR4":
-        batch.valid_rows = sum(
-            1 for r in rows_to_insert if r.validation_status == "VALID"
-        )
-        batch.warning_rows = sum(
-            1 for r in rows_to_insert if r.validation_status == "WARNING"
-        )
-        batch.error_rows = sum(
-            1 for r in rows_to_insert if r.validation_status == "ERROR"
-        )
-    else:
-        batch.valid_rows = len(rows_to_insert)
-        batch.warning_rows = 0
-        batch.error_rows = 0
+    batch.valid_rows = sum(
+        1 for r in rows_to_insert if r.validation_status == "VALID"
+    )
+    batch.warning_rows = sum(
+        1 for r in rows_to_insert if r.validation_status == "WARNING"
+    )
+    batch.error_rows = sum(
+        1 for r in rows_to_insert if r.validation_status == "ERROR"
+    )
 
     db.session.commit()
     return batch
+
+
+def _existing_locked_promo_map(division_id: uuid.UUID) -> Dict[str, Promo]:
+    promos = Promo.query.filter_by(division_id=division_id).all()
+    locked: Dict[str, Promo] = {}
+    for p in promos:
+        if (
+            bool(getattr(p, "is_budget_locked", False))
+            and p.budget_gross is not None
+            and Decimal(str(p.budget_gross)) > Decimal("0")
+            and p.kode_promo_norm
+        ):
+            locked[p.kode_promo_norm] = p
+    return locked
+
+
+def _norm_doc_no(val: Optional[str]) -> str:
+    if not val:
+        return ""
+    return re.sub(r"\s+", "", str(val).strip().upper())
+
+
+def _norm_promo_name(val: Optional[str]) -> str:
+    if not val:
+        return ""
+    return re.sub(r"\s+", " ", str(val).strip().lower())
+
+
+def _build_division_promo_lookup(
+    division_id: uuid.UUID,
+) -> Tuple[Dict[str, Promo], Dict[str, Promo], Dict[str, List[Promo]]]:
+    promos = Promo.query.filter_by(division_id=division_id).all()
+    code_map: Dict[str, Promo] = {}
+    name_map: Dict[str, List[Promo]] = {}
+    promo_by_id: Dict[uuid.UUID, Promo] = {}
+
+    for p in promos:
+        promo_by_id[p.id] = p
+        if p.kode_promo_norm:
+            code_map[p.kode_promo_norm] = p
+        name_key = _norm_promo_name(p.nama_promo)
+        if name_key:
+            name_map.setdefault(name_key, []).append(p)
+
+    alias_rows = (
+        db.session.query(PromoCodeAlias, Promo)
+        .join(Promo, PromoCodeAlias.promo_id == Promo.id)
+        .filter(Promo.division_id == division_id)
+        .all()
+    )
+    alias_map: Dict[str, Promo] = {
+        al.code_norm: promo for al, promo in alias_rows if al.code_norm
+    }
+    return code_map, alias_map, name_map
+
+
+def _existing_active_doc_norms(division_id: uuid.UUID) -> set[str]:
+    docs = (
+        db.session.query(PromoEntri.no_dokumen)
+        .filter(
+            PromoEntri.division_id == division_id,
+            PromoEntri.status.in_(ACTIVE_STATUSES),
+            PromoEntri.no_dokumen.isnot(None),
+        )
+        .all()
+    )
+    return {_norm_doc_no(row[0]) for row in docs if _norm_doc_no(row[0])}
+
+
+def _resolve_promo_for_kwitansi(
+    entry: Dict[str, Any],
+    code_map: Dict[str, Promo],
+    alias_map: Dict[str, Promo],
+    name_map: Dict[str, List[Promo]],
+) -> Tuple[Optional[Promo], Optional[str]]:
+    kode_candidate = str(entry.get("kode_promo") or "").strip()
+    nama_candidate = str(entry.get("nama_promo") or "").strip()
+    jenis_hint = str(entry.get("jenis_promo") or "").strip().upper()
+
+    for cand in (kode_candidate, nama_candidate):
+        norm = normalize_promo_code(cand)
+        if norm and norm in code_map:
+            return code_map[norm], None
+        if norm and norm in alias_map:
+            return alias_map[norm], None
+
+    name_key = _norm_promo_name(nama_candidate)
+    if name_key and name_key in name_map:
+        matches = name_map[name_key]
+        if len(matches) == 1:
+            return matches[0], None
+        filtered = [m for m in matches if not m.is_hidden]
+        if jenis_hint:
+            by_type = [m for m in filtered if m.jenis_promo == jenis_hint]
+            if len(by_type) == 1:
+                return by_type[0], None
+        if len(filtered) == 1:
+            return filtered[0], None
+        return (
+            None,
+            f"Ditemukan {len(matches)} Master Promo bernama '{nama_candidate}'. Pilih Master Promo secara manual.",
+        )
+
+    return None, f"Master Promo untuk '{nama_candidate or kode_candidate}' belum terdaftar."
+
+
+def recompute_batch_counts(batch: ImportBatch) -> None:
+    """Recalculate active staging row counts after row edits or ignore toggles."""
+    active_rows = ImportRow.query.filter_by(batch_id=batch.id, is_ignored=False).all()
+    batch.valid_rows = sum(1 for r in active_rows if r.validation_status == "VALID")
+    batch.warning_rows = sum(1 for r in active_rows if r.validation_status == "WARNING")
+    batch.error_rows = sum(1 for r in active_rows if r.validation_status == "ERROR")
 
 
 def _validate_existing_promo_for_batch(promo: Promo, row_count: int, batch_nominal: Decimal) -> None:
@@ -298,9 +500,10 @@ def post_staging_batch(
     if batch.status == "POSTED":
         summary = batch.summary or {}
         created_promos = summary.get("created_promos", 0)
+        updated_promos = summary.get("updated_promos", 0)
         created_entries = summary.get("created_entries", 0)
         created_usages = summary.get("created_usages", 0)
-        if created_promos == 0 and created_entries == 0 and created_usages == 0:
+        if created_promos == 0 and updated_promos == 0 and created_entries == 0 and created_usages == 0:
             is_empty_posted = True
             logger.info(
                 "Batch %s berstatus POSTED namun belum menghasilkan master promo / entri (0 promo, 0 entri). Mengizinkan re-posting.",
@@ -317,6 +520,8 @@ def post_staging_batch(
     )
 
     created_promos_count = 0
+    updated_promos_count = 0
+    skipped_promos_count = 0
     created_entries_count = 0
     created_usages_count = 0
     created_usage_id: Optional[str] = None
@@ -324,7 +529,14 @@ def post_staging_batch(
     target_file_type = normalize_file_type(batch.file_type)
 
     # Fallback cerdas: jika tipe belum kanonikal / tidak dikenal, periksa sampel baris staging
-    if target_file_type not in ["PROMO_FCID", "PROMO_BP", "PROMO_VERMIS", "NOTA_RETUR", "CN_BR4"]:
+    if target_file_type not in [
+        "PROMO_FCID",
+        "PROMO_BP",
+        "PROMO_VERMIS",
+        "NOTA_RETUR",
+        "CN_BR4",
+        "KWITANSI_BP",
+    ]:
         if rows:
             first_parsed = rows[0].parsed_data or {}
             if "kode_promo" in first_parsed and "nama_promo" in first_parsed:
@@ -345,31 +557,108 @@ def post_staging_batch(
     if batch.file_type != target_file_type:
         batch.file_type = target_file_type
 
-    # 1. Kasus PROMO_FCID (ON INVOICE) -> Hanya membuat Master Promo (Q1)
+    # 1. Kasus PROMO_FCID (Monitoring FCID) -> Membuat / update selektif Master Promo (non-PPN / DPP)
     if target_file_type in ["PROMO_FCID", "PROMO_BP", "FCID_MONITORING"]:
+        updated_promo_ids: List[uuid.UUID] = []
         for r in rows:
-            data = r.parsed_data
-            promo_payload = {
-                "division_id": batch.division_id,
-                "kode_promo": data["kode_promo"],
-                "nama_promo": data["nama_promo"],
-                "jenis_promo": data.get("jenis_promo") or "ON_INVOICE",
-                "periode_type": data.get("periode_type") or "MONTH",
-                "periode_start": data.get("periode_start"),
-                "periode_end": data.get("periode_end"),
-                "budget_gross": data.get("budget_gross"),
-                "budget_dpp": data.get("budget_dpp"),
-                "budget_soft": data.get("budget_soft"),
-                "is_budget_locked": bool(
-                    data.get("budget_gross") or data.get("budget_dpp")
-                ),
-                "status": "APPROVED",
-            }
-            promo = PromoService.get_or_create_promo(promo_payload, user_id)
-            if hasattr(promo, "budget_soft") and data.get("budget_soft") is not None:
-                promo.budget_soft = float(data["budget_soft"])
-            r.resolved_promo_id = promo.id
-            created_promos_count += 1
+            data = r.parsed_data or {}
+            kode_promo = data["kode_promo"]
+            kode_norm = normalize_promo_code(kode_promo)
+
+            raw_budget = (
+                data.get("budget_gross")
+                if data.get("budget_gross") is not None
+                else data.get("budget_dpp")
+            )
+            has_positive_budget = (
+                raw_budget is not None and Decimal(str(raw_budget)) > Decimal("0")
+            )
+            budget_val = float(quantize_money(raw_budget)) if has_positive_budget else None
+
+            soft_raw = data.get("budget_soft")
+            budget_soft_val = (
+                float(quantize_money(soft_raw))
+                if soft_raw is not None and Decimal(str(soft_raw)) > Decimal("0")
+                else None
+            )
+
+            existing = (
+                db.session.query(Promo)
+                .filter_by(division_id=batch.division_id, kode_promo_norm=kode_norm)
+                .first()
+            )
+
+            if existing is None:
+                promo_payload = {
+                    "division_id": batch.division_id,
+                    "kode_promo": kode_promo,
+                    "nama_promo": data["nama_promo"],
+                    "jenis_promo": data.get("jenis_promo") or "ON_INVOICE",
+                    "periode_type": data.get("periode_type") or "MONTH",
+                    "periode_start": data.get("periode_start"),
+                    "periode_end": data.get("periode_end"),
+                    "is_ppn_included": False,
+                    "budget_gross": budget_val,
+                    "budget_dpp": budget_val,
+                    "budget_soft": budget_soft_val,
+                    "is_budget_locked": has_positive_budget,
+                    "status": "APPROVED",
+                }
+                promo = PromoService.create_master_promo(promo_payload, user_id)
+                if hasattr(promo, "budget_soft") and budget_soft_val is not None:
+                    promo.budget_soft = budget_soft_val
+                PromoService.log_audit("promo", promo.id, "CREATE", user_id, batch.division_id)
+                r.resolved_promo_id = promo.id
+                created_promos_count += 1
+            elif (
+                bool(getattr(existing, "is_budget_locked", False))
+                and existing.budget_gross is not None
+                and Decimal(str(existing.budget_gross)) > Decimal("0")
+            ):
+                # Do not overwrite locked budgets configured/edited by Admin
+                r.resolved_promo_id = existing.id
+                r.validation_status = "WARNING"
+                r.validation_message = (
+                    f"Program {existing.kode_promo} sudah memiliki plafon terkunci "
+                    f"(Rp {float(existing.budget_gross):,.0f}); dilewati saat posting."
+                )
+                skipped_promos_count += 1
+            else:
+                old_gross = existing.budget_gross
+                old_locked = bool(getattr(existing, "is_budget_locked", False))
+                existing.budget_gross = budget_val
+                existing.budget_dpp = budget_val
+                existing.is_ppn_included = False
+                existing.is_budget_locked = has_positive_budget
+                if budget_soft_val is not None and hasattr(existing, "budget_soft"):
+                    existing.budget_soft = budget_soft_val
+                existing.updated_at = datetime.now(timezone.utc)
+                updated_promo_ids.append(existing.id)
+                db.session.add(
+                    PromoAudit(
+                        entity="promo",
+                        entity_id=existing.id,
+                        action="FCID_BUDGET_UPDATE",
+                        field="budget_gross",
+                        old_value=None if old_gross is None else str(old_gross),
+                        new_value=None if budget_val is None else str(budget_val),
+                        actor_id=user_id,
+                        division_id=batch.division_id,
+                        detail={
+                            "import_batch_id": str(batch.id),
+                            "filename": batch.filename,
+                            "old_is_budget_locked": old_locked,
+                            "new_is_budget_locked": has_positive_budget,
+                        },
+                    )
+                )
+                r.resolved_promo_id = existing.id
+                updated_promos_count += 1
+
+        db.session.flush()
+        if updated_promo_ids:
+            sync_promo_visibility(updated_promo_ids)
+        recompute_batch_counts(batch)
 
     # 2. Kasus PROMO_VERMIS (CASH / OFF INVOICE KINO GT) -> Master Promo + N Entri
     elif target_file_type in ["PROMO_VERMIS", "VERMIS_GT"]:
@@ -586,6 +875,106 @@ def post_staging_batch(
         created_usages_count = 1
         created_usage_id = str(usage.id)
 
+    # 5. Kasus KWITANSI_BP -> Posting ke Entri Promo (terhubung ke Master Promo existing)
+    elif target_file_type == "KWITANSI_BP":
+        eligible_rows = [r for r in rows if r.validation_status != "ERROR"]
+        if not eligible_rows:
+            raise ValueError(
+                "Tidak ada baris kwitansi yang siap diposting pada batch ini."
+            )
+
+        code_map, alias_map, name_map = _build_division_promo_lookup(batch.division_id)
+        resolved_pairs: List[Tuple[ImportRow, Promo]] = []
+        unresolved_labels: List[str] = []
+
+        for r in eligible_rows:
+            p_data = r.parsed_data or {}
+            promo: Optional[Promo] = None
+            if r.resolved_promo_id:
+                candidate = db.session.get(Promo, r.resolved_promo_id)
+                if candidate and candidate.division_id == batch.division_id:
+                    promo = candidate
+            if promo is None:
+                promo, _ = _resolve_promo_for_kwitansi(
+                    p_data, code_map, alias_map, name_map
+                )
+            if promo is None:
+                unresolved_labels.append(
+                    f"Baris {r.row_index} ({p_data.get('no_dokumen') or p_data.get('nama_promo') or '-'})"
+                )
+            else:
+                resolved_pairs.append((r, promo))
+
+        if unresolved_labels:
+            preview = ", ".join(unresolved_labels[:5])
+            suffix = (
+                f" dan {len(unresolved_labels) - 5} baris lainnya"
+                if len(unresolved_labels) > 5
+                else ""
+            )
+            raise ValueError(
+                f"Master Promo belum ditemukan untuk {preview}{suffix}. "
+                "Daftarkan Master Promo terlebih dahulu, pilih Master Promo pada baris terkait, atau abaikan baris tersebut."
+            )
+
+        rows_by_promo: Dict[uuid.UUID, List[Tuple[ImportRow, Promo]]] = {}
+        for r, promo in resolved_pairs:
+            rows_by_promo.setdefault(promo.id, []).append((r, promo))
+
+        for promo_id, group in rows_by_promo.items():
+            promo_obj = group[0][1]
+            total_nom = sum(
+                Decimal(str((r.parsed_data or {}).get("nominal") or 0))
+                for r, _ in group
+            )
+            _validate_existing_promo_for_batch(promo_obj, len(group), total_nom)
+
+        submitted_now = datetime.now(timezone.utc)
+        touched_promo_ids: List[uuid.UUID] = []
+        for promo_id, group in rows_by_promo.items():
+            touched_promo_ids.append(promo_id)
+            promo_obj = group[0][1]
+            for r, _ in group:
+                p_data = r.parsed_data or {}
+                nominal_dec = quantize_money(Decimal(str(p_data.get("nominal") or 0)))
+                pph_dec = quantize_money(Decimal(str(p_data.get("pph_amount") or 0)))
+                entri = PromoEntri(
+                    promo_id=promo_id,
+                    division_id=batch.division_id,
+                    outlet_name=p_data.get("outlet_name"),
+                    no_dokumen=p_data.get("no_dokumen"),
+                    periode_month=p_data.get("periode_month"),
+                    nominal=float(nominal_dec),
+                    is_ppn_included=bool(p_data.get("is_ppn_included", True)),
+                    kriteria=p_data.get("kriteria") or p_data.get("type") or promo_obj.jenis_promo,
+                    pph_rate=None,
+                    pph_amount=float(pph_dec),
+                    source="IMPORT",
+                    status="SUBMITTED",
+                    created_by=user_id,
+                    submitted_at=submitted_now,
+                    provenance={
+                        "import_batch_id": str(batch.id),
+                        "filename": batch.filename,
+                        "source": "KWITANSI_BP_EXCEL",
+                        "no_bp": p_data.get("no_bp"),
+                        "nominal_kwitansi": p_data.get("nominal_kwitansi"),
+                        "nominal_adj": p_data.get("nominal_adj"),
+                        "nsfp_no": p_data.get("nsfp_no"),
+                        "nsfp_dpp": p_data.get("nsfp_dpp"),
+                        "nsfp_ppn": p_data.get("nsfp_ppn"),
+                        "pph_done": p_data.get("pph_done"),
+                    },
+                )
+                db.session.add(entri)
+                r.resolved_promo_id = promo_id
+                created_entries_count += 1
+
+        db.session.flush()
+        for pid in touched_promo_ids:
+            sync_auto_promo_budget(pid)
+        sync_promo_visibility(touched_promo_ids)
+
     else:
         raise ValueError(f"Tipe berkas '{batch.file_type}' tidak dikenali untuk diposting.")
 
@@ -594,6 +983,8 @@ def post_staging_batch(
     batch.summary = {
         **(batch.summary or {}),
         "created_promos": created_promos_count,
+        "updated_promos": updated_promos_count,
+        "skipped_promos": skipped_promos_count,
         "created_entries": created_entries_count,
         "created_usages": created_usages_count,
         "usage_id": created_usage_id,
@@ -606,10 +997,86 @@ def post_staging_batch(
         "batch_id": str(batch.id),
         "status": "POSTED",
         "created_promos": created_promos_count,
+        "updated_promos": updated_promos_count,
+        "skipped_promos": skipped_promos_count,
         "created_entries": created_entries_count,
         "created_usages": created_usages_count,
         "usage_id": created_usage_id,
     }
+
+
+def update_staging_row_item(
+    batch: ImportBatch,
+    row: ImportRow,
+    payload: Dict[str, Any],
+) -> ImportRow:
+    """Update staging row ignore flag, parsed_data, or linked Master Promo, and refresh counts."""
+    if "resolved_promo_id" in payload:
+        raw_promo_id = payload.get("resolved_promo_id")
+        if raw_promo_id:
+            try:
+                promo_uuid = uuid.UUID(str(raw_promo_id))
+            except ValueError as exc:
+                raise ValueError("Format resolved_promo_id tidak valid.") from exc
+            promo = db.session.get(Promo, promo_uuid)
+            if not promo or promo.division_id != batch.division_id:
+                raise ValueError("Master Promo tidak ditemukan pada divisi ini.")
+            row.resolved_promo_id = promo.id
+            row.parsed_data = {
+                **(row.parsed_data or {}),
+                "matched_kode_promo": promo.kode_promo,
+                "matched_nama_promo": promo.nama_promo,
+                "resolved_promo_id": str(promo.id),
+            }
+            if not row.is_ignored and (row.parsed_data or {}).get("row_status") != "ERROR":
+                row.validation_status = "VALID"
+                row.validation_message = None
+        else:
+            row.resolved_promo_id = None
+            row.parsed_data = {
+                **(row.parsed_data or {}),
+                "matched_kode_promo": None,
+                "matched_nama_promo": None,
+                "resolved_promo_id": None,
+            }
+            if not row.is_ignored and batch.file_type == "KWITANSI_BP" and (row.parsed_data or {}).get("row_status") != "ERROR":
+                row.validation_status = "WARNING"
+                row.validation_message = "Master Promo belum dipilih."
+
+    if "parsed_data" in payload and isinstance(payload["parsed_data"], dict):
+        row.parsed_data = {**(row.parsed_data or {}), **payload["parsed_data"]}
+
+    if "is_ignored" in payload:
+        row.is_ignored = bool(payload["is_ignored"])
+        if row.is_ignored:
+            row.validation_status = "IGNORED"
+        else:
+            p_data = row.parsed_data or {}
+            if p_data.get("row_status") == "ERROR":
+                row.validation_status = "ERROR"
+            elif batch.file_type == "KWITANSI_BP" and row.resolved_promo_id is None:
+                row.validation_status = "WARNING"
+            elif batch.file_type == "CN_BR4" and p_data.get("is_cn") and not p_data.get("resolved_credit_note_id"):
+                row.validation_status = "WARNING"
+            elif normalize_file_type(batch.file_type) in ("PROMO_FCID", "PROMO_BP"):
+                raw_bg = p_data.get("budget_gross")
+                has_budget = raw_bg is not None and Decimal(str(raw_bg)) > Decimal("0")
+                is_locked_msg = "plafon terkunci" in (row.validation_message or "").lower()
+                if is_locked_msg or not has_budget or p_data.get("budget_warning"):
+                    row.validation_status = "WARNING"
+                    if not row.validation_message:
+                        row.validation_message = (
+                            "Nilai budget kosong/0. Program tetap disimpan tanpa batas budget (bisa diupdate nanti)."
+                        )
+                else:
+                    row.validation_status = "VALID"
+            else:
+                row.validation_status = "VALID"
+
+    db.session.flush()
+    recompute_batch_counts(batch)
+    db.session.commit()
+    return row
 
 
 def cancel_staging_batch(batch_id: uuid.UUID, user_id: uuid.UUID) -> Dict[str, Any]:

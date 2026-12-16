@@ -337,39 +337,46 @@ def update_master(promo_id):
             promo.max_entri = val_max
 
     ppn_rate = float(promo.ppn_rate or 11.0)
+    has_dpp_key = "budget_dpp" in payload
+    has_gross_key = "budget_gross" in payload
+    bd_val = payload.get("budget_dpp")
+    bg_val = payload.get("budget_gross")
+    has_pos_dpp = has_dpp_key and bd_val is not None and bd_val != "" and float(bd_val) > 0
+    has_pos_gross = has_gross_key and bg_val is not None and bg_val != "" and float(bg_val) > 0
+
     if "is_budget_locked" in payload and payload["is_budget_locked"] is False:
         promo.is_budget_locked = False
         sync_auto_promo_budget(promo.id)
-    elif "budget_gross" in payload:
-        bg = payload["budget_gross"]
-        if bg is not None and bg != "" and float(bg) > 0:
-            promo.budget_gross = float(quantize_money(bg))
-            promo.budget_dpp = calculate_dpp(promo.budget_gross, promo.is_ppn_included, ppn_rate)
-            promo.is_budget_locked = True
+    elif has_pos_dpp:
+        dpp_dec = quantize_money(bd_val)
+        promo.budget_dpp = float(dpp_dec)
+        if has_pos_gross:
+            promo.budget_gross = float(quantize_money(bg_val))
+        elif promo.is_ppn_included:
+            promo.budget_gross = float(
+                quantize_money(dpp_dec * (Decimal("1") + Decimal(str(ppn_rate)) / Decimal("100")))
+            )
         else:
-            promo.budget_gross = None
-            promo.budget_dpp = None
-            promo.is_budget_locked = bool(payload.get("is_budget_locked", False))
-            if not promo.is_budget_locked:
-                sync_auto_promo_budget(promo.id)
-    elif "budget_dpp" in payload:
-        bd = payload["budget_dpp"]
-        if bd is not None and bd != "" and float(bd) > 0:
-            dpp_dec = quantize_money(bd)
-            promo.budget_dpp = float(dpp_dec)
-            if promo.is_ppn_included:
-                promo.budget_gross = float(
-                    quantize_money(dpp_dec * (Decimal("1") + Decimal(str(ppn_rate)) / Decimal("100")))
-                )
-            else:
-                promo.budget_gross = float(dpp_dec)
-            promo.is_budget_locked = True
+            promo.budget_gross = float(dpp_dec)
+        promo.is_budget_locked = True
+    elif has_pos_gross:
+        promo.budget_gross = float(quantize_money(bg_val))
+        promo.budget_dpp = float(calculate_dpp(promo.budget_gross, promo.is_ppn_included, ppn_rate))
+        promo.is_budget_locked = True
+    elif has_gross_key or has_dpp_key:
+        promo.budget_gross = None
+        promo.budget_dpp = None
+        promo.is_budget_locked = bool(payload.get("is_budget_locked", False))
+        if not promo.is_budget_locked:
+            sync_auto_promo_budget(promo.id)
+    elif "is_ppn_included" in payload and promo.budget_dpp is not None and float(promo.budget_dpp) > 0:
+        dpp_dec = quantize_money(promo.budget_dpp)
+        if promo.is_ppn_included:
+            promo.budget_gross = float(
+                quantize_money(dpp_dec * (Decimal("1") + Decimal(str(ppn_rate)) / Decimal("100")))
+            )
         else:
-            promo.budget_dpp = None
-            promo.budget_gross = None
-            promo.is_budget_locked = bool(payload.get("is_budget_locked", False))
-            if not promo.is_budget_locked:
-                sync_auto_promo_budget(promo.id)
+            promo.budget_gross = float(dpp_dec)
 
     sync_promo_visibility([promo.id])
     PromoService.log_audit("promo", promo.id, "UPDATE", g.user.id, promo.division_id)

@@ -1,0 +1,433 @@
+import io
+import uuid
+from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import openpyxl
+import pytest
+
+from app import create_app
+from app.models.audit import PromoAudit
+from app.models.import_model import ImportBatch, ImportRow
+from app.models.promo import Promo
+from app.services.import_engine import (
+    create_staging_batch,
+    post_staging_batch,
+    update_staging_row_item,
+)
+from app.services.importers.fcid_importer import parse_fcid_excel
+from app.services.promo_service import PromoService
+
+
+def _build_fcid_xlsx(headers: list[str], rows: list[list[object]]) -> bytes:
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "FCID"
+    ws.append(headers)
+    for row in rows:
+        ws.append(row)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def test_parse_fcid_on_invoice_uses_promo_claim_amount_without_leak():
+    xlsx = _build_fcid_xlsx(
+        [
+            "promotion_code",
+            "promotion_desc",
+            "promo_start_date",
+            "promo_end_date",
+            "promo_claim_amount",
+            "promo_claim_balance",
+            "promo_budget_hard",
+            "promo_budget_soft",
+        ],
+        [
+            [
+                "FFI-OI-001",
+                "Program On Invoice Oktober",
+                "2026-10-01",
+                "2026-10-31",
+                "1,250,000.50",
+                9999999,
+                777777,
+                "500,000",
+            ],
+            # Zero claim amount must NOT leak to promo_budget_hard
+            [
+                "FFI-OI-002",
+                "Program Budget Kosong",
+                "2026-10-01",
+                "2026-10-31",
+                0,
+                500000,
+                888888,
+                None,
+            ],
+        ],
+    )
+
+    parsed = parse_fcid_excel(xlsx, "ON INVOICE FFI OKT 2026.xlsx", jenis_promo="ON_INVOICE")
+    assert parsed["summary"]["budget_source_column"] == "promo_claim_amount"
+    promos = parsed["master_promos"]
+    assert len(promos) == 2
+
+    p0 = promos[0]
+    assert p0["jenis_promo"] == "ON_INVOICE"
+    assert p0["is_ppn_included"] is False
+    assert p0["budget_gross"] == 1250000.5
+    assert p0["budget_dpp"] == 1250000.5
+    assert p0["budget_soft"] == 500000.0
+    assert p0["is_budget_locked"] is True
+    assert p0["budget_warning"] is False
+
+    p1 = promos[1]
+    assert p1["budget_gross"] is None
+    assert p1["budget_dpp"] is None
+    assert p1["is_budget_locked"] is False
+    assert p1["budget_warning"] is True
+    assert p1["raw_data"]["promo_claim_amount"] == 0.0
+    assert p1["raw_data"]["promo_budget_hard"] == 888888.0
+
+
+def test_parse_fcid_cash_uses_promo_claim_balance_and_legacy_fallback():
+    xlsx_cash = _build_fcid_xlsx(
+        [
+            "promotion_code",
+            "promo_desc",
+            "promo_start_date",
+            "promo_end_date",
+            "promo_claim_amount",
+            "promo_claim_balance",
+            "promo_budget_hard",
+        ],
+        [
+            [
+                "FFI-CSH-001",
+                "Program Kas Oktober",
+                "01/10/2026",
+                "31/10/2026",
+                900000,
+                "2.500.000,75",
+                100000,
+            ],
+            [
+                "FFI-CSH-002",
+                "Program Kas Saldo Nol",
+                "01/10/2026",
+                "31/10/2026",
+                900000,
+                "-",
+                500000,
+            ],
+        ],
+    )
+
+    parsed_cash = parse_fcid_excel(xlsx_cash, "KAS FFI OKT 2026.xlsx", jenis_promo="CASH")
+    assert parsed_cash["summary"]["budget_source_column"] == "promo_claim_balance"
+    assert parsed_cash["master_promos"][0]["jenis_promo"] == "CASH"
+    assert parsed_cash["master_promos"][0]["budget_gross"] == 2500000.75
+    assert parsed_cash["master_promos"][0]["budget_dpp"] == 2500000.75
+    assert parsed_cash["master_promos"][0]["periode_start"] == "2026-10-01"
+    assert parsed_cash["master_promos"][1]["budget_gross"] is None
+    assert parsed_cash["master_promos"][1]["budget_warning"] is True
+
+    # Legacy sheet without promo_claim_amount / promo_claim_balance falls back to Promo Budget Hard
+    xlsx_legacy = _build_fcid_xlsx(
+        ["Promotion Code", "Promotion Desc", "Promo Budget Hard"],
+        [["LEGACY-01", "Legacy FCID", 10000000]],
+    )
+    parsed_legacy = parse_fcid_excel(xlsx_legacy, "fcid.xlsx")
+    assert parsed_legacy["summary"]["budget_source_column"] == "promo_budget_hard"
+    assert parsed_legacy["master_promos"][0]["budget_gross"] == 10000000.0
+
+
+def test_fcid_staging_warning_counts_and_unignore():
+    app = create_app()
+    div_id = uuid.uuid4()
+    user_id = uuid.uuid4()
+
+    xlsx = _build_fcid_xlsx(
+        ["promotion_code", "promotion_desc", "promo_claim_amount"],
+        [
+            ["FCID-OK-1", "Program Valid", 3000000],
+            ["FCID-ZERO-2", "Program Budget Nol", 0],
+        ],
+    )
+
+    with app.app_context():
+        with patch("app.services.import_engine.db.session") as mock_session, \
+             patch("app.services.import_engine._existing_locked_promo_map", return_value={}):
+            mock_session.get.return_value = SimpleNamespace(code="FFI")
+            batch = create_staging_batch(
+                division_id=div_id,
+                user_id=user_id,
+                filename="ON INVOICE FFI OKT 2026.xlsx",
+                file_bytes=xlsx,
+                forced_file_type="FCID_MONITORING",
+                forced_jenis_promo="ON_INVOICE",
+            )
+            assert batch.file_type == "PROMO_FCID"
+            assert batch.total_rows == 2
+            assert batch.valid_rows == 1
+            assert batch.warning_rows == 1
+            assert batch.error_rows == 0
+
+            rows = mock_session.bulk_save_objects.call_args[0][0]
+            assert rows[0].validation_status == "VALID"
+            assert rows[1].validation_status == "WARNING"
+
+        # Toggling ignore off restores WARNING for zero-budget FCID row
+        warn_row = rows[1]
+        batch_obj = SimpleNamespace(
+            id=uuid.uuid4(),
+            division_id=div_id,
+            file_type="PROMO_FCID",
+            status="STAGED",
+            valid_rows=1,
+            warning_rows=1,
+            error_rows=0,
+        )
+        with patch("app.services.import_engine.db.session"), \
+             patch("app.services.import_engine.ImportRow.query") as mock_rq:
+            mock_rq.filter_by.return_value.all.return_value = rows
+            update_staging_row_item(batch_obj, warn_row, {"is_ignored": True})
+            assert warn_row.validation_status == "IGNORED"
+            assert batch_obj.warning_rows == 0
+
+            update_staging_row_item(batch_obj, warn_row, {"is_ignored": False})
+            assert warn_row.validation_status == "WARNING"
+            assert batch_obj.warning_rows == 1
+
+
+def test_fcid_selective_reimport_create_update_and_skip_locked():
+    app = create_app()
+    div_id = uuid.uuid4()
+    user_id = uuid.uuid4()
+    batch_id = uuid.uuid4()
+
+    batch_obj = SimpleNamespace(
+        id=batch_id,
+        division_id=div_id,
+        file_type="PROMO_FCID",
+        filename="ON INVOICE FFI OKT 2026.xlsx",
+        status="STAGED",
+        summary={},
+        valid_rows=3,
+        warning_rows=1,
+        error_rows=0,
+    )
+
+    # 1) New promo with positive budget
+    row_new = SimpleNamespace(
+        id=uuid.uuid4(),
+        row_index=1,
+        is_ignored=False,
+        resolved_promo_id=None,
+        validation_status="VALID",
+        validation_message=None,
+        parsed_data={
+            "kode_promo": "NEW-001",
+            "nama_promo": "Promo Baru",
+            "jenis_promo": "ON_INVOICE",
+            "periode_type": "MONTH",
+            "budget_gross": 4000000.0,
+            "budget_dpp": 4000000.0,
+            "budget_soft": 500000.0,
+        },
+    )
+    # 2) New promo with zero/empty budget -> unlocked
+    row_zero = SimpleNamespace(
+        id=uuid.uuid4(),
+        row_index=2,
+        is_ignored=False,
+        resolved_promo_id=None,
+        validation_status="WARNING",
+        validation_message="Nilai budget kosong/0",
+        parsed_data={
+            "kode_promo": "ZERO-002",
+            "nama_promo": "Promo Kosong",
+            "jenis_promo": "ON_INVOICE",
+            "periode_type": "MONTH",
+            "budget_gross": None,
+            "budget_dpp": None,
+        },
+    )
+    # 3) Existing unlocked promo (budget 0) -> selective UPDATE
+    unlocked_promo = SimpleNamespace(
+        id=uuid.uuid4(),
+        division_id=div_id,
+        kode_promo="UPD-003",
+        kode_promo_norm="upd003",
+        is_budget_locked=False,
+        budget_gross=0.0,
+        budget_dpp=0.0,
+        budget_soft=None,
+        is_ppn_included=True,
+        updated_at=None,
+    )
+    row_update = SimpleNamespace(
+        id=uuid.uuid4(),
+        row_index=3,
+        is_ignored=False,
+        resolved_promo_id=None,
+        validation_status="VALID",
+        validation_message=None,
+        parsed_data={
+            "kode_promo": "UPD-003",
+            "nama_promo": "Promo Diperbarui",
+            "jenis_promo": "ON_INVOICE",
+            "periode_type": "MONTH",
+            "budget_gross": 7500000.0,
+            "budget_dpp": 7500000.0,
+            "budget_soft": 1000000.0,
+        },
+    )
+    # 4) Existing locked promo (> 0) -> SKIP
+    locked_promo = SimpleNamespace(
+        id=uuid.uuid4(),
+        division_id=div_id,
+        kode_promo="LOCK-004",
+        kode_promo_norm="lock004",
+        is_budget_locked=True,
+        budget_gross=9000000.0,
+        budget_dpp=9000000.0,
+    )
+    row_skip = SimpleNamespace(
+        id=uuid.uuid4(),
+        row_index=4,
+        is_ignored=False,
+        resolved_promo_id=None,
+        validation_status="VALID",
+        validation_message=None,
+        parsed_data={
+            "kode_promo": "LOCK-004",
+            "nama_promo": "Promo Terkunci",
+            "jenis_promo": "ON_INVOICE",
+            "periode_type": "MONTH",
+            "budget_gross": 12000000.0,
+            "budget_dpp": 12000000.0,
+        },
+    )
+
+    all_rows = [row_new, row_zero, row_update, row_skip]
+    existing_by_norm = {
+        "upd003": unlocked_promo,
+        "lock004": locked_promo,
+    }
+
+    created_payloads = []
+    added_audits = []
+
+    def _create_master_stub(payload, uid):
+        created_payloads.append(payload)
+        return SimpleNamespace(
+            id=uuid.uuid4(),
+            budget_soft=payload.get("budget_soft"),
+        )
+
+    with app.app_context():
+        with patch("app.services.import_engine.db.session") as mock_session, \
+             patch("app.services.import_engine.ImportRow.query") as mock_rq, \
+             patch("app.services.import_engine.PromoService.create_master_promo", side_effect=_create_master_stub), \
+             patch("app.services.import_engine.PromoService.log_audit"), \
+             patch("app.services.import_engine.sync_promo_visibility") as mock_vis:
+            mock_session.get.return_value = batch_obj
+            mock_session.add.side_effect = added_audits.append
+
+            def _filter_by(**kwargs):
+                res = MagicMock()
+                res.first.return_value = existing_by_norm.get(kwargs.get("kode_promo_norm"))
+                return res
+
+            mock_session.query.return_value.filter_by.side_effect = _filter_by
+            mock_rq.filter_by.return_value.order_by.return_value.all.return_value = all_rows
+            mock_rq.filter_by.return_value.all.return_value = all_rows
+
+            res = post_staging_batch(batch_id, user_id)
+
+            assert res["created_promos"] == 2
+            assert res["updated_promos"] == 1
+            assert res["skipped_promos"] == 1
+
+            # Verify created payloads enforced is_ppn_included=False and unlocked for zero budget
+            assert created_payloads[0]["is_ppn_included"] is False
+            assert created_payloads[0]["budget_gross"] == 4000000.0
+            assert created_payloads[0]["budget_dpp"] == 4000000.0
+            assert created_payloads[0]["is_budget_locked"] is True
+
+            assert created_payloads[1]["is_ppn_included"] is False
+            assert created_payloads[1]["budget_gross"] is None
+            assert created_payloads[1]["budget_dpp"] is None
+            assert created_payloads[1]["is_budget_locked"] is False
+
+            # Verify selective update on unlocked promo
+            assert unlocked_promo.budget_gross == 7500000.0
+            assert unlocked_promo.budget_dpp == 7500000.0
+            assert unlocked_promo.is_ppn_included is False
+            assert unlocked_promo.is_budget_locked is True
+            assert unlocked_promo.budget_soft == 1000000.0
+            mock_vis.assert_called_once_with([unlocked_promo.id])
+            assert any(
+                isinstance(a, PromoAudit) and a.action == "FCID_BUDGET_UPDATE"
+                for a in added_audits
+            )
+
+            # Verify locked promo skipped & marked WARNING
+            assert locked_promo.budget_gross == 9000000.0
+            assert row_skip.validation_status == "WARNING"
+            assert "plafon terkunci" in (row_skip.validation_message or "").lower()
+
+        # Reposting must fail when updated_promos > 0
+        with patch("app.services.import_engine.db.session") as mock_session:
+            batch_only_updated = SimpleNamespace(
+                id=batch_id,
+                status="POSTED",
+                summary={"created_promos": 0, "updated_promos": 1, "created_entries": 0, "created_usages": 0},
+            )
+            mock_session.get.return_value = batch_only_updated
+            with pytest.raises(ValueError):
+                post_staging_batch(batch_id, user_id)
+
+
+def test_master_promo_default_non_ppn_and_plus_ppn_consistency():
+    app = create_app()
+    div_id = uuid.uuid4()
+    user_id = uuid.uuid4()
+
+    with app.app_context():
+        with patch("app.services.promo_service.db.session") as mock_session:
+            mock_session.query.return_value.filter_by.return_value.first.return_value = None
+
+            # Default create without is_ppn_included -> non-PPN (budget_dpp == budget_gross)
+            p_default = PromoService.create_master_promo(
+                {
+                    "division_id": div_id,
+                    "kode_promo": "DEF-DPP-01",
+                    "nama_promo": "Default DPP",
+                    "jenis_promo": "OFF_INVOICE",
+                    "budget_dpp": 50000000,
+                },
+                user_id,
+            )
+            assert p_default.is_ppn_included is False
+            assert float(p_default.budget_dpp) == 50000000.0
+            assert float(p_default.budget_gross) == 50000000.0
+
+            # Checked "Budget plus PPN" -> budget_gross = budget_dpp * 1.11
+            p_plus = PromoService.create_master_promo(
+                {
+                    "division_id": div_id,
+                    "kode_promo": "PLUS-PPN-01",
+                    "nama_promo": "Budget Plus PPN",
+                    "jenis_promo": "OFF_INVOICE",
+                    "is_ppn_included": True,
+                    "budget_dpp": 50000000,
+                },
+                user_id,
+            )
+            assert p_plus.is_ppn_included is True
+            assert float(p_plus.budget_dpp) == 50000000.0
+            assert float(p_plus.budget_gross) == 55500000.0

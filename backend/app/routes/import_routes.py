@@ -12,6 +12,7 @@ from app.services.import_engine import (
     cancel_staging_batch,
     create_staging_batch,
     post_staging_batch,
+    update_staging_row_item,
 )
 from app.utils.money import normalize_promo_code
 from app.utils.security import require_auth, require_permission, assert_division_access
@@ -53,12 +54,12 @@ def upload_and_stage():
         )
 
     forced_type = request.form.get("file_type")
-    # Accept FCID_MONITORING, PROMO_FCID, or CN_BR4; default to FCID_MONITORING
-    allowed_types = {"FCID_MONITORING", "PROMO_FCID", "CN_BR4"}
+    # Accept FCID_MONITORING, PROMO_FCID, or KWITANSI_BP; default to FCID_MONITORING
+    allowed_types = {"FCID_MONITORING", "PROMO_FCID", "KWITANSI_BP"}
     if forced_type and forced_type not in allowed_types:
         raise BadRequest(
             f"Tipe file '{forced_type}' tidak diizinkan. "
-            "Gunakan FCID_MONITORING, PROMO_FCID, atau CN_BR4."
+            "Gunakan FCID_MONITORING, PROMO_FCID, atau KWITANSI_BP."
         )
     if not forced_type:
         forced_type = "FCID_MONITORING"
@@ -282,20 +283,19 @@ def update_staging_row(batch_id, row_id):
     assert_division_access(g.user, batch.division_id)
 
     payload = request.get_json() or {}
-    if "is_ignored" in payload:
-        row.is_ignored = bool(payload["is_ignored"])
-        row.validation_status = "IGNORED" if row.is_ignored else "VALID"
+    try:
+        update_staging_row_item(batch, row, payload)
+    except ValueError as e:
+        raise BadRequest(str(e))
 
-    if "parsed_data" in payload and isinstance(payload["parsed_data"], dict):
-        row.parsed_data = {**row.parsed_data, **payload["parsed_data"]}
-
-    db.session.commit()
     return jsonify({
         "message": "Baris staging berhasil diperbarui.",
         "data": {
             "id": str(row.id),
             "is_ignored": row.is_ignored,
             "validation_status": row.validation_status,
+            "validation_message": row.validation_message,
+            "resolved_promo_id": str(row.resolved_promo_id) if row.resolved_promo_id else None,
         }
     }), 200
 

@@ -98,23 +98,35 @@ class PromoService:
 
         budget_gross = data.get("budget_gross")
         budget_dpp = data.get("budget_dpp")
-        is_ppn = bool(data.get("is_ppn_included", True))
+        is_ppn = bool(data.get("is_ppn_included", False))
         ppn_rate = float(data.get("ppn_rate", 11.0) or 11.0)
 
-        if budget_gross is not None and float(budget_gross) > 0:
-            budget_gross = float(quantize_money(budget_gross))
-            budget_dpp = calculate_dpp(budget_gross, is_ppn, ppn_rate)
-        elif budget_dpp is not None and float(budget_dpp) > 0:
-            # UI modal submits budget_dpp directly; derive budget_gross so quota checks activate.
+        has_gross = (
+            budget_gross is not None
+            and str(budget_gross).strip() != ""
+            and float(budget_gross) > 0
+        )
+        has_dpp = (
+            budget_dpp is not None
+            and str(budget_dpp).strip() != ""
+            and float(budget_dpp) > 0
+        )
+
+        if has_dpp:
             dpp_dec = quantize_money(budget_dpp)
             budget_dpp = float(dpp_dec)
-            if is_ppn:
+            if has_gross:
+                budget_gross = float(quantize_money(budget_gross))
+            elif is_ppn:
                 gross_dec = quantize_money(
                     dpp_dec * (Decimal("1") + Decimal(str(ppn_rate)) / Decimal("100"))
                 )
+                budget_gross = float(gross_dec)
             else:
-                gross_dec = dpp_dec
-            budget_gross = float(gross_dec)
+                budget_gross = float(dpp_dec)
+        elif has_gross:
+            budget_gross = float(quantize_money(budget_gross))
+            budget_dpp = float(calculate_dpp(budget_gross, is_ppn, ppn_rate))
         else:
             budget_gross = None
             budget_dpp = None
