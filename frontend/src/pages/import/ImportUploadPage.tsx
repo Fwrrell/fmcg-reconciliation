@@ -20,16 +20,25 @@ import {
   type ImportBatchRow,
 } from "@/services/promo";
 
+const PROFILE_LABELS: Record<string, string> = {
+  KWITANSI_BP: "Import Kwitansi (No. BP)",
+  FCID_MONITORING: "Monitoring FCID (Master Promo)",
+  PROMO_FCID: "Monitoring FCID (Master Promo)",
+  CN_BR4: "Mutasi GL BR4 (Arsip)",
+};
+
 export default function ImportUploadPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const divisionId = useAuthStore((state) => state.activeDivisionId) ?? "";
 
   const initialProfile =
-    searchParams.get("file_type") === "CN_BR4" ? "CN_BR4" : "FCID_MONITORING";
-  const [fileProfile, setFileProfile] = useState<"FCID_MONITORING" | "CN_BR4">(
-    initialProfile,
-  );
+    searchParams.get("file_type") === "FCID_MONITORING"
+      ? "FCID_MONITORING"
+      : "KWITANSI_BP";
+  const [fileProfile, setFileProfile] = useState<
+    "KWITANSI_BP" | "FCID_MONITORING"
+  >(initialProfile);
   const [category, setCategory] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -69,7 +78,7 @@ export default function ImportUploadPage() {
   };
 
   const handleUpload = async () => {
-    if (fileProfile !== "CN_BR4" && !category) {
+    if (fileProfile === "FCID_MONITORING" && !category) {
       setUploadError("Silakan pilih kategori promo terlebih dahulu.");
       return;
     }
@@ -89,7 +98,7 @@ export default function ImportUploadPage() {
       const res = await uploadExcelImport(
         selectedFile,
         divisionId,
-        fileProfile === "CN_BR4" ? undefined : category,
+        category || undefined,
         fileProfile,
       );
       void refetchBatches();
@@ -135,44 +144,64 @@ export default function ImportUploadPage() {
               id="import-profile-select"
               value={fileProfile}
               onChange={(e) => {
-                setFileProfile(e.target.value as "FCID_MONITORING" | "CN_BR4");
+                setFileProfile(
+                  e.target.value as "KWITANSI_BP" | "FCID_MONITORING",
+                );
                 setUploadError(null);
               }}
               className="w-full rounded-lg border border-line bg-panel px-3 py-2 text-xs text-ink-12 transition-colors focus:border-primary focus:outline-none"
             >
-              <option value="FCID_MONITORING">Monitoring FCID (Master Promo)</option>
-              <option value="CN_BR4">Mutasi GL BR4 (CN Terpakai)</option>
+              <option value="KWITANSI_BP">
+                Import Kwitansi (No. BP / No. Kwitansi)
+              </option>
+              <option value="FCID_MONITORING">
+                Monitoring FCID (Master Promo)
+              </option>
             </select>
           </div>
 
-          {fileProfile !== "CN_BR4" && (
-            <div className="space-y-1.5">
-              <label
-                htmlFor="import-category-select"
-                className="block text-xs font-medium text-ink-11"
-              >
-                Kategori Promo <span className="text-red-500">*</span>
-              </label>
-              <select
-                id="import-category-select"
-                value={category}
-                onChange={(e) => {
-                  setCategory(e.target.value);
-                  setUploadError(null);
-                }}
-                className="w-full rounded-lg border border-line bg-panel px-3 py-2 text-xs text-ink-12 transition-colors focus:border-primary focus:outline-none"
-              >
-                <option value="" disabled>
-                  Pilih kategori promo
+          <div className="space-y-1.5">
+            <label
+              htmlFor="import-category-select"
+              className="block text-xs font-medium text-ink-11"
+            >
+              Kategori Promo{" "}
+              {fileProfile === "FCID_MONITORING" ? (
+                <span className="text-red-500">*</span>
+              ) : (
+                <span className="text-ink-9">(Opsional / Default)</span>
+              )}
+            </label>
+            <select
+              id="import-category-select"
+              value={category}
+              onChange={(e) => {
+                setCategory(e.target.value);
+                setUploadError(null);
+              }}
+              className="w-full rounded-lg border border-line bg-panel px-3 py-2 text-xs text-ink-12 transition-colors focus:border-primary focus:outline-none"
+            >
+              <option value="">
+                {fileProfile === "KWITANSI_BP"
+                  ? "Sesuai kolom TYPE di Excel (default Off Invoice)"
+                  : "Pilih kategori promo"}
+              </option>
+              {PROMO_TYPE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
                 </option>
-                {PROMO_TYPE_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
+              ))}
+            </select>
+            {fileProfile === "FCID_MONITORING" && (
+              <p className="text-[11px] text-ink-9">
+                {category === "ON_INVOICE"
+                  ? "Budget diambil dari kolom promo_claim_amount (nilai DPP / non-PPN)."
+                  : category === "CASH"
+                    ? "Budget diambil dari kolom promo_claim_balance (nilai DPP / non-PPN)."
+                    : "Pilih On Invoice (kolom promo_claim_amount) atau Cash (kolom promo_claim_balance); nilai diimpor sebagai DPP / non-PPN."}
+              </p>
+            )}
+          </div>
         </div>
 
         {/* Dropzone */}
@@ -232,11 +261,11 @@ export default function ImportUploadPage() {
             variant="default"
             disabled={
               !selectedFile ||
-              (fileProfile !== "CN_BR4" && !category) ||
+              (fileProfile === "FCID_MONITORING" && !category) ||
               uploading
             }
             onClick={handleUpload}
-            className="min-w-[140px]"
+            className="min-w-[140px] whitespace-nowrap"
           >
             {uploading ? (
               <>
@@ -292,7 +321,9 @@ export default function ImportUploadPage() {
                         {new Date(b.created_at).toLocaleString("id-ID")}
                       </td>
                       <td className="px-4 py-3 font-medium text-ink-12">
-                        {b.file_type || (b as any).source_profile}
+                        {PROFILE_LABELS[b.file_type] ||
+                          b.file_type ||
+                          (b as any).source_profile}
                       </td>
                       <td className="px-4 py-3 font-mono text-ink-10 truncate max-w-[200px]" title={b.filename}>
                         {b.filename}

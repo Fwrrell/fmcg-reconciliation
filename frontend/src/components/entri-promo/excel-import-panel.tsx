@@ -22,6 +22,9 @@ export function ExcelImportPanel({ divisionId, onClose }: ExcelImportPanelProps)
   const navigate = useNavigate();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const [fileProfile, setFileProfile] = useState<
+    "KWITANSI_BP" | "FCID_MONITORING"
+  >("KWITANSI_BP");
   const [category, setCategory] = useState<string>("");
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -61,7 +64,7 @@ export function ExcelImportPanel({ divisionId, onClose }: ExcelImportPanelProps)
   };
 
   const handleSubmit = async () => {
-    if (!category) {
+    if (fileProfile === "FCID_MONITORING" && !category) {
       setError("Pilih kategori promo terlebih dahulu.");
       return;
     }
@@ -78,7 +81,12 @@ export function ExcelImportPanel({ divisionId, onClose }: ExcelImportPanelProps)
     setError(null);
 
     try {
-      const res = await uploadExcelImport(file, divisionId, category);
+      const res = await uploadExcelImport(
+        file,
+        divisionId,
+        category || undefined,
+        fileProfile,
+      );
       if (onClose) {
         onClose();
       }
@@ -92,32 +100,77 @@ export function ExcelImportPanel({ divisionId, onClose }: ExcelImportPanelProps)
 
   return (
     <div className="space-y-4">
-      {/* Category selector */}
-      <div className="space-y-1.5">
-        <label
-          htmlFor="excel-category-select"
-          className="block text-xs font-medium text-ink-11"
-        >
-          Kategori Promo <span className="text-red-500">*</span>
-        </label>
-        <select
-          id="excel-category-select"
-          value={category}
-          onChange={(e) => {
-            setCategory(e.target.value);
-            setError(null);
-          }}
-          className="w-full rounded-lg border border-line bg-panel px-3 py-2 text-xs text-ink-12 transition-colors focus:border-primary focus:outline-none"
-        >
-          <option value="" disabled>
-            Pilih kategori promo
-          </option>
-          {PROMO_TYPE_OPTIONS.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
+      {/* Profile & Category selector */}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <label
+            htmlFor="excel-profile-select"
+            className="block text-xs font-medium text-ink-11"
+          >
+            Profil Dokumen <span className="text-red-500">*</span>
+          </label>
+          <select
+            id="excel-profile-select"
+            value={fileProfile}
+            onChange={(e) => {
+              setFileProfile(
+                e.target.value as "KWITANSI_BP" | "FCID_MONITORING",
+              );
+              setError(null);
+            }}
+            className="w-full rounded-lg border border-line bg-panel px-3 py-2 text-xs text-ink-12 transition-colors focus:border-primary focus:outline-none"
+          >
+            <option value="KWITANSI_BP">
+              Import Kwitansi (No. BP / No. Kwitansi)
             </option>
-          ))}
-        </select>
+            <option value="FCID_MONITORING">
+              Monitoring FCID (Master Promo)
+            </option>
+          </select>
+        </div>
+
+        <div className="space-y-1.5">
+          <label
+            htmlFor="excel-category-select"
+            className="block text-xs font-medium text-ink-11"
+          >
+            Kategori Promo{" "}
+            {fileProfile === "FCID_MONITORING" ? (
+              <span className="text-red-500">*</span>
+            ) : (
+              <span className="text-ink-9">(Opsional)</span>
+            )}
+          </label>
+          <select
+            id="excel-category-select"
+            value={category}
+            onChange={(e) => {
+              setCategory(e.target.value);
+              setError(null);
+            }}
+            className="w-full rounded-lg border border-line bg-panel px-3 py-2 text-xs text-ink-12 transition-colors focus:border-primary focus:outline-none"
+          >
+            <option value="">
+              {fileProfile === "KWITANSI_BP"
+                ? "Sesuai kolom TYPE di Excel"
+                : "Pilih kategori promo"}
+            </option>
+            {PROMO_TYPE_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+          {fileProfile === "FCID_MONITORING" && (
+            <p className="text-[11px] text-ink-9">
+              {category === "ON_INVOICE"
+                ? "Kolom budget: promo_claim_amount (DPP / non-PPN)."
+                : category === "CASH"
+                  ? "Kolom budget: promo_claim_balance (DPP / non-PPN)."
+                  : "On Invoice -> promo_claim_amount, Cash -> promo_claim_balance (DPP / non-PPN)."}
+            </p>
+          )}
+        </div>
       </div>
 
       {/* File dropzone */}
@@ -196,9 +249,13 @@ export function ExcelImportPanel({ divisionId, onClose }: ExcelImportPanelProps)
           type="button"
           variant="default"
           size="sm"
-          disabled={!file || !category || uploading}
+          disabled={
+            !file ||
+            (fileProfile === "FCID_MONITORING" && !category) ||
+            uploading
+          }
           onClick={handleSubmit}
-          className="min-w-[130px]"
+          className="min-w-[130px] whitespace-nowrap"
         >
           {uploading ? (
             <>

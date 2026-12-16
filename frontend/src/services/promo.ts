@@ -573,8 +573,18 @@ export async function listImportBatchRows(
 export async function updateImportRow(
   batchId: string,
   rowId: string,
-  payload: { is_ignored?: boolean; parsed_data?: Record<string, unknown> },
-): Promise<{ id: string; is_ignored: boolean; validation_status: string }> {
+  payload: {
+    is_ignored?: boolean;
+    parsed_data?: Record<string, unknown>;
+    resolved_promo_id?: string | null;
+  },
+): Promise<{
+  id: string;
+  is_ignored: boolean;
+  validation_status: string;
+  validation_message?: string | null;
+  resolved_promo_id?: string | null;
+}> {
   const response = await api.patch(`/imports/${batchId}/rows/${rowId}`, payload);
   return response.data.data;
 }
@@ -586,6 +596,8 @@ export async function postImportBatch(
   batch_id: string;
   status: string;
   created_promos: number;
+  updated_promos?: number;
+  skipped_promos?: number;
   created_entries: number;
   created_usages?: number;
   usage_id?: string | null;
@@ -605,7 +617,7 @@ export async function uploadExcelImport(
   file: File,
   divisionId: string,
   jenisPromo?: string,
-  fileType: "FCID_MONITORING" | "CN_BR4" = "FCID_MONITORING",
+  fileType: "FCID_MONITORING" | "KWITANSI_BP" = "FCID_MONITORING",
 ): Promise<{ batch_id: string; file_type: string; filename: string; total_rows: number }> {
   const form = new FormData();
   form.append("file", file);

@@ -14,18 +14,24 @@ import {
 } from "lucide-react";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Button } from "@/components/ui/button";
+import {
+  SearchableSelect,
+  type SearchableSelectOption,
+} from "@/components/ui/searchable-select";
 import { SettleModal } from "@/components/easyui/settle-modal";
 import { useAuthStore } from "@/store/useAuthStore";
 import { roleFor } from "@/lib/permissions";
 import {
   getImportBatch,
   listImportBatchRows,
+  searchMasterPromos,
   updateImportRow,
   postImportBatch,
   cancelImportBatch,
   type ImportBatchDetail,
   type ImportRowItem,
 } from "@/services/promo";
+import type { MasterPromo } from "@/types/promo";
 
 export default function ImportReviewPage() {
   const { batchId } = useParams<{ batchId: string }>();
@@ -33,7 +39,8 @@ export default function ImportReviewPage() {
   const activeDivisionId = useAuthStore((s) => s.activeDivisionId) ?? "";
   const divisions = useAuthStore((s) => s.divisions);
   const role = roleFor(divisions, activeDivisionId);
-  const isAdminUser = Boolean(user?.is_admin) || role === "ADMIN" || role === "SUPERADMIN";
+  const isAdminUser =
+    Boolean(user?.is_admin) || role === "ADMIN" || role === "SUPERADMIN";
 
   const [activeTab, setActiveTab] = useState<
     "ALL" | "VALID" | "WARNING" | "ERROR" | "IGNORED"
@@ -80,6 +87,26 @@ export default function ImportReviewPage() {
     total_pages: 1,
   };
 
+  const isKwitansiBp = batch?.file_type === "KWITANSI_BP";
+  const isStagedForQuery = batch?.status === "STAGED";
+  const { data: masterPromos = [] } = useQuery<MasterPromo[]>({
+    queryKey: ["import-kwitansi-master-promos", batch?.division_id],
+    enabled: Boolean(isKwitansiBp && batch?.division_id && isStagedForQuery),
+    queryFn: () =>
+      searchMasterPromos(batch!.division_id, "", {
+        for_assign: true,
+        assign_context: "entri",
+        size: 200,
+      }),
+  });
+
+  const masterPromoOptions: SearchableSelectOption[] = masterPromos.map((p) => ({
+    value: p.id,
+    label: `${p.kode_promo} — ${p.nama_promo}`,
+    sublabel: p.jenis_promo.replaceAll("_", " "),
+    keywords: `${p.kode_promo} ${p.nama_promo}`,
+  }));
+
   const handleToggleIgnore = async (row: ImportRowItem) => {
     if (!batchId) return;
     setRowUpdatingId(row.id);
@@ -91,7 +118,32 @@ export default function ImportReviewPage() {
       await Promise.all([refetchBatch(), refetchRows()]);
     } catch (err: any) {
       setActionError(
-        err?.response?.data?.message || "Gagal mengubah status baris."
+        err?.response?.data?.error?.message ||
+          err?.response?.data?.message ||
+          "Gagal mengubah status baris.",
+      );
+    } finally {
+      setRowUpdatingId(null);
+    }
+  };
+
+  const handleAssignMasterPromo = async (
+    row: ImportRowItem,
+    promoId: string,
+  ) => {
+    if (!batchId) return;
+    setRowUpdatingId(row.id);
+    setActionError(null);
+    try {
+      await updateImportRow(batchId, row.id, {
+        resolved_promo_id: promoId || null,
+      });
+      await Promise.all([refetchBatch(), refetchRows()]);
+    } catch (err: any) {
+      setActionError(
+        err?.response?.data?.error?.message ||
+          err?.response?.data?.message ||
+          "Gagal menghubungkan baris ke Master Promo.",
       );
     } finally {
       setRowUpdatingId(null);
@@ -112,7 +164,7 @@ export default function ImportReviewPage() {
         batchId,
         withOverride
           ? { allow_over_usage: true, override_reason: overrideReason.trim() }
-          : undefined
+          : undefined,
       );
       if (res.created_usages && res.created_usages > 0) {
         setActionSuccess(
@@ -121,8 +173,16 @@ export default function ImportReviewPage() {
             : "Sukses! Batch BR4 berhasil diposting menjadi 1 dokumen CN Terpakai.",
         );
       } else {
+        const updatedPart =
+          res.updated_promos && res.updated_promos > 0
+            ? `, ${res.updated_promos} diperbarui`
+            : "";
+        const skippedPart =
+          res.skipped_promos && res.skipped_promos > 0
+            ? `, ${res.skipped_promos} dilewati (plafon terkunci)`
+            : "";
         setActionSuccess(
-          `Sukses! Batch berhasil diposting (${res.created_promos} master promo, ${res.created_entries} entri promo berhasil disimpan).`,
+          `Sukses! Batch berhasil diposting (${res.created_promos} master promo baru${updatedPart}${skippedPart}, ${res.created_entries} entri promo berhasil disimpan).`,
         );
       }
       setConfirmPostOpen(false);
@@ -148,7 +208,11 @@ export default function ImportReviewPage() {
 
   const handleCancelBatch = async () => {
     if (!batchId) return;
-    if (!window.confirm("Batalkan batch impor ini? Seluruh data staging akan dibatalkan.")) {
+    if (
+      !window.confirm(
+        "Batalkan batch impor ini? Seluruh data staging akan dibatalkan.",
+      )
+    ) {
       return;
     }
     setCancelling(true);
@@ -158,7 +222,7 @@ export default function ImportReviewPage() {
       await Promise.all([refetchBatch(), refetchRows()]);
     } catch (err: any) {
       setActionError(
-        err?.response?.data?.message || "Gagal membatalkan batch impor."
+        err?.response?.data?.message || "Gagal membatalkan batch impor.",
       );
     } finally {
       setCancelling(false);
@@ -191,26 +255,42 @@ export default function ImportReviewPage() {
   }
 
   const isBr4 = batch.file_type === "CN_BR4";
+  const isFcid =
+    batch.file_type === "PROMO_FCID" ||
+    batch.file_type === "PROMO_BP" ||
+    batch.file_type === "FCID_MONITORING";
   const isStaged = batch.status === "STAGED";
   const isPosted = batch.status === "POSTED";
   const createdPromos = (batch.summary as any)?.created_promos ?? 0;
+  const updatedPromos = (batch.summary as any)?.updated_promos ?? 0;
+  const skippedPromos = (batch.summary as any)?.skipped_promos ?? 0;
   const createdEntries = (batch.summary as any)?.created_entries ?? 0;
   const createdUsages = (batch.summary as any)?.created_usages ?? 0;
   const createdUsageId = (batch.summary as any)?.usage_id as string | undefined;
   const isZeroPosted =
-    isPosted && createdPromos === 0 && createdEntries === 0 && createdUsages === 0;
+    isPosted &&
+    createdPromos === 0 &&
+    updatedPromos === 0 &&
+    createdEntries === 0 &&
+    createdUsages === 0;
   const canEditRows = isStaged || isZeroPosted;
 
+  const PROFILE_NAME_MAP: Record<string, string> = {
+    KWITANSI_BP: "Import Kwitansi (No. BP)",
+    FCID_MONITORING: "Monitoring FCID",
+    PROMO_FCID: "Monitoring FCID",
+    VERMIS_GT: "Vermis GT",
+    PROMO_VERMIS: "Vermis GT",
+    RETUR_DIGITAL: "Nota Retur / Removal",
+    NOTA_RETUR: "Nota Retur / Removal",
+    CN_BR4: "Mutasi GL BR4",
+  };
+
   const profileName =
-    batch.file_type === "CN_BR4"
-      ? "Mutasi GL BR4 (CN Terpakai)"
-      : batch.file_type === "FCID_MONITORING" || batch.file_type === "PROMO_FCID"
-      ? "Monitoring FCID"
-      : batch.file_type === "VERMIS_GT" || batch.file_type === "PROMO_VERMIS"
-      ? "Vermis GT"
-      : batch.file_type === "RETUR_DIGITAL" || batch.file_type === "NOTA_RETUR"
-      ? "Nota Retur / Removal"
-      : batch.file_type || (batch as any).source_profile || "Dokumen";
+    (batch.file_type && PROFILE_NAME_MAP[batch.file_type]) ||
+    batch.file_type ||
+    (batch as any).source_profile ||
+    "Dokumen";
 
   // Filter rows by tab (on the currently loaded page)
   const filteredRows = rows.filter((r) => {
@@ -256,13 +336,18 @@ export default function ImportReviewPage() {
                   variant="default"
                   onClick={() => setConfirmPostOpen(true)}
                   disabled={
-                    (isBr4 ? countValid + countWarning === 0 : countValid === 0) ||
-                    posting
+                    (isBr4 || isKwitansiBp || isFcid
+                      ? countValid + countWarning === 0
+                      : countValid === 0) || posting
                   }
+                  className="whitespace-nowrap"
                 >
                   <FileCheck2 className="mr-1.5 size-4" />
                   Posting ke Sistem (
-                  {isBr4 ? countValid + countWarning : countValid} Baris)
+                  {isBr4 || isKwitansiBp || isFcid
+                    ? countValid + countWarning
+                    : countValid}{" "}
+                  Baris)
                 </Button>
               </>
             )}
@@ -297,14 +382,20 @@ export default function ImportReviewPage() {
           <div className="flex items-center gap-2">
             {isBr4 && (
               <Link
-                to={createdUsageId ? `/cn-terpakai/${createdUsageId}` : "/cn-terpakai"}
+                to={
+                  createdUsageId
+                    ? `/cn-terpakai/${createdUsageId}`
+                    : "/cn-terpakai"
+                }
                 className="inline-flex h-7 items-center gap-1 rounded bg-[var(--status-approved-text)] px-3 text-xs font-semibold text-white shadow-xs hover:opacity-90"
               >
                 <ExternalLink className="size-3.5" />
                 Buka Dokumen CN Terpakai
               </Link>
             )}
-            {(batch.file_type === "PROMO_FCID" || batch.file_type === "PROMO_BP" || batch.file_type === "FCID_MONITORING") && (
+            {(batch.file_type === "PROMO_FCID" ||
+              batch.file_type === "PROMO_BP" ||
+              batch.file_type === "FCID_MONITORING") && (
               <Link
                 to="/promo/master"
                 className="inline-flex h-7 items-center gap-1 rounded bg-[var(--status-approved-text)] px-3 text-xs font-semibold text-white shadow-xs hover:opacity-90"
@@ -313,7 +404,11 @@ export default function ImportReviewPage() {
                 Buka Master Promo
               </Link>
             )}
-            {(batch.file_type === "PROMO_VERMIS" || batch.file_type === "VERMIS_GT" || batch.file_type === "NOTA_RETUR" || batch.file_type === "RETUR_DIGITAL") && (
+            {(batch.file_type === "KWITANSI_BP" ||
+              batch.file_type === "PROMO_VERMIS" ||
+              batch.file_type === "VERMIS_GT" ||
+              batch.file_type === "NOTA_RETUR" ||
+              batch.file_type === "RETUR_DIGITAL") && (
               <>
                 <Link
                   to="/promo/entri"
@@ -343,7 +438,9 @@ export default function ImportReviewPage() {
           </p>
         </div>
         <div className="rounded-xl border border-[var(--status-approved-border)]/50 bg-[var(--status-approved-tint)]/30 p-4">
-          <span className="text-xs text-[var(--status-approved-text)]">Valid (Siap Posting)</span>
+          <span className="text-xs text-[var(--status-approved-text)]">
+            Valid (Siap Posting)
+          </span>
           <p className="mt-1 text-2xl font-semibold tabular text-[var(--status-approved-text)]">
             {countValid}
           </p>
@@ -355,7 +452,9 @@ export default function ImportReviewPage() {
           </p>
         </div>
         <div className="rounded-xl border border-[var(--status-rejected-border)]/50 bg-[var(--status-rejected-tint)]/30 p-4">
-          <span className="text-xs text-[var(--status-rejected-text)]">Error</span>
+          <span className="text-xs text-[var(--status-rejected-text)]">
+            Error
+          </span>
           <p className="mt-1 text-2xl font-semibold tabular text-[var(--status-rejected-text)]">
             {countInvalid}
           </p>
@@ -368,14 +467,18 @@ export default function ImportReviewPage() {
         </div>
       </div>
 
-      {isPosted && (
-        isZeroPosted ? (
+      {isPosted &&
+        (isZeroPosted ? (
           <div className="flex flex-col gap-3 rounded-xl border border-amber-300/60 bg-amber-500/10 p-4 text-xs text-amber-700 dark:text-amber-400 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-center gap-2">
               <AlertCircle className="size-4 shrink-0 text-amber-500" />
               <div>
-                <span className="font-semibold">Perhatian (Batch Belum Masuk): </span>
-                Batch ini berstatus POSTED namun belum ada master promo maupun entri promo yang tersimpan (0 master promo, 0 entri). Klik tombol di kanan untuk memposting ulang ke database.
+                <span className="font-semibold">
+                  Perhatian (Batch Belum Masuk):{" "}
+                </span>
+                Batch ini berstatus POSTED namun belum ada master promo maupun
+                entri promo yang tersimpan (0 master promo, 0 entri). Klik
+                tombol di kanan untuk memposting ulang ke database.
               </div>
             </div>
             <Button
@@ -394,19 +497,29 @@ export default function ImportReviewPage() {
           <div className="flex flex-col gap-3 rounded-xl border border-[var(--status-approved-border)] bg-[var(--status-approved-tint)] p-4 text-xs text-[var(--status-approved-text)] sm:flex-row sm:items-center sm:justify-between">
             <div>
               <span className="font-semibold">Batch Telah Diposting: </span>
-              Semua entri valid dalam batch ini telah resmi tersimpan dalam database promo & klaim ({createdPromos} master promo, {createdEntries} entri).
+              Semua entri valid dalam batch ini telah resmi tersimpan dalam
+              database promo &amp; klaim ({createdPromos} master promo baru
+              {updatedPromos > 0 ? `, ${updatedPromos} diperbarui` : ""}
+              {skippedPromos > 0 ? `, ${skippedPromos} dilewati` : ""},{" "}
+              {createdEntries} entri).
             </div>
             <div className="flex items-center gap-2">
               {isBr4 && (
-              <Link
-                to={createdUsageId ? `/cn-terpakai/${createdUsageId}` : "/cn-terpakai"}
-                className="inline-flex h-7 items-center gap-1 rounded bg-[var(--status-approved-text)] px-3 text-xs font-semibold text-white shadow-xs hover:opacity-90"
-              >
-                <ExternalLink className="size-3.5" />
-                Buka Dokumen CN Terpakai
-              </Link>
-            )}
-            {(batch.file_type === "PROMO_FCID" || batch.file_type === "PROMO_BP" || batch.file_type === "FCID_MONITORING") && (
+                <Link
+                  to={
+                    createdUsageId
+                      ? `/cn-terpakai/${createdUsageId}`
+                      : "/cn-terpakai"
+                  }
+                  className="inline-flex h-7 items-center gap-1 rounded bg-[var(--status-approved-text)] px-3 text-xs font-semibold text-white shadow-xs hover:opacity-90"
+                >
+                  <ExternalLink className="size-3.5" />
+                  Buka Dokumen CN Terpakai
+                </Link>
+              )}
+              {(batch.file_type === "PROMO_FCID" ||
+                batch.file_type === "PROMO_BP" ||
+                batch.file_type === "FCID_MONITORING") && (
                 <Link
                   to="/promo/master"
                   className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--status-approved-text)] px-3 text-xs font-semibold text-white shadow-xs hover:opacity-90"
@@ -415,7 +528,11 @@ export default function ImportReviewPage() {
                   Lihat di Master Promo
                 </Link>
               )}
-              {(batch.file_type === "PROMO_VERMIS" || batch.file_type === "VERMIS_GT" || batch.file_type === "NOTA_RETUR" || batch.file_type === "RETUR_DIGITAL") && (
+              {(batch.file_type === "KWITANSI_BP" ||
+                batch.file_type === "PROMO_VERMIS" ||
+                batch.file_type === "VERMIS_GT" ||
+                batch.file_type === "NOTA_RETUR" ||
+                batch.file_type === "RETUR_DIGITAL") && (
                 <>
                   <Link
                     to="/promo/entri"
@@ -434,8 +551,7 @@ export default function ImportReviewPage() {
               )}
             </div>
           </div>
-        )
-      )}
+        ))}
 
       {/* Tabs */}
       <div className="flex items-center gap-1.5 rounded-lg border border-line bg-ink-2 p-1 w-fit">
@@ -512,13 +628,29 @@ export default function ImportReviewPage() {
               <tr>
                 <th className="px-3 py-2.5 w-12 text-center">#</th>
                 <th className="px-3 py-2.5 w-24">Status</th>
-                <th className="px-3 py-2.5">{isBr4 ? "No CN" : "Kode Promo"}</th>
-                <th className="px-3 py-2.5">{isBr4 ? "Text / Keterangan" : "Nama Promo / Keterangan"}</th>
-                <th className="px-3 py-2.5">{isBr4 ? "Reference" : "Outlet / Entitas"}</th>
-                <th className="px-3 py-2.5">No. Dokumen</th>
-                <th className="px-3 py-2.5 text-right">{isBr4 ? "Total" : "Nominal / Budget"}</th>
+                <th className="px-3 py-2.5">
+                  {isBr4
+                    ? "No CN"
+                    : isKwitansiBp
+                      ? "Master Promo"
+                      : "Kode Promo"}
+                </th>
+                <th className="px-3 py-2.5">
+                  {isBr4 ? "Text / Keterangan" : "Nama Promo / Keterangan"}
+                </th>
+                <th className="px-3 py-2.5">
+                  {isBr4 ? "Reference" : "Outlet / Entitas"}
+                </th>
+                <th className="px-3 py-2.5">
+                  {isKwitansiBp ? "No. BP / Kwitansi" : "No. Dokumen"}
+                </th>
+                <th className="px-3 py-2.5 text-right">
+                  {isBr4 ? "Total" : "Nominal / Budget"}
+                </th>
                 <th className="px-3 py-2.5">Catatan / Validasi</th>
-                {canEditRows && <th className="px-3 py-2.5 text-right w-24">Aksi</th>}
+                {canEditRows && (
+                  <th className="px-3 py-2.5 text-right w-24">Aksi</th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
@@ -528,12 +660,14 @@ export default function ImportReviewPage() {
                   parsed.total != null
                     ? parsed.total
                     : parsed.nominal != null
-                    ? parsed.nominal
-                    : parsed.budget_dpp != null
-                    ? parsed.budget_dpp
-                    : null;
+                      ? parsed.nominal
+                      : parsed.budget_dpp != null
+                        ? parsed.budget_dpp
+                        : null;
 
-                const isInvalid = r.validation_status === "ERROR" || (r.validation_status as string) === "INVALID";
+                const isInvalid =
+                  r.validation_status === "ERROR" ||
+                  (r.validation_status as string) === "INVALID";
 
                 return (
                   <tr
@@ -551,26 +685,90 @@ export default function ImportReviewPage() {
                           r.is_ignored
                             ? "bg-ink-3 text-ink-10"
                             : r.validation_status === "VALID"
-                            ? "bg-[var(--status-approved-tint)] text-[var(--status-approved-text)]"
-                            : r.validation_status === "WARNING"
-                            ? "bg-amber-500/10 text-amber-500"
-                            : "bg-[var(--status-rejected-tint)] text-[var(--status-rejected-text)]"
+                              ? "bg-[var(--status-approved-tint)] text-[var(--status-approved-text)]"
+                              : r.validation_status === "WARNING"
+                                ? "bg-amber-500/10 text-amber-500"
+                                : "bg-[var(--status-rejected-tint)] text-[var(--status-rejected-text)]"
                         }`}
                       >
                         {r.is_ignored ? "IGNORED" : r.validation_status}
                       </span>
                     </td>
                     <td className="px-3 py-2.5 font-mono font-medium text-ink-12">
-                      {(isBr4 ? parsed.no_cn : parsed.kode_promo) || "–"}
+                      {isKwitansiBp && canEditRows && !r.is_ignored ? (
+                        <div className="min-w-[210px]">
+                          <SearchableSelect
+                            options={masterPromoOptions}
+                            value={r.resolved_promo_id ?? ""}
+                            onChange={(val) =>
+                              void handleAssignMasterPromo(r, val)
+                            }
+                            placeholder="Pilih Master Promo..."
+                            searchPlaceholder="Cari kode / nama promo..."
+                            emptyText="Master Promo tidak ditemukan."
+                            disabled={rowUpdatingId === r.id}
+                          />
+                        </div>
+                      ) : (
+                        (isBr4
+                          ? parsed.no_cn
+                          : isKwitansiBp
+                            ? parsed.matched_kode_promo || parsed.kode_promo
+                            : parsed.kode_promo) || "–"
+                      )}
                     </td>
-                    <td className="px-3 py-2.5 text-ink-12 max-w-[200px] truncate" title={isBr4 ? parsed.text : parsed.nama_promo}>
-                      {(isBr4 ? parsed.text : parsed.nama_promo) || "–"}
+                    <td
+                      className="px-3 py-2.5 text-ink-12 max-w-[220px]"
+                      title={isBr4 ? parsed.text : parsed.nama_promo}
+                    >
+                      <div className="truncate">
+                        {(isBr4 ? parsed.text : parsed.nama_promo) || "–"}
+                      </div>
+                      {isKwitansiBp && (
+                        <div className="mt-0.5 flex flex-wrap gap-1.5 text-[10px] text-ink-10">
+                          {parsed.periode_month && (
+                            <span>Periode: {parsed.periode_month}</span>
+                          )}
+                          {Number(parsed.pph_amount || 0) > 0 && (
+                            <span>
+                              PPh: Rp{" "}
+                              {Number(parsed.pph_amount).toLocaleString(
+                                "id-ID",
+                              )}
+                            </span>
+                          )}
+                          {Number(parsed.nominal_adj || 0) !== 0 && (
+                            <span>
+                              Adj: Rp{" "}
+                              {Number(parsed.nominal_adj).toLocaleString(
+                                "id-ID",
+                              )}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      {isFcid && (
+                        <div className="mt-0.5 flex flex-wrap gap-1.5 text-[10px] text-ink-10">
+                          {parsed.jenis_promo && (
+                            <span>{String(parsed.jenis_promo).replaceAll("_", " ")}</span>
+                          )}
+                          {parsed.budget_source_column && (
+                            <span>
+                              Sumber: {String(parsed.budget_source_column)} (DPP)
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </td>
-                    <td className="px-3 py-2.5 text-ink-11 max-w-[150px] truncate" title={isBr4 ? parsed.reference : parsed.outlet_name}>
+                    <td
+                      className="px-3 py-2.5 text-ink-11 max-w-[150px] truncate"
+                      title={isBr4 ? parsed.reference : parsed.outlet_name}
+                    >
                       {(isBr4 ? parsed.reference : parsed.outlet_name) || "–"}
                     </td>
                     <td className="px-3 py-2.5 font-mono text-ink-11">
-                      {(isBr4 ? parsed.document_number : parsed.no_dokumen) || "–"}
+                      {(isBr4 ? parsed.document_number : parsed.no_dokumen) ||
+                        "–"}
                     </td>
                     <td className="px-3 py-2.5 text-right tabular font-medium text-ink-12">
                       {nominal != null
@@ -626,7 +824,8 @@ export default function ImportReviewPage() {
                 {Math.min(page * pageSize, totalRows)}
               </span>{" "}
               dari{" "}
-              <span className="font-semibold text-ink-12">{totalRows}</span> baris
+              <span className="font-semibold text-ink-12">{totalRows}</span>{" "}
+              baris
             </div>
 
             <div className="flex items-center gap-2">
@@ -666,7 +865,9 @@ export default function ImportReviewPage() {
                 variant="outline"
                 size="sm"
                 disabled={page >= (meta.total_pages || 1)}
-                onClick={() => setPage((p) => Math.min(meta.total_pages || 1, p + 1))}
+                onClick={() =>
+                  setPage((p) => Math.min(meta.total_pages || 1, p + 1))
+                }
                 className="h-7 px-2 text-xs"
               >
                 Berikutnya
@@ -683,7 +884,11 @@ export default function ImportReviewPage() {
         onClose={() => {
           if (!posting) setConfirmPostOpen(false);
         }}
-        title={isZeroPosted ? "Konfirmasi Posting Ulang ke Database" : "Konfirmasi Posting ke Database"}
+        title={
+          isZeroPosted
+            ? "Konfirmasi Posting Ulang ke Database"
+            : "Konfirmasi Posting ke Database"
+        }
         description={
           isZeroPosted
             ? "Data pada batch ini belum tersimpan sebelumnya. Jalankan posting ulang sekarang?"
@@ -715,7 +920,9 @@ export default function ImportReviewPage() {
               ) : (
                 <>
                   <Send className="mr-1.5 size-4" />
-                  {isZeroPosted ? "Ya, Posting Ulang Sekarang" : "Ya, Posting Sekarang"}
+                  {isZeroPosted
+                    ? "Ya, Posting Ulang Sekarang"
+                    : "Ya, Posting Sekarang"}
                 </>
               )}
             </Button>
@@ -724,7 +931,14 @@ export default function ImportReviewPage() {
       >
         <div className="space-y-3 py-2 text-xs text-ink-11 leading-relaxed">
           <p>
-            Tindakan ini akan memposting <strong>{countValid}</strong> baris data ke dalam sistem secara atomik (jika satu error, seluruh batch di-rollback).
+            Tindakan ini akan memposting{" "}
+            <strong>
+              {isBr4 || isKwitansiBp || isFcid
+                ? countValid + countWarning
+                : countValid}
+            </strong>{" "}
+            baris data ke dalam sistem secara atomik (jika satu error, seluruh
+            batch di-rollback).
           </p>
           <div className="rounded-lg border border-line bg-ink-2 p-3 space-y-1.5">
             <div className="flex justify-between">
@@ -737,7 +951,12 @@ export default function ImportReviewPage() {
             </div>
             <div className="flex justify-between">
               <span>Jumlah Baris Diposting:</span>
-              <strong className="text-[var(--status-approved-text)]">{countValid} baris</strong>
+              <strong className="text-[var(--status-approved-text)]">
+                {isBr4 || isKwitansiBp || isFcid
+                  ? countValid + countWarning
+                  : countValid}{" "}
+                baris
+              </strong>
             </div>
             {countInvalid > 0 && (
               <div className="flex justify-between text-[var(--status-rejected-text)]">
@@ -749,18 +968,26 @@ export default function ImportReviewPage() {
 
           {batch.existing_promo_warning && !isBr4 && (
             <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200 space-y-1">
-              <div className="font-semibold">Peringatan: Kode Promo Sudah Ada di Master Promo</div>
+              <div className="font-semibold">
+                Peringatan: Kode Promo Sudah Ada di Master Promo
+              </div>
               <p>
-                Kode <strong>{batch.existing_promo_warning.kode_promo}</strong> ({batch.existing_promo_warning.nama_promo}) sudah terdaftar dengan{" "}
-                <strong>{batch.existing_promo_warning.entri_count}</strong> entri aktif.
+                Kode <strong>{batch.existing_promo_warning.kode_promo}</strong>{" "}
+                ({batch.existing_promo_warning.nama_promo}) sudah terdaftar
+                dengan{" "}
+                <strong>{batch.existing_promo_warning.entri_count}</strong>{" "}
+                entri aktif.
               </p>
               {!batch.existing_promo_warning.allow_multi_entri ? (
                 <p className="text-[11px] font-medium text-red-700 dark:text-red-300">
-                  Program ini saat ini tidak mengizinkan Multi-Entri. Hubungi Admin untuk mengaktifkannya di halaman Master Promo jika memang pembayaran bertahap.
+                  Program ini saat ini tidak mengizinkan Multi-Entri. Hubungi
+                  Admin untuk mengaktifkannya di halaman Master Promo jika
+                  memang pembayaran bertahap.
                 </p>
               ) : (
                 <p className="text-[11px]">
-                  Tekan Ya, Posting Sekarang hanya jika baris impor ini memang ditujukan ke program tersebut.
+                  Tekan Ya, Posting Sekarang hanya jika baris impor ini memang
+                  ditujukan ke program tersebut.
                 </p>
               )}
             </div>
@@ -774,8 +1001,10 @@ export default function ImportReviewPage() {
                 <ul className="list-disc pl-4 space-y-0.5 text-[11px]">
                   {br4Shortages.map((s, idx) => (
                     <li key={idx}>
-                      CN <strong>{s.no_cn}</strong>: sisa Rp {s.remaining.toLocaleString("id-ID")}, dibutuhkan Rp{" "}
-                      {s.requested.toLocaleString("id-ID")} (kurang Rp {s.shortage.toLocaleString("id-ID")})
+                      CN <strong>{s.no_cn}</strong>: sisa Rp{" "}
+                      {s.remaining.toLocaleString("id-ID")}, dibutuhkan Rp{" "}
+                      {s.requested.toLocaleString("id-ID")} (kurang Rp{" "}
+                      {s.shortage.toLocaleString("id-ID")})
                     </li>
                   ))}
                 </ul>
@@ -804,18 +1033,23 @@ export default function ImportReviewPage() {
                 </div>
               ) : (
                 <p className="text-[11px]">
-                  Silakan edit / abaikan (ignore) baris yang melebihi saldo, atau hubungi Admin untuk override mutasi BR4.
+                  Silakan edit / abaikan (ignore) baris yang melebihi saldo,
+                  atau hubungi Admin untuk override mutasi BR4.
                 </p>
               )}
             </div>
           )}
           <p className="text-ink-10">
-            Setelah diposting, status batch akan menjadi <strong>POSTED</strong> dan data akan tersimpan di{" "}
+            Setelah diposting, status batch akan menjadi <strong>POSTED</strong>{" "}
+            dan data akan tersimpan di{" "}
             <strong>
-              {batch.file_type === "PROMO_FCID" || batch.file_type === "PROMO_BP" || batch.file_type === "FCID_MONITORING"
+              {batch.file_type === "PROMO_FCID" ||
+              batch.file_type === "PROMO_BP" ||
+              batch.file_type === "FCID_MONITORING"
                 ? "Master Promo (/promo/master)"
                 : "Entri Promo (/promo/entri) & Master Promo"}
-            </strong>.
+            </strong>
+            .
           </p>
         </div>
       </SettleModal>
