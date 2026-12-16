@@ -550,7 +550,7 @@ export function CnCreateModal({ isOpen, onClose, onSuccess }: CnCreateModalProps
           {fr66Warning && (
             <div className="space-y-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
               <div className="font-semibold">
-                Peringatan Plafon Tagihan Claim (FR-66)
+                Peringatan Batas Tagihan Claim (FR-66)
               </div>
               <p>{fr66Warning.message}</p>
               {fr66Warning.warnings.length > 0 && (

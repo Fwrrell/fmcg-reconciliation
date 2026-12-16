@@ -420,7 +420,7 @@ export function RealisasiGenerateModal({
                   <div className="flex items-center gap-1.5 font-semibold">
                     <AlertCircle className="size-4 shrink-0" />
                     <span>
-                      Catatan Plafon Awal ({previewData.budget_errors.length} program melebihi budget jika diambil seluruhnya — eliminasi atau kurangi nominal jika perlu):
+                      Catatan Batas Awal ({previewData.budget_errors.length} program melebihi budget jika diambil seluruhnya — eliminasi atau kurangi nominal jika perlu):
                     </span>
                   </div>
                   <ul className="mt-1.5 list-inside list-disc space-y-0.5">

@@ -93,7 +93,7 @@ export default function MasterPromoListPage() {
               Entri: {r.entri_count ?? 0}/
               {r.allow_multi_entri ? (r.max_entri == null ? "∞" : r.max_entri) : 1}
               {r.allow_multi_entri ? " (Multi-Entri)" : ""} ·{" "}
-              {r.is_budget_locked ? "Plafon Tetap" : "Akumulasi Entri"}
+              {r.is_budget_locked ? "Budget Tetap" : "Akumulasi Entri"}
             </p>
           </div>
         ),
@@ -195,7 +195,7 @@ export default function MasterPromoListPage() {
     <div className="space-y-4">
       <PageHeader
         title="Master Promo"
-        description="Daftar kode, plafon anggaran, serta outstanding Realisasi dan Klaim pada divisi aktif."
+        description="Daftar kode, batas budget, serta outstanding Realisasi dan Klaim pada divisi aktif."
         actions={
           <div className="flex flex-wrap items-center gap-2.5">
             <select

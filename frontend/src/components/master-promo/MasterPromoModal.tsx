@@ -25,6 +25,51 @@ const PROMO_CATEGORIES = [
   { value: "REMOVAL", label: "REMOVAL" },
 ];
 
+function formatBudgetDisplay(value: number | ""): string {
+  if (value === "") return "";
+  return value.toLocaleString("id-ID", { maximumFractionDigits: 2 });
+}
+
+function formatBudgetRaw(value: number | ""): string {
+  if (value === "") return "";
+  return String(value);
+}
+
+function parseBudgetInput(raw: string): number | "" | null {
+  const trimmed = raw.trim();
+  if (trimmed === "") return "";
+  const cleaned = trimmed.replace(/^rp\s*/i, "").replace(/\s+/g, "");
+  if (!/^\d[\d.,]*$/.test(cleaned)) return null;
+
+  const lastComma = cleaned.lastIndexOf(",");
+  const lastDot = cleaned.lastIndexOf(".");
+  let normalized = cleaned;
+
+  if (lastComma !== -1 && lastDot !== -1) {
+    if (lastComma > lastDot) {
+      normalized = cleaned.replace(/\./g, "").replace(/,/g, ".");
+    } else {
+      normalized = cleaned.replace(/,/g, "");
+    }
+  } else if (lastComma !== -1) {
+    const parts = cleaned.split(",");
+    normalized =
+      parts.length === 2 && parts[1].length <= 2
+        ? `${parts[0]}.${parts[1]}`
+        : cleaned.replace(/,/g, "");
+  } else if (lastDot !== -1) {
+    const parts = cleaned.split(".");
+    normalized =
+      parts.length === 2 && parts[1].length <= 2
+        ? cleaned
+        : cleaned.replace(/\./g, "");
+  }
+
+  const value = Number(normalized);
+  if (!Number.isFinite(value)) return null;
+  return Math.round(value * 100) / 100;
+}
+
 export function MasterPromoModal({
   open,
   onClose,
@@ -45,7 +90,11 @@ export function MasterPromoModal({
   const [ppnRate, setPpnRate] = useState<number>(11);
   const [budgetGross, setBudgetGross] = useState<number | "">("");
   const [budgetDpp, setBudgetDpp] = useState<number | "">("");
-  const [budgetSoft, setBudgetSoft] = useState<number | "">("");
+  const [focusedBudget, setFocusedBudget] = useState<"gross" | "dpp" | null>(
+    null,
+  );
+  const [budgetGrossText, setBudgetGrossText] = useState("");
+  const [budgetDppText, setBudgetDppText] = useState("");
   const [allowMultiEntri, setAllowMultiEntri] = useState(false);
   const [unlimitedEntri, setUnlimitedEntri] = useState(false);
   const [maxEntri, setMaxEntri] = useState<number | "">(2);
@@ -68,7 +117,13 @@ export function MasterPromoModal({
         setPpnRate(promo.ppn_rate ?? 11);
         setBudgetGross(promo.budget_gross != null ? promo.budget_gross : "");
         setBudgetDpp(promo.budget_dpp != null ? promo.budget_dpp : "");
-        setBudgetSoft(promo.budget_soft != null ? promo.budget_soft : "");
+        setBudgetGrossText(
+          promo.budget_gross != null ? String(promo.budget_gross) : "",
+        );
+        setBudgetDppText(
+          promo.budget_dpp != null ? String(promo.budget_dpp) : "",
+        );
+        setFocusedBudget(null);
         const multi = Boolean(promo.allow_multi_entri);
         setAllowMultiEntri(multi);
         if (multi) {
@@ -91,7 +146,9 @@ export function MasterPromoModal({
         setPpnRate(11);
         setBudgetGross("");
         setBudgetDpp("");
-        setBudgetSoft("");
+        setBudgetGrossText("");
+        setBudgetDppText("");
+        setFocusedBudget(null);
         setAllowMultiEntri(false);
         setUnlimitedEntri(false);
         setMaxEntri(2);
@@ -102,13 +159,14 @@ export function MasterPromoModal({
   }, [open, promo]);
 
   const handleGrossChange = (raw: string) => {
-    if (raw === "") {
+    setBudgetGrossText(raw);
+    const val = parseBudgetInput(raw);
+    if (val === null) return;
+    if (val === "") {
       setBudgetGross("");
       setBudgetDpp("");
       return;
     }
-    const val = Number(raw);
-    if (Number.isNaN(val)) return;
     setBudgetGross(val);
     setIsBudgetLocked(val > 0);
     const dpp = isPpnIncluded
@@ -118,13 +176,14 @@ export function MasterPromoModal({
   };
 
   const handleDppChange = (raw: string) => {
-    if (raw === "") {
+    setBudgetDppText(raw);
+    const val = parseBudgetInput(raw);
+    if (val === null) return;
+    if (val === "") {
       setBudgetDpp("");
       setBudgetGross("");
       return;
     }
-    const val = Number(raw);
-    if (Number.isNaN(val)) return;
     setBudgetDpp(val);
     setIsBudgetLocked(val > 0);
     const gross = isPpnIncluded
@@ -197,7 +256,6 @@ export function MasterPromoModal({
           : budgetDpp === ""
             ? null
             : Number(budgetDpp),
-      budget_soft: budgetSoft === "" ? null : Number(budgetSoft),
     };
 
     try {
@@ -374,35 +432,61 @@ export function MasterPromoModal({
             </div>
           )}
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:col-span-2 sm:grid-cols-2">
             <div>
               <label className="text-xs font-medium text-ink-11">
-                Budget Gross / Plafon (Rp)
+                Budget Gross (Rp)
               </label>
-              <input
-                type="number"
-                min="0"
-                step="any"
-                value={budgetGross}
-                onChange={(e) => handleGrossChange(e.target.value)}
-                placeholder="cth: 55500000"
-                className="mt-1 w-full rounded-lg border border-line bg-panel p-2 text-sm text-ink-12 outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
-              />
+              <div className="relative mt-1">
+                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs text-ink-10">
+                  Rp
+                </span>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={
+                    focusedBudget === "gross"
+                      ? budgetGrossText
+                      : formatBudgetDisplay(budgetGross)
+                  }
+                  onChange={(e) => handleGrossChange(e.target.value)}
+                  onFocus={() => {
+                    setFocusedBudget("gross");
+                    setBudgetGrossText(formatBudgetRaw(budgetGross));
+                  }}
+                  onBlur={() => setFocusedBudget(null)}
+                  placeholder="cth: 55.500.000"
+                  className="w-full rounded-lg border border-line bg-panel py-2 pl-9 pr-2 text-sm text-ink-12 outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
+                />
+              </div>
             </div>
 
             <div>
               <label className="text-xs font-medium text-ink-11">
                 Budget DPP (Rp)
               </label>
-              <input
-                type="number"
-                min="0"
-                step="any"
-                value={budgetDpp}
-                onChange={(e) => handleDppChange(e.target.value)}
-                placeholder="cth: 50000000"
-                className="mt-1 w-full rounded-lg border border-line bg-panel p-2 text-sm text-ink-12 outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
-              />
+              <div className="relative mt-1">
+                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs text-ink-10">
+                  Rp
+                </span>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={
+                    focusedBudget === "dpp"
+                      ? budgetDppText
+                      : formatBudgetDisplay(budgetDpp)
+                  }
+                  onChange={(e) => handleDppChange(e.target.value)}
+                  onFocus={() => {
+                    setFocusedBudget("dpp");
+                    setBudgetDppText(formatBudgetRaw(budgetDpp));
+                  }}
+                  onBlur={() => setFocusedBudget(null)}
+                  placeholder="cth: 50.000.000"
+                  className="w-full rounded-lg border border-line bg-panel py-2 pl-9 pr-2 text-sm text-ink-12 outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
+                />
+              </div>
             </div>
           </div>
 
@@ -423,18 +507,19 @@ export function MasterPromoModal({
                 if (dppBase !== null && !Number.isNaN(dppBase)) {
                   if (budgetDpp === "") {
                     setBudgetDpp(dppBase);
+                    setBudgetDppText(String(dppBase));
                   }
-                  setBudgetGross(
-                    checked
-                      ? Math.round(dppBase * (1 + ppnRate / 100) * 100) / 100
-                      : dppBase,
-                  );
+                  const gross = checked
+                    ? Math.round(dppBase * (1 + ppnRate / 100) * 100) / 100
+                    : dppBase;
+                  setBudgetGross(gross);
+                  setBudgetGrossText(String(gross));
                 }
               }}
               className="h-4 w-4 rounded border-line"
             />
             <label htmlFor="master-ppn-inc" className="text-xs text-ink-10">
-              Tambah PPN ({ppnRate}%) ke Budget Gross / Plafon (Budget plus PPN). Kosongkan budget bila program tanpa plafon.
+              Tambah PPN ({ppnRate}%) ke Budget Gross (Budget plus PPN). Kosongkan jika program tanpa batas budget.
             </label>
           </div>
 
@@ -512,26 +597,9 @@ export function MasterPromoModal({
                 className="h-4 w-4 rounded border-line"
               />
               <span>
-                Kunci nilai Budget sebagai plafon tetap (jika dimatikan, budget mengikuti akumulasi otomatis dari entri aktif)
+                Kunci nilai Budget sebagai batas tetap (jika dimatikan, budget mengikuti akumulasi otomatis dari entri aktif)
               </span>
             </label>
-          </div>
-
-          <div className="sm:col-span-2">
-            <label className="text-xs font-medium text-ink-11">
-              Budget Soft Claim (Plafon Rp)
-            </label>
-            <input
-              type="number"
-              min="0"
-              step="any"
-              value={budgetSoft}
-              onChange={(e) =>
-                setBudgetSoft(e.target.value === "" ? "" : Number(e.target.value))
-              }
-              placeholder="cth: 15000000"
-              className="mt-1 w-full rounded-lg border border-line bg-panel p-2 text-sm text-ink-12 outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
-            />
           </div>
         </div>
       </form>

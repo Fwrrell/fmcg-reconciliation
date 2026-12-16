@@ -84,7 +84,7 @@ export default function MasterPromoDetailPage() {
     <div className="space-y-5">
       <PageHeader
         title={`${detail.kode_promo} — ${detail.nama_promo}`}
-        description="Ringkasan plafon anggaran, kuota Realisasi vs Klaim, dan relasi transaksi terkait."
+        description="Ringkasan batas budget, kuota Realisasi vs Klaim, dan relasi transaksi terkait."
         actions={
           <div className="flex items-center gap-2">
             <StatusBadge status={detail.visibility_status || detail.status || "DRAFT"} />
@@ -137,13 +137,13 @@ export default function MasterPromoDetailPage() {
         </div>
 
         <div className="rounded-xl border border-line bg-panel p-4">
-          <p className="text-xs text-ink-9">Plafon Budget</p>
+          <p className="text-xs text-ink-9">Batas Budget</p>
           <p className="mt-1 text-lg font-bold tabular-nums text-ink-12">
             {detail.budget_gross == null ? "Tanpa Batas" : formatRp(detail.budget_gross)}
           </p>
           <p className="mt-1 text-xs text-ink-10">
             Budget DPP: {formatRp(detail.budget_dpp)} ·{" "}
-            {detail.is_budget_locked ? "Plafon Tetap" : "Akumulasi Entri"}
+            {detail.is_budget_locked ? "Budget Tetap" : "Akumulasi Entri"}
           </p>
         </div>
 

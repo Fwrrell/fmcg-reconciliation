@@ -196,7 +196,7 @@ export function PromoFields({
               </strong>{" "}
               · total {formatRupiah(activeMatchedPromo.entri_active_total ?? 0)}).
               {activeMatchedPromo.is_budget_locked && remainingBudget != null
-                ? ` Sisa plafon terkunci: ${formatRupiah(remainingBudget)}.`
+                ? ` Sisa budget terkunci: ${formatRupiah(remainingBudget)}.`
                 : " Nilai program akan bertambah otomatis jika disetujui lanjut."}
             </span>
           </div>
@@ -205,7 +205,7 @@ export function PromoFields({
           <div className="mt-1.5 flex items-start gap-2 rounded-lg border border-red-300 bg-red-50/70 px-3 py-2 text-[11px] text-red-800 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span>
-              Nominal ({formatRupiah(grossAmount)}) melebihi sisa plafon budget{" "}
+              Nominal ({formatRupiah(grossAmount)}) melebihi sisa budget{" "}
               {formatRupiah(remainingBudget ?? 0)}. Submit/kurasi akan diblokir.
             </span>
           </div>

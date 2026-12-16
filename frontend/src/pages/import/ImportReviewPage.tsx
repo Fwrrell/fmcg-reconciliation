@@ -179,7 +179,7 @@ export default function ImportReviewPage() {
             : "";
         const skippedPart =
           res.skipped_promos && res.skipped_promos > 0
-            ? `, ${res.skipped_promos} dilewati (plafon terkunci)`
+            ? `, ${res.skipped_promos} dilewati (budget terkunci)`
             : "";
         setActionSuccess(
           `Sukses! Batch berhasil diposting (${res.created_promos} master promo baru${updatedPart}${skippedPart}, ${res.created_entries} entri promo berhasil disimpan).`,

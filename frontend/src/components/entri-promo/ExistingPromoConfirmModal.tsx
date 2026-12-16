@@ -92,7 +92,7 @@ export function ExistingPromoConfirmModal({
                 </p>
                 <p className="mt-0.5 text-[10px] text-ink-9">
                   {promo.is_budget_locked && promo.budget_remaining != null
-                    ? `Plafon Tetap — Sisa budget Rp ${promo.budget_remaining.toLocaleString("id-ID")}`
+                    ? `Budget Tetap — Sisa Rp ${promo.budget_remaining.toLocaleString("id-ID")}`
                     : "Nilai program akan bertambah otomatis mengikuti entri aktif."}
                 </p>
               </div>

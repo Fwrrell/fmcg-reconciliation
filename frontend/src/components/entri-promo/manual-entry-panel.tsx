@@ -139,7 +139,7 @@ export function ManualEntryPanel({ divisionId, onSaved }: ManualEntryPanelProps)
     ) {
       setNotice({
         tone: "warning",
-        message: `Nominal entri (${formatRupiah(reqNominal)}) melebihi sisa plafon budget promo ${matchedPromo.kode_promo} (${formatRupiah(matchedPromo.budget_remaining)}).`,
+        message: `Nominal entri (${formatRupiah(reqNominal)}) melebihi sisa budget promo ${matchedPromo.kode_promo} (${formatRupiah(matchedPromo.budget_remaining)}).`,
       });
       return;
     }

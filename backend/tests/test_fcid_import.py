@@ -378,7 +378,7 @@ def test_fcid_selective_reimport_create_update_and_skip_locked():
             # Verify locked promo skipped & marked WARNING
             assert locked_promo.budget_gross == 9000000.0
             assert row_skip.validation_status == "WARNING"
-            assert "plafon terkunci" in (row_skip.validation_message or "").lower()
+            assert "budget terkunci" in (row_skip.validation_message or "").lower()
 
         # Reposting must fail when updated_promos > 0
         with patch("app.services.import_engine.db.session") as mock_session:

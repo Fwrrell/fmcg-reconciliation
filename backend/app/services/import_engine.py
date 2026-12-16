@@ -171,12 +171,12 @@ def create_staging_batch(
             if locked_existing is not None:
                 val_status = "WARNING"
                 val_msg = (
-                    f"Program {locked_existing.kode_promo} sudah memiliki plafon terkunci "
+                    f"Program {locked_existing.kode_promo} sudah memiliki budget terkunci "
                     f"(Rp {float(locked_existing.budget_gross):,.0f}); akan dilewati saat posting."
                 )
             elif not has_positive_budget or p.get("budget_warning"):
                 val_status = "WARNING"
-                val_msg = "Nilai budget kosong/0. Program tetap disimpan tanpa batas budget (bisa diupdate nanti)."
+                val_msg = "Budget kosong/0. Program tetap disimpan tanpa batas budget (bisa diperbarui nanti)."
             else:
                 val_status = "VALID"
                 val_msg = None
@@ -619,7 +619,7 @@ def post_staging_batch(
                 r.resolved_promo_id = existing.id
                 r.validation_status = "WARNING"
                 r.validation_message = (
-                    f"Program {existing.kode_promo} sudah memiliki plafon terkunci "
+                    f"Program {existing.kode_promo} sudah memiliki budget terkunci "
                     f"(Rp {float(existing.budget_gross):,.0f}); dilewati saat posting."
                 )
                 skipped_promos_count += 1
@@ -1061,12 +1061,12 @@ def update_staging_row_item(
             elif normalize_file_type(batch.file_type) in ("PROMO_FCID", "PROMO_BP"):
                 raw_bg = p_data.get("budget_gross")
                 has_budget = raw_bg is not None and Decimal(str(raw_bg)) > Decimal("0")
-                is_locked_msg = "plafon terkunci" in (row.validation_message or "").lower()
+                is_locked_msg = "budget terkunci" in (row.validation_message or "").lower()
                 if is_locked_msg or not has_budget or p_data.get("budget_warning"):
                     row.validation_status = "WARNING"
                     if not row.validation_message:
                         row.validation_message = (
-                            "Nilai budget kosong/0. Program tetap disimpan tanpa batas budget (bisa diupdate nanti)."
+                            "Budget kosong/0. Program tetap disimpan tanpa batas budget (bisa diperbarui nanti)."
                         )
                 else:
                     row.validation_status = "VALID"
