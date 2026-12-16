@@ -232,8 +232,8 @@ export default function CnListPage() {
     <div className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <PageHeader
-          title="Pembayaran CN"
-          description="Catat Credit Note (CN/TF) dari principal, alokasikan ke claim terkait, dan pantau status approval-nya."
+          title="Pembayaran Klaim"
+          description="Catat Pembayaran Klaim (CN/TF) dari principal, alokasikan ke claim terkait, dan pantau status approval-nya."
         />
         {canWrite && (
           <Button

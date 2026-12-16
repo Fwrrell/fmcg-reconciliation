@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
-import { Eye, FileSpreadsheet, Filter, Plus, Search } from "lucide-react";
+import { Eye, Filter, Plus, Search } from "lucide-react";
 import { PageHeader } from "@/components/common/PageHeader";
 import { EmptyState } from "@/components/common/EmptyState";
 import { ErrorState } from "@/components/common/ErrorState";
@@ -203,23 +203,14 @@ export default function CnUsageListPage() {
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <PageHeader
           title="CN Terpakai"
-          description="Catat pemakaian Credit Note untuk memotong tagihan DO, kwitansi, maupun mutasi BR4."
+          description="Catat pemakaian Credit Note untuk memotong tagihan DO maupun kwitansi."
         />
         {canUsage && (
           <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
-              variant="outline"
-              onClick={() => navigate("/import?file_type=CN_BR4")}
-              className="flex items-center gap-2"
-            >
-              <FileSpreadsheet className="size-4" />
-              <span>Import BR4</span>
-            </Button>
-            <Button
-              type="button"
               onClick={() => setIsCreateOpen(true)}
-              className="flex items-center gap-2 shadow-xs"
+              className="flex items-center gap-2 whitespace-nowrap shadow-xs"
             >
               <Plus className="size-4" />
               <span>Input Pemakaian</span>

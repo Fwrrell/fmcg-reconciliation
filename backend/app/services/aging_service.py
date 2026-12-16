@@ -49,7 +49,7 @@ ANOMALY_DEFS = [
 BUKU_BESAR_UNSOURCED_COLUMNS = [
     ("Pajak / Faktur", "No Faktur Pajak", "Sistem belum menyimpan nomor seri faktur pajak terpisah."),
     ("Pajak / Faktur", "Tanggal Faktur Pajak", "Sistem belum menyimpan tanggal penerbitan faktur pajak."),
-    ("PEMBAYARAN CLAIM", "No Bukti Potong", "Nomor bukti potong PPh belum dicatat di modul pembayaran CN."),
+    ("PEMBAYARAN CLAIM", "No Bukti Potong", "Nomor bukti potong PPh belum dicatat di modul Pembayaran Klaim (CN/TF)."),
     ("PEMBAYARAN CLAIM", "No Rekening / Giro", "Referensi rekening/giro bank tidak tersedia pada data CN."),
     ("AP", "Sisa Hutang AP", "Saldo sub-ledger AP ERP tidak disimpan di aplikasi ini."),
     ("AP", "No Jurnal AP", "Nomor posting jurnal AP ERP berada di luar sistem ini."),
