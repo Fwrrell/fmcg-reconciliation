@@ -18,11 +18,11 @@ export interface MasterPromoModalProps {
 }
 
 const PROMO_CATEGORIES = [
-  { value: "OFF_INVOICE", label: "OFF INVOICE (Tradisional/Distribusi)" },
-  { value: "ON_INVOICE", label: "ON INVOICE (Monitoring FCID - Master Saja)" },
-  { value: "CASH", label: "CASH (Biro Promosi / Vermis GT)" },
-  { value: "RETUR", label: "RETUR (Nota Retur Digital Bulanan)" },
-  { value: "REMOVAL", label: "REMOVAL (Sewa Rak & Display Bulanan)" },
+  { value: "OFF_INVOICE", label: "OFF INVOICE" },
+  { value: "ON_INVOICE", label: "ON INVOICE" },
+  { value: "CASH", label: "CASH" },
+  { value: "RETUR", label: "RETUR" },
+  { value: "REMOVAL", label: "REMOVAL" },
 ];
 
 export function MasterPromoModal({
@@ -41,7 +41,7 @@ export function MasterPromoModal({
   const [periodeMonth, setPeriodeMonth] = useState("");
   const [periodeStart, setPeriodeStart] = useState("");
   const [periodeEnd, setPeriodeEnd] = useState("");
-  const [isPpnIncluded, setIsPpnIncluded] = useState(true);
+  const [isPpnIncluded, setIsPpnIncluded] = useState(false);
   const [ppnRate, setPpnRate] = useState<number>(11);
   const [budgetGross, setBudgetGross] = useState<number | "">("");
   const [budgetDpp, setBudgetDpp] = useState<number | "">("");
@@ -64,7 +64,7 @@ export function MasterPromoModal({
         setPeriodeMonth(promo.periode_month || "");
         setPeriodeStart(promo.periode_start ? promo.periode_start.slice(0, 10) : "");
         setPeriodeEnd(promo.periode_end ? promo.periode_end.slice(0, 10) : "");
-        setIsPpnIncluded(promo.is_ppn_included ?? true);
+        setIsPpnIncluded(promo.is_ppn_included ?? false);
         setPpnRate(promo.ppn_rate ?? 11);
         setBudgetGross(promo.budget_gross != null ? promo.budget_gross : "");
         setBudgetDpp(promo.budget_dpp != null ? promo.budget_dpp : "");
@@ -87,7 +87,7 @@ export function MasterPromoModal({
         setPeriodeMonth("");
         setPeriodeStart("");
         setPeriodeEnd("");
-        setIsPpnIncluded(true);
+        setIsPpnIncluded(false);
         setPpnRate(11);
         setBudgetGross("");
         setBudgetDpp("");
@@ -414,17 +414,27 @@ export function MasterPromoModal({
               onChange={(e) => {
                 const checked = e.target.checked;
                 setIsPpnIncluded(checked);
-                if (budgetGross !== "") {
-                  const val = Number(budgetGross);
-                  setBudgetDpp(
-                    checked ? Math.round((val / (1 + ppnRate / 100)) * 100) / 100 : val
+                const dppBase =
+                  budgetDpp !== ""
+                    ? Number(budgetDpp)
+                    : budgetGross !== ""
+                      ? Number(budgetGross)
+                      : null;
+                if (dppBase !== null && !Number.isNaN(dppBase)) {
+                  if (budgetDpp === "") {
+                    setBudgetDpp(dppBase);
+                  }
+                  setBudgetGross(
+                    checked
+                      ? Math.round(dppBase * (1 + ppnRate / 100) * 100) / 100
+                      : dppBase,
                   );
                 }
               }}
               className="h-4 w-4 rounded border-line"
             />
             <label htmlFor="master-ppn-inc" className="text-xs text-ink-10">
-              Budget Gross sudah termasuk PPN ({ppnRate}%). Kosongkan budget bila program tanpa plafon.
+              Tambah PPN ({ppnRate}%) ke Budget Gross / Plafon (Budget plus PPN). Kosongkan budget bila program tanpa plafon.
             </label>
           </div>
 
@@ -433,9 +443,6 @@ export function MasterPromoModal({
               <div>
                 <p className="text-xs font-semibold text-ink-12">
                   Pembayaran Bertahap &amp; Batas Entri Promo
-                </p>
-                <p className="mt-0.5 text-[11px] text-ink-10">
-                  Secara default 1 Master Promo hanya menerima 1 Entri Promo. Aktifkan opsi di bawah jika program ini menerima entri bertahap (misal pembayaran Cash berkali-kali).
                 </p>
               </div>
             </div>
