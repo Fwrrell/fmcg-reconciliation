@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
-import { Eye, Filter, Plus, Search } from "lucide-react";
+import { AlertCircle, Download, Eye, FileSpreadsheet, Filter, Plus, Search } from "lucide-react";
 import { PageHeader } from "@/components/common/PageHeader";
 import { EmptyState } from "@/components/common/EmptyState";
 import { ErrorState } from "@/components/common/ErrorState";
@@ -9,13 +9,18 @@ import { StatusBadge } from "@/components/common/StatusBadge";
 import { DataTable, type DataTableColumn } from "@/components/easyui/data-table";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/form";
-import { listCreditNotes } from "@/services/cn";
-import type { CnListItem, CnStatus, CnSumber } from "@/types/cn";
+import { downloadCnExport, listCreditNotes } from "@/services/cn";
+import type { CnJenis, CnListItem, CnStatus, CnSumber } from "@/types/cn";
 import { formatRupiah } from "@/lib/promo";
+import { getApiErrorMessage } from "@/lib/errors";
 import { can } from "@/lib/permissions";
 import { useRole } from "@/app/guards";
 import { useAuthStore } from "@/store/useAuthStore";
 import { CnCreateModal } from "./CnCreateModal";
+
+interface CnListPageProps {
+  jenis?: CnJenis;
+}
 
 function monthBounds(periodeMonth: string): { from?: string; to?: string } {
   if (!periodeMonth) return {};
@@ -28,17 +33,22 @@ function monthBounds(periodeMonth: string): { from?: string; to?: string } {
   };
 }
 
-export default function CnListPage() {
+export default function CnListPage({ jenis }: CnListPageProps) {
   const navigate = useNavigate();
   const activeDivisionId = useAuthStore((s) => s.activeDivisionId);
   const role = useRole();
   const canWrite = can(role, "cn.write");
+  const canExport = can(role, "cn.export");
+  const activeJenis: CnJenis = jenis ?? "CN";
+  const isTf = activeJenis === "TF";
 
   const [periodeMonth, setPeriodeMonth] = useState("");
   const [selectedStatus, setSelectedStatus] = useState<CnStatus | "ALL" | "HIDDEN">("ALL");
   const [selectedSumber, setSelectedSumber] = useState<CnSumber | "ALL">("ALL");
   const [search, setSearch] = useState("");
   const [isCreateOpen, setIsCreateOpen] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   const bounds = useMemo(() => monthBounds(periodeMonth), [periodeMonth]);
 
@@ -46,6 +56,7 @@ export default function CnListPage() {
     queryKey: [
       "cn-list",
       activeDivisionId,
+      activeJenis,
       periodeMonth,
       selectedStatus,
       selectedSumber,
@@ -58,6 +69,7 @@ export default function CnListPage() {
         periode_to: bounds.to,
         status: selectedStatus === "ALL" ? undefined : selectedStatus,
         sumber: selectedSumber === "ALL" ? undefined : selectedSumber,
+        jenis: activeJenis,
         q: search.trim() || undefined,
         size: 100,
       }),
@@ -66,41 +78,39 @@ export default function CnListPage() {
 
   const rows = data?.data ?? [];
 
-  const columns = useMemo<DataTableColumn<CnListItem>[]>(
-    () => [
-      {
-        key: "no_cn",
-        header: "No CN",
-        primary: true,
-        accessor: (r) => r.no_cn,
-        width: "180px",
-        cell: (r) => (
-          <div className="flex items-center gap-1.5">
-            <span className="font-mono text-xs font-bold text-neutral-900 dark:text-neutral-100">
-              {r.no_cn}
-            </span>
-            {r.koreksi_dari_id && (
-              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
-                Koreksi
-              </span>
-            )}
-          </div>
+  const handleExport = async () => {
+    if (!activeDivisionId) return;
+    setIsExporting(true);
+    setExportError(null);
+    try {
+      await downloadCnExport({
+        division_id: activeDivisionId,
+        periode_from: bounds.from,
+        periode_to: bounds.to,
+        status: selectedStatus === "ALL" ? undefined : selectedStatus,
+        sumber: selectedSumber === "ALL" ? undefined : selectedSumber,
+        jenis: activeJenis,
+        q: search.trim() || undefined,
+      });
+    } catch (err) {
+      setExportError(
+        getApiErrorMessage(
+          err,
+          isTf
+            ? "Gagal mengekspor data Pembayaran TF ke Excel."
+            : "Gagal mengekspor data Pembayaran CN ke Excel.",
         ),
-      },
-      {
-        key: "tgl_cn",
-        header: "Tanggal",
-        accessor: (r) => r.tgl_cn || "-",
-        width: "120px",
-        cell: (r) => (
-          <span className="text-xs text-neutral-600 dark:text-neutral-400">
-            {r.tgl_cn || "-"}
-          </span>
-        ),
-      },
+      );
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const columns = useMemo<DataTableColumn<CnListItem>[]>(() => {
+    const baseTail: DataTableColumn<CnListItem>[] = [
       {
         key: "total_cn",
-        header: "Total",
+        header: isTf ? "Total Transfer" : "Total",
         accessor: (r) => r.total_cn,
         align: "right",
         width: "145px",
@@ -216,7 +226,7 @@ export default function CnListPage() {
             size="sm"
             onClick={(e) => {
               e.stopPropagation();
-              navigate(`/cn/${r.id}`);
+              navigate(isTf ? `/cn/${r.id}?jenis=TF` : `/cn/${r.id}`);
             }}
             title="Lihat Detail"
           >
@@ -224,34 +234,126 @@ export default function CnListPage() {
           </Button>
         ),
       },
-    ],
-    [navigate],
-  );
+    ];
+
+    const leadColumns: DataTableColumn<CnListItem>[] = [
+      {
+        key: "no_cn",
+        header: isTf ? "No. Transfer" : "No. CN",
+        primary: true,
+        accessor: (r) => r.no_cn,
+        width: "210px",
+        cell: (r) => (
+          <div className="flex items-center gap-1.5">
+            <span className="font-mono text-xs font-bold text-neutral-900 dark:text-neutral-100">
+              {r.no_cn}
+            </span>
+            {r.koreksi_dari_id && (
+              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+                Koreksi
+              </span>
+            )}
+          </div>
+        ),
+      },
+      {
+        key: "tgl_cn",
+        header: isTf ? "Tgl Transfer" : "Tgl CN",
+        accessor: (r) => r.tgl_cn || "-",
+        width: "120px",
+        cell: (r) => (
+          <span className="text-xs text-neutral-600 dark:text-neutral-400">
+            {r.tgl_cn || "-"}
+          </span>
+        ),
+      },
+    ];
+
+    if (isTf) {
+      leadColumns.push({
+        key: "transfer_account",
+        header: "No. Rekening",
+        accessor: (r) => r.transfer_account || "",
+        width: "170px",
+        cell: (r) => (
+          <span className="font-mono text-xs text-neutral-700 dark:text-neutral-300">
+            {r.transfer_account || "—"}
+          </span>
+        ),
+      });
+    }
+
+    return [...leadColumns, ...baseTail];
+  }, [isTf, navigate]);
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <PageHeader
-          title="Pembayaran Klaim"
-          description="Catat Pembayaran Klaim (CN/TF) dari principal, alokasikan ke claim terkait, dan pantau status approval-nya."
+          title={isTf ? "Pembayaran TF" : "Pembayaran CN"}
+          description={
+            isTf
+              ? "Catat Pembayaran Transfer (TF) dari principal, alokasikan ke claim terkait, dan pantau status approval-nya."
+              : "Catat Credit Note (CN) dari principal, alokasikan ke claim terkait, dan pantau status approval-nya."
+          }
         />
-        {canWrite && (
-          <Button
-            onClick={() => setIsCreateOpen(true)}
-            className="flex items-center gap-2 shadow-xs"
-          >
-            <Plus className="size-4" />
-            <span>Input CN</span>
-          </Button>
+        {(canExport || canWrite) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {canExport && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => void handleExport()}
+                disabled={isExporting}
+                className="flex items-center gap-2 whitespace-nowrap"
+              >
+                <Download className="size-4" />
+                <span>{isExporting ? "Mengekspor..." : "Export Excel"}</span>
+              </Button>
+            )}
+            {canWrite && (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() =>
+                    navigate(`/import?file_type=PEMBAYARAN_DCV&jenis=${activeJenis}`)
+                  }
+                  className="flex items-center gap-2 whitespace-nowrap"
+                >
+                  <FileSpreadsheet className="size-4" />
+                  <span>Import Excel DCV</span>
+                </Button>
+                <Button
+                  onClick={() => setIsCreateOpen(true)}
+                  className="flex items-center gap-2 whitespace-nowrap"
+                >
+                  <Plus className="size-4" />
+                  <span>{isTf ? "Input Transfer" : "Input CN"}</span>
+                </Button>
+              </>
+            )}
+          </div>
         )}
       </div>
 
+      {exportError && (
+        <div className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300">
+          <AlertCircle className="size-4 shrink-0" />
+          <span>{exportError}</span>
+        </div>
+      )}
+
       {/* Filter bar */}
-      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-neutral-200/80 bg-white p-3 shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-neutral-200/80 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900">
         <div className="relative min-w-[220px] flex-1 max-w-sm">
           <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-neutral-400" />
           <Input
-            placeholder="Cari nomor CN atau nomor lain..."
+            placeholder={
+              isTf
+                ? "Cari nomor transfer atau rekening..."
+                : "Cari nomor CN atau nomor lain..."
+            }
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="pl-9 text-xs"
@@ -296,31 +398,42 @@ export default function CnListPage() {
       {/* Content */}
       {isLoading ? (
         <div className="flex h-48 items-center justify-center rounded-xl border border-neutral-200 bg-white text-xs text-neutral-500 dark:border-neutral-800 dark:bg-neutral-900">
-          Memuat daftar Credit Note...
+          {isTf ? "Memuat daftar Pembayaran Transfer..." : "Memuat daftar Credit Note..."}
         </div>
       ) : isError ? (
         <ErrorState
           message={
-            error instanceof Error ? error.message : "Gagal memuat daftar Credit Note."
+            error instanceof Error
+              ? error.message
+              : isTf
+                ? "Gagal memuat daftar Pembayaran Transfer."
+                : "Gagal memuat daftar Credit Note."
           }
           onRetry={() => refetch()}
         />
       ) : rows.length === 0 ? (
         <EmptyState
-          title="Belum Ada Credit Note"
-          description="Belum ada data Credit Note yang sesuai filter. Klik Input CN untuk menambahkan."
+          title={isTf ? "Belum Ada Pembayaran Transfer" : "Belum Ada Credit Note"}
+          description={
+            isTf
+              ? "Belum ada data Pembayaran Transfer yang sesuai filter. Klik Input Transfer untuk menambahkan."
+              : "Belum ada data Credit Note yang sesuai filter. Klik Input CN untuk menambahkan."
+          }
           action={
             canWrite ? (
-              <Button onClick={() => setIsCreateOpen(true)} className="flex items-center gap-2">
+              <Button
+                onClick={() => setIsCreateOpen(true)}
+                className="flex items-center gap-2 whitespace-nowrap"
+              >
                 <Plus className="size-4" />
-                <span>Input CN</span>
+                <span>{isTf ? "Input Transfer" : "Input CN"}</span>
               </Button>
             ) : undefined
           }
         />
       ) : (
         <div className="space-y-2">
-          <div className="rounded-xl border border-neutral-200 bg-white shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
+          <div className="rounded-xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
             <DataTable
               rows={rows}
               columns={columns}
@@ -328,7 +441,7 @@ export default function CnListPage() {
               searchable={false}
               pageSize={Infinity}
               minWidth="1280px"
-              onRowClick={(r) => navigate(`/cn/${r.id}`)}
+              onRowClick={(r) => navigate(isTf ? `/cn/${r.id}?jenis=TF` : `/cn/${r.id}`)}
             />
           </div>
           <div className="px-1 text-xs text-neutral-500">
@@ -345,6 +458,7 @@ export default function CnListPage() {
         isOpen={isCreateOpen}
         onClose={() => setIsCreateOpen(false)}
         onSuccess={() => refetch()}
+        defaultJenis={activeJenis}
       />
     </div>
   );

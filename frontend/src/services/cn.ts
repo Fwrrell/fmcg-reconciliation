@@ -1,6 +1,7 @@
 import { api } from "./api";
 import type {
   CnDetail,
+  CnJenis,
   CnListItem,
   CnSearchItem,
   CnStatus,
@@ -19,6 +20,7 @@ export interface ListCreditNotesParams {
   periode_to?: string;
   status?: CnStatus | "HIDDEN";
   sumber?: CnSumber;
+  jenis?: CnJenis;
   claim_id?: string;
   q?: string;
   page?: number;
@@ -40,6 +42,35 @@ export async function listCreditNotes(
 ): Promise<ListCreditNotesResponse> {
   const resp = await api.get<ListCreditNotesResponse>("/cn", { params });
   return resp.data;
+}
+
+function filenameFromDisposition(header: string | undefined, fallback: string): string {
+  if (!header) return fallback;
+  const utf8 = /filename\*=UTF-8''([^;]+)/i.exec(header);
+  if (utf8) return decodeURIComponent(utf8[1].trim());
+  const plain = /filename="?([^";]+)"?/i.exec(header);
+  return plain ? plain[1].trim() : fallback;
+}
+
+export async function downloadCnExport(
+  params?: Omit<ListCreditNotesParams, "page" | "size">,
+): Promise<void> {
+  const response = await api.get("/cn/export.xlsx", {
+    params,
+    responseType: "blob",
+  });
+
+  const url = URL.createObjectURL(response.data as Blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filenameFromDisposition(
+    response.headers["content-disposition"] as string | undefined,
+    "Export_CN.xlsx",
+  );
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
 }
 
 export async function getCreditNoteDetail(id: string): Promise<CnDetail> {

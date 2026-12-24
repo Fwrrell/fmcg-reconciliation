@@ -1,4 +1,4 @@
-import { Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes } from "react-router-dom";
 import AuthBootstrap from "@/components/AuthBootstrap";
 import GuestRoute from "@/components/GuestRoute";
 import ProtectedRoute from "@/components/ProtectedRoute";
@@ -87,7 +87,9 @@ export default function AppRouter() {
               </Route>
 
               <Route element={<RequireAction action="cn.read" />}>
-                <Route path="/cn" element={<CnListPage />} />
+                <Route path="/pembayaran/cn" element={<CnListPage jenis="CN" />} />
+                <Route path="/pembayaran/tf" element={<CnListPage jenis="TF" />} />
+                <Route path="/cn" element={<Navigate to="/pembayaran/cn" replace />} />
                 <Route path="/cn/:id" element={<CnDetailPage />} />
                 <Route path="/cn-terpakai" element={<CnUsageListPage />} />
                 <Route path="/cn-terpakai/:id" element={<CnUsageDetailPage />} />

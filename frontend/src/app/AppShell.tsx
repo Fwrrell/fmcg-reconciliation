@@ -21,7 +21,7 @@ import {
   User,
   Users,
 } from "lucide-react";
-import { Sidebar, type SidebarSection } from "@/components/easyui/sidebar";
+import { Sidebar, type SidebarItem, type SidebarSection } from "@/components/easyui/sidebar";
 import CommandPalette, { CommandPaletteTrigger } from "@/components/command-palette/CommandPalette";
 import DivisionModal from "@/components/DivisionModal";
 import EntriPromoModal from "@/components/EntriPromoModal";
@@ -29,7 +29,14 @@ import { logout } from "@/services/api";
 import { useAuthStore } from "@/store/useAuthStore";
 import { can, roleFor, ROLE_LABEL } from "@/lib/permissions";
 
-type NavItem = { id: string; label: string; path: string; icon: React.ReactNode; show: boolean };
+type NavItem = {
+  id: string;
+  label: string;
+  path?: string;
+  icon: React.ReactNode;
+  children?: { id: string; label: string }[];
+  show: boolean;
+};
 
 export default function AppShell() {
   const navigate = useNavigate();
@@ -71,7 +78,16 @@ export default function AppShell() {
       { id: "entri", label: "Entri Promo", path: "/promo/entri", icon: <ClipboardList className="size-4" />, show: can(role, "entri.write") },
       { id: "realisasi", label: "Realisasi Promo", path: "/realisasi", icon: <Layers className="size-4" />, show: can(role, "monitoring.read") },
       { id: "claim", label: "Klaim Principal", path: "/claim", icon: <Receipt className="size-4" />, show: can(role, "monitoring.read") },
-      { id: "cn", label: "Pembayaran Klaim (CN/TF)", path: "/cn", icon: <CreditCard className="size-4" />, show: can(role, "cn.read") },
+      {
+        id: "pembayaran-klaim",
+        label: "Pembayaran Klaim",
+        icon: <CreditCard className="size-4" />,
+        children: [
+          { id: "pembayaran-cn", label: "Pembayaran CN" },
+          { id: "pembayaran-tf", label: "Pembayaran TF" },
+        ],
+        show: can(role, "cn.read"),
+      },
       { id: "cn-terpakai", label: "CN Terpakai", path: "/cn-terpakai", icon: <FileCheck2 className="size-4" />, show: can(role, "cn.read") },
       { id: "rekap-program", label: "Rekap Program", path: "/rekap/program", icon: <TrendingUp className="size-4" />, show: can(role, "monitoring.read") },
       { id: "rekap-aging", label: "Rekap Aging", path: "/rekap/aging", icon: <Clock className="size-4" />, show: can(role, "monitoring.read") },
@@ -93,38 +109,47 @@ export default function AppShell() {
       { id: "platform-sesi", label: "Sesi Aktif", path: "/platform/sesi", icon: <MonitorSmartphone className="size-4" />, show: isAdmin },
     ].filter((item) => item.show);
 
+    const toSidebarItems = (items: NavItem[]): SidebarItem[] =>
+      items.map((item) => ({
+        id: item.id,
+        label: item.label,
+        icon: item.icon,
+        ...(item.children ? { children: item.children } : {}),
+      }));
+
     const result: SidebarSection[] = [];
 
     if (klaimItems.length > 0) {
       result.push({
         title: "Klaim & Promo",
-        items: klaimItems.map((item) => ({ id: item.id, label: item.label, icon: item.icon })),
+        items: toSidebarItems(klaimItems),
       });
     }
 
     if (persetujuanItems.length > 0) {
       result.push({
         title: "Admin & Persetujuan",
-        items: persetujuanItems.map((item) => ({ id: item.id, label: item.label, icon: item.icon })),
+        items: toSidebarItems(persetujuanItems),
       });
     }
 
     if (platformItems.length > 0) {
       result.push({
         title: "Platform Superadmin",
-        items: platformItems.map((item) => ({ id: item.id, label: item.label, icon: item.icon })),
+        items: toSidebarItems(platformItems),
       });
     }
 
     return result;
   }, [role, isAdmin]);
 
-  const allItems = useMemo<NavItem[]>(() => [
+  const allItems = useMemo<{ id: string; label: string; path: string; icon: React.ReactNode; show: boolean }[]>(() => [
     { id: "dashboard", label: "Dashboard", path: "/", icon: <LayoutDashboard className="size-4" />, show: true },
     { id: "entri", label: "Entri Promo", path: "/promo/entri", icon: <ClipboardList className="size-4" />, show: can(role, "entri.write") },
     { id: "realisasi", label: "Realisasi Promo", path: "/realisasi", icon: <Layers className="size-4" />, show: can(role, "monitoring.read") },
     { id: "claim", label: "Klaim Principal", path: "/claim", icon: <Receipt className="size-4" />, show: can(role, "monitoring.read") },
-    { id: "cn", label: "Pembayaran Klaim (CN/TF)", path: "/cn", icon: <CreditCard className="size-4" />, show: can(role, "cn.read") },
+    { id: "pembayaran-cn", label: "Pembayaran CN", path: "/pembayaran/cn", icon: <CreditCard className="size-4" />, show: can(role, "cn.read") },
+    { id: "pembayaran-tf", label: "Pembayaran TF", path: "/pembayaran/tf", icon: <CreditCard className="size-4" />, show: can(role, "cn.read") },
     { id: "cn-terpakai", label: "CN Terpakai", path: "/cn-terpakai", icon: <FileCheck2 className="size-4" />, show: can(role, "cn.read") },
     { id: "rekap-program", label: "Rekap Program", path: "/rekap/program", icon: <TrendingUp className="size-4" />, show: can(role, "monitoring.read") },
     { id: "rekap-aging", label: "Rekap Aging", path: "/rekap/aging", icon: <Clock className="size-4" />, show: can(role, "monitoring.read") },
@@ -141,10 +166,18 @@ export default function AppShell() {
     { id: "profil", label: "Profil", path: "/profil", icon: <User className="size-4" />, show: true },
   ], [role, isAdmin]);
 
-  const activeId =
-    allItems
-      .filter((item) => item.path !== "/" && location.pathname.startsWith(item.path))
-      .sort((a, b) => b.path.length - a.path.length)[0]?.id ?? "dashboard";
+  const activeId = (() => {
+    if (location.pathname.startsWith("/pembayaran/tf")) return "pembayaran-tf";
+    if (location.pathname.startsWith("/pembayaran/cn")) return "pembayaran-cn";
+    if (location.pathname === "/cn" || location.pathname.startsWith("/cn/")) {
+      return location.search.includes("jenis=TF") ? "pembayaran-tf" : "pembayaran-cn";
+    }
+    return (
+      allItems
+        .filter((item) => item.path !== "/" && location.pathname.startsWith(item.path))
+        .sort((a, b) => b.path.length - a.path.length)[0]?.id ?? "dashboard"
+    );
+  })();
 
   const handleLogout = async () => {
     await logout();

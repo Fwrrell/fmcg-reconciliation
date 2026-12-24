@@ -15,6 +15,7 @@ interface CnCreateModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: () => void;
+  defaultJenis?: CnJenis;
 }
 
 interface AlokasiDraftRow {
@@ -135,12 +136,18 @@ function ClaimTypeahead({
   );
 }
 
-export function CnCreateModal({ isOpen, onClose, onSuccess }: CnCreateModalProps) {
+export function CnCreateModal({
+  isOpen,
+  onClose,
+  onSuccess,
+  defaultJenis,
+}: CnCreateModalProps) {
   const activeDivisionId = useAuthStore((s) => s.activeDivisionId) ?? "";
 
   const [noCn, setNoCn] = useState("");
   const [tglCn, setTglCn] = useState(() => new Date().toISOString().slice(0, 10));
   const [jenis, setJenis] = useState<CnJenis>("CN");
+  const [transferAccount, setTransferAccount] = useState("");
   const [totalCnInput, setTotalCnInput] = useState("");
   const [showTaxFields, setShowTaxFields] = useState(false);
   const [dppInput, setDppInput] = useState("");
@@ -159,6 +166,9 @@ export function CnCreateModal({ isOpen, onClose, onSuccess }: CnCreateModalProps
     message: string;
     warnings: { no_claim: string; ceiling: number; projected_total: number; excess_amount: number }[];
   } | null>(null);
+
+  const effectiveJenis: CnJenis = defaultJenis ?? jenis;
+  const isTf = effectiveJenis === "TF";
 
   const hasTaxInput = showTaxFields && (dppInput !== "" || ppnInput !== "" || pphInput !== "");
 
@@ -214,7 +224,8 @@ export function CnCreateModal({ isOpen, onClose, onSuccess }: CnCreateModalProps
   const resetForm = () => {
     setNoCn("");
     setTglCn(new Date().toISOString().slice(0, 10));
-    setJenis("CN");
+    setJenis(defaultJenis ?? "CN");
+    setTransferAccount("");
     setTotalCnInput("");
     setShowTaxFields(false);
     setDppInput("");
@@ -231,11 +242,15 @@ export function CnCreateModal({ isOpen, onClose, onSuccess }: CnCreateModalProps
     setErrorCode(null);
 
     if (!noCn.trim()) {
-      setErrorMsg("Nomor CN wajib diisi.");
+      setErrorMsg(isTf ? "Nomor Transfer wajib diisi." : "Nomor CN wajib diisi.");
       return null;
     }
     if (effectiveTotalCn <= 0) {
-      setErrorMsg("Total CN harus lebih besar dari 0.");
+      setErrorMsg(
+        isTf
+          ? "Total Transfer harus lebih besar dari 0."
+          : "Total CN harus lebih besar dari 0.",
+      );
       return null;
     }
     for (let i = 0; i < rows.length; i++) {
@@ -252,7 +267,10 @@ export function CnCreateModal({ isOpen, onClose, onSuccess }: CnCreateModalProps
     const payload: CreateCnPayload = {
       no_cn: noCn.trim(),
       tgl_cn: tglCn,
-      jenis,
+      jenis: effectiveJenis,
+      ...(isTf && transferAccount.trim()
+        ? { transfer_account: transferAccount.trim() }
+        : {}),
       catatan: catatan.trim() || undefined,
       ...(confirmOverClaim ? { confirm_over_claim: true } : {}),
       alokasi: rows.map((r) => ({
@@ -284,7 +302,10 @@ export function CnCreateModal({ isOpen, onClose, onSuccess }: CnCreateModalProps
       onClose();
     } catch (err: any) {
       const code = getApiErrorCode(err);
-      const msg = getApiErrorMessage(err, "Gagal menyimpan Credit Note.");
+      const msg = getApiErrorMessage(
+        err,
+        isTf ? "Gagal menyimpan Pembayaran Transfer." : "Gagal menyimpan Credit Note.",
+      );
       if (code === "CLAIM_ALLOCATION_WARNING_CONFIRM_REQUIRED" && !confirmOverClaim) {
         setFr66Warning({
           message: msg,
@@ -313,10 +334,12 @@ export function CnCreateModal({ isOpen, onClose, onSuccess }: CnCreateModalProps
         <div className="flex items-center justify-between border-b border-neutral-100 pb-4 dark:border-neutral-800">
           <div>
             <h2 className="text-lg font-bold text-neutral-900 dark:text-white">
-              Input Credit Note (CN)
+              {isTf ? "Input Pembayaran Transfer (TF)" : "Input Credit Note (CN)"}
             </h2>
             <p className="text-xs text-neutral-500">
-              Catat CN/TF manual dan alokasikan nominal ke satu atau lebih klaim.
+              {isTf
+                ? "Catat pembayaran transfer manual dan alokasikan nominal ke satu atau lebih klaim."
+                : "Catat Credit Note manual dan alokasikan nominal ke satu atau lebih klaim."}
             </p>
           </div>
           <button
@@ -344,12 +367,12 @@ export function CnCreateModal({ isOpen, onClose, onSuccess }: CnCreateModalProps
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-4">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div className="sm:col-span-2">
+            <div>
               <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                No CN *
+                {isTf ? "No. Transfer *" : "No. CN *"}
               </label>
               <Input
-                placeholder="Contoh: CN000000-000001"
+                placeholder={isTf ? "Contoh: TF000000-000001" : "Contoh: CN000000-000001"}
                 value={noCn}
                 onChange={(e) => setNoCn(e.target.value)}
                 required
@@ -357,23 +380,7 @@ export function CnCreateModal({ isOpen, onClose, onSuccess }: CnCreateModalProps
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                Jenis *
-              </label>
-              <select
-                value={jenis}
-                onChange={(e) => setJenis(e.target.value as CnJenis)}
-                className="h-9 w-full rounded-lg border border-neutral-200 bg-white px-3 text-xs text-neutral-700 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"
-              >
-                <option value="CN">CN (Credit Note)</option>
-                <option value="TF">TF (Transfer)</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                Tanggal CN *
+                {isTf ? "Tanggal Transfer *" : "Tanggal CN *"}
               </label>
               <Input
                 type="date"
@@ -384,7 +391,7 @@ export function CnCreateModal({ isOpen, onClose, onSuccess }: CnCreateModalProps
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                Total CN (Rp) *
+                {isTf ? "Total Transfer (Rp) *" : "Total CN (Rp) *"}
               </label>
               <Input
                 type="number"
@@ -397,6 +404,35 @@ export function CnCreateModal({ isOpen, onClose, onSuccess }: CnCreateModalProps
                 required={!hasTaxInput}
               />
             </div>
+          </div>
+
+          <div className={`grid grid-cols-1 gap-3 ${isTf ? "sm:grid-cols-2" : ""}`}>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                Jenis *
+              </label>
+              <select
+                value={effectiveJenis}
+                disabled={Boolean(defaultJenis)}
+                onChange={(e) => setJenis(e.target.value as CnJenis)}
+                className="h-9 w-full rounded-lg border border-neutral-200 bg-white px-3 text-xs text-neutral-700 disabled:cursor-not-allowed disabled:bg-neutral-100 disabled:opacity-80 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:disabled:bg-neutral-800/60"
+              >
+                <option value="CN">CN (Credit Note)</option>
+                <option value="TF">TF (Transfer)</option>
+              </select>
+            </div>
+            {isTf && (
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                  No. Rekening (Opsional)
+                </label>
+                <Input
+                  placeholder="Contoh: BCA 1234567890"
+                  value={transferAccount}
+                  onChange={(e) => setTransferAccount(e.target.value)}
+                />
+              </div>
+            )}
           </div>
 
           <div className="rounded-xl border border-neutral-200 bg-neutral-50/70 p-3 dark:border-neutral-800 dark:bg-neutral-800/40">
@@ -490,7 +526,11 @@ export function CnCreateModal({ isOpen, onClose, onSuccess }: CnCreateModalProps
                     type="number"
                     step="0.01"
                     placeholder={
-                      rows.length === 1 ? "Otomatis = Total CN" : "Nominal alokasi"
+                      rows.length === 1
+                        ? isTf
+                          ? "Otomatis = Total Transfer"
+                          : "Otomatis = Total CN"
+                        : "Nominal alokasi"
                     }
                     value={row.nominal}
                     onChange={(e) => handleNominalChange(idx, e.target.value)}
@@ -516,7 +556,7 @@ export function CnCreateModal({ isOpen, onClose, onSuccess }: CnCreateModalProps
                 <strong className="font-mono text-neutral-900 dark:text-white">
                   {formatRupiah(totalAlokasi)}
                 </strong>{" "}
-                / Total CN:{" "}
+                / {isTf ? "Total Transfer:" : "Total CN:"}{" "}
                 <strong className="font-mono text-neutral-900 dark:text-white">
                   {formatRupiah(effectiveTotalCn)}
                 </strong>
@@ -550,7 +590,7 @@ export function CnCreateModal({ isOpen, onClose, onSuccess }: CnCreateModalProps
           {fr66Warning && (
             <div className="space-y-2.5 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
               <div className="font-semibold">
-                Peringatan Batas Tagihan Claim (FR-66)
+                Peringatan Batas Tagihan Claim
               </div>
               <p>{fr66Warning.message}</p>
               {fr66Warning.warnings.length > 0 && (
@@ -571,7 +611,7 @@ export function CnCreateModal({ isOpen, onClose, onSuccess }: CnCreateModalProps
                   disabled={isSubmitting}
                   className="bg-amber-600 text-white hover:bg-amber-700 whitespace-nowrap"
                 >
-                  Konfirmasi & Tetap Simpan (FR-66)
+                  Konfirmasi & Tetap Simpan 
                 </Button>
                 <Button
                   type="button"
@@ -590,9 +630,9 @@ export function CnCreateModal({ isOpen, onClose, onSuccess }: CnCreateModalProps
             <Button type="button" variant="outline" onClick={onClose} disabled={isSubmitting}>
               Batal
             </Button>
-            <Button type="submit" variant="default" disabled={isSubmitting}>
+            <Button type="submit" variant="default" disabled={isSubmitting} className="whitespace-nowrap">
               {isSubmitting ? <Loader2 className="mr-2 size-4 animate-spin" /> : null}
-              <span>Simpan CN</span>
+              <span>{isTf ? "Simpan Transfer" : "Simpan CN"}</span>
             </Button>
           </div>
         </form>

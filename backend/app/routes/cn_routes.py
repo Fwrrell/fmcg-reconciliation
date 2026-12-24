@@ -1,6 +1,10 @@
+import io
 import uuid
+from datetime import datetime
 
-from flask import Blueprint, g, jsonify, request
+from flask import Blueprint, g, jsonify, request, send_file
+from openpyxl import Workbook
+from openpyxl.styles import Font, PatternFill
 
 from app.core.errors import ApiError
 from app.core.security import assert_division_access, require_auth, require_permission
@@ -65,12 +69,109 @@ def list_credit_notes():
         periode_to=request.args.get("periode_to"),
         status=request.args.get("status"),
         sumber=request.args.get("sumber"),
+        jenis=request.args.get("jenis"),
         claim_id=claim_id,
         q=request.args.get("q"),
         page=page,
         size=size,
     )
     return jsonify({"data": data, "meta": meta}), 200
+
+
+@cn_bp.route("/export.xlsx", methods=["GET"])
+@require_auth
+@require_permission("cn.export")
+def export_credit_notes():
+    division_id = _get_division_id()
+    claim_id_str = request.args.get("claim_id")
+    claim_id = None
+    if claim_id_str:
+        try:
+            claim_id = uuid.UUID(claim_id_str)
+        except ValueError:
+            raise ApiError("VALIDATION_ERROR", "Format claim_id tidak valid.", 422)
+
+    jenis_arg = request.args.get("jenis")
+    rows, _ = CreditNoteService.list_credit_notes(
+        division_id=division_id,
+        periode_from=request.args.get("periode_from"),
+        periode_to=request.args.get("periode_to"),
+        status=request.args.get("status"),
+        sumber=request.args.get("sumber"),
+        jenis=jenis_arg,
+        claim_id=claim_id,
+        q=request.args.get("q"),
+        page=1,
+        size=5000,
+    )
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Data Credit Note"
+    headers = [
+        "No Dokumen",
+        "Tanggal",
+        "Jenis",
+        "No. Rekening",
+        "Total",
+        "Terpakai",
+        "Sisa",
+        "Klaim",
+        "Selisih",
+        "Status",
+        "Status Pembayaran",
+    ]
+    ws.append(headers)
+    hfont = Font(bold=True, color="FFFFFF")
+    hfill = PatternFill(start_color="4F81BD", end_color="4F81BD", fill_type="solid")
+    for cell in ws[1]:
+        cell.font = hfont
+        cell.fill = hfill
+        ws.column_dimensions[cell.column_letter].width = 18
+
+    for item in rows:
+        claim_summary = item.get("claim_summary") or []
+        klaim_str = ", ".join(cs.get("no_claim") or "-" for cs in claim_summary) or "-"
+        selisih_vals = [
+            cs["selisih"] for cs in claim_summary if cs.get("selisih") is not None
+        ]
+        selisih_cell = float(sum(selisih_vals)) if selisih_vals else ""
+
+        ws.append(
+            [
+                item.get("no_cn") or "",
+                item.get("tgl_cn") or "",
+                item.get("jenis") or "",
+                item.get("transfer_account") or "",
+                float(item.get("total_cn") or 0),
+                float(item.get("total_terpakai") or 0),
+                float(item.get("sisa") or 0),
+                klaim_str,
+                selisih_cell,
+                item.get("status") or "",
+                item.get("status_pembayaran") or "",
+            ]
+        )
+
+    money_cols = [5, 6, 7, 9]
+    for row in ws.iter_rows(min_row=2):
+        for idx in money_cols:
+            if row[idx - 1].value != "":
+                row[idx - 1].number_format = "#,##0.00"
+    ws.freeze_panes = "A2"
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    clean_jenis = (jenis_arg or "").strip().upper()
+    prefix = f"Export_{clean_jenis}" if clean_jenis else "Export_CN"
+    filename = f"{prefix}_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx"
+    return send_file(
+        buf,
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        as_attachment=True,
+        download_name=filename,
+    )
 
 
 @cn_bp.route("/search", methods=["GET"])

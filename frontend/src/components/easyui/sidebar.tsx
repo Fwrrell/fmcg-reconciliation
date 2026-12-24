@@ -200,6 +200,28 @@ function Panel({
       )
   );
 
+  React.useEffect(() => {
+    const activeParentIds = sections
+      .flatMap((s) => s.items)
+      .filter((i) => i.children?.some((c) => c.id === activeId))
+      .map((i) => i.id);
+    if (activeParentIds.length === 0) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      setOpen((prev) => {
+        const missing = activeParentIds.filter((id) => !prev.has(id));
+        if (missing.length === 0) return prev;
+        const next = new Set(prev);
+        for (const id of missing) next.add(id);
+        return next;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeId, sections]);
+
   const enter = (e: React.MouseEvent<HTMLElement> | React.FocusEvent<HTMLElement>, label: string) => {
     const el = e.currentTarget;
     setHoverBox({ y: el.offsetTop, h: el.offsetHeight });

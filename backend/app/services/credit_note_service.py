@@ -50,6 +50,13 @@ def _parse_uuid(value: Any, field_name: str) -> uuid.UUID:
         raise ApiError("VALIDATION_ERROR", f"Format {field_name} tidak valid.", 422)
 
 
+def _clean_optional_str(value: Any) -> Optional[str]:
+    if value is None:
+        return None
+    cleaned = str(value).strip()
+    return cleaned or None
+
+
 def _parse_date(value: Any, field_name: str = "tgl_cn") -> date:
     if isinstance(value, date) and not isinstance(value, datetime):
         return value
@@ -389,6 +396,7 @@ class CreditNoteService:
         periode_to: Optional[str] = None,
         status: Optional[str] = None,
         sumber: Optional[str] = None,
+        jenis: Optional[str] = None,
         claim_id: Optional[uuid.UUID] = None,
         q: Optional[str] = None,
         page: int = 1,
@@ -414,6 +422,13 @@ class CreditNoteService:
             query = query.filter(CreditNote.is_hidden.is_(False))
         if sumber:
             query = query.filter(CreditNote.sumber == sumber)
+        if jenis and jenis.strip():
+            clean_jenis = jenis.strip().upper()
+            if clean_jenis not in ALLOWED_JENIS:
+                raise ApiError(
+                    "VALIDATION_ERROR", "Jenis harus 'CN' atau 'TF'.", 422
+                )
+            query = query.filter(CreditNote.jenis == clean_jenis)
         if claim_id:
             query = query.filter(
                 exists().where(
@@ -476,6 +491,7 @@ class CreditNoteService:
                     "no_cn": cn.no_cn,
                     "tgl_cn": cn.tgl_cn.isoformat() if cn.tgl_cn else None,
                     "jenis": cn.jenis,
+                    "transfer_account": cn.transfer_account,
                     "total_cn": float(cn.total_cn),
                     "dpp": float(cn.dpp) if cn.dpp is not None else None,
                     "ppn_amount": float(cn.ppn_amount) if cn.ppn_amount is not None else None,
@@ -637,6 +653,7 @@ class CreditNoteService:
             "no_cn_norm": cn.no_cn_norm,
             "tgl_cn": cn.tgl_cn.isoformat() if cn.tgl_cn else None,
             "jenis": cn.jenis,
+            "transfer_account": cn.transfer_account,
             "total_cn": float(cn.total_cn),
             "is_ppn_included": cn.is_ppn_included,
             "ppn_rate": float(cn.ppn_rate) if cn.ppn_rate is not None else None,
@@ -734,6 +751,7 @@ class CreditNoteService:
             no_cn_norm=no_cn_norm,
             tgl_cn=tgl_cn,
             jenis=jenis,
+            transfer_account=_clean_optional_str(data.get("transfer_account")),
             total_cn=tax_fields["total_cn"],
             is_ppn_included=tax_fields["is_ppn_included"],
             ppn_rate=tax_fields["ppn_rate"],
@@ -845,6 +863,9 @@ class CreditNoteService:
             if jenis not in ALLOWED_JENIS:
                 raise ApiError("VALIDATION_ERROR", "Jenis harus 'CN' atau 'TF'.", 422)
             cn.jenis = jenis
+
+        if "transfer_account" in data:
+            cn.transfer_account = _clean_optional_str(data.get("transfer_account"))
 
         if "catatan" in data:
             cn.catatan = data["catatan"]
@@ -1353,6 +1374,7 @@ class CreditNoteService:
             no_cn_norm=no_cn_norm,
             tgl_cn=tgl_cn,
             jenis=orig.jenis,
+            transfer_account=orig.transfer_account,
             total_cn=quantize_money(-orig.total_cn),
             is_ppn_included=orig.is_ppn_included,
             ppn_rate=orig.ppn_rate,
@@ -1468,6 +1490,7 @@ class CreditNoteService:
                     "no_cn": cn.no_cn,
                     "tgl_cn": cn.tgl_cn.isoformat() if cn.tgl_cn else None,
                     "jenis": cn.jenis,
+                    "transfer_account": cn.transfer_account,
                     "total_cn": float(cn.total_cn),
                     "total_terpakai": float(total_terpakai),
                     "total_dipesan": float(total_dipesan),

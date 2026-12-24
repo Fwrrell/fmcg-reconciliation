@@ -8,6 +8,7 @@ import {
   Bell,
   Building2,
   ClipboardList,
+  CreditCard,
   Download,
   FileSpreadsheet,
   Gauge,
@@ -75,6 +76,8 @@ export default function CommandPalette() {
     const nav: { id: string; label: string; path: string; icon: LucideIcon; show: boolean }[] = [
       { id: "dashboard", label: "Dasbor", path: "/", icon: LayoutDashboard, show: true },
       { id: "entri", label: "Entri Promo", path: "/promo/entri", icon: ClipboardList, show: can(role, "entri.write") },
+      { id: "pembayaran-cn", label: "Pembayaran CN", path: "/pembayaran/cn", icon: CreditCard, show: can(role, "cn.read") },
+      { id: "pembayaran-tf", label: "Pembayaran TF", path: "/pembayaran/tf", icon: CreditCard, show: can(role, "cn.read") },
       { id: "import", label: "Impor Dokumen (Vermis / FCID / Retur)", path: "/import", icon: UploadCloud, show: can(role, "entri.write") },
       { id: "monitoring", label: "Monitoring", path: "/promo/monitoring", icon: BarChart3, show: can(role, "monitoring.read") },
       { id: "master", label: "Master Promo", path: "/promo/master", icon: FileSpreadsheet, show: can(role, "master.read") },

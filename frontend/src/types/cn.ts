@@ -24,6 +24,7 @@ export interface CnListItem {
   no_cn: string;
   tgl_cn: string | null;
   jenis: CnJenis;
+  transfer_account?: string | null;
   total_cn: number;
   dpp: number | null;
   ppn_amount: number | null;
@@ -86,6 +87,7 @@ export interface CnDetail {
   no_cn_norm: string;
   tgl_cn: string | null;
   jenis: CnJenis;
+  transfer_account?: string | null;
   total_cn: number;
   is_ppn_included: boolean | null;
   ppn_rate: number | null;
@@ -134,6 +136,7 @@ export interface CreateCnPayload {
   no_cn: string;
   tgl_cn: string;
   jenis?: CnJenis;
+  transfer_account?: string | null;
   total_cn?: number;
   dpp?: number;
   ppn_amount?: number;
@@ -149,6 +152,7 @@ export interface CnSearchItem {
   no_cn: string;
   tgl_cn: string | null;
   jenis: CnJenis;
+  transfer_account?: string | null;
   total_cn: number;
   total_terpakai?: number;
   total_dipesan?: number;

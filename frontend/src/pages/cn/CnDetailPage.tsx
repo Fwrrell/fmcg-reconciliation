@@ -70,6 +70,9 @@ export default function CnDetailPage() {
   const canWrite = can(role, "cn.write");
   const canApprove = can(role, "cn.approve") || Boolean(currentUser?.is_admin);
   const isMaker = Boolean(currentUser?.id && cn?.created_by === currentUser.id);
+  const isTf = cn?.jenis === "TF";
+  const docLabel = isTf ? "Pembayaran Transfer" : "Credit Note";
+  const listPath = isTf ? "/pembayaran/tf" : "/pembayaran/cn";
 
   const handleSubmit = async (confirmOverClaim = false) => {
     if (!id) return;
@@ -78,13 +81,13 @@ export default function CnDetailPage() {
     setIsSubmitting(true);
     try {
       await submitCreditNote(id, confirmOverClaim ? { confirm_over_claim: true } : undefined);
-      setActionSuccess("Credit Note berhasil diajukan untuk approval.");
+      setActionSuccess(`${docLabel} berhasil diajukan untuk approval.`);
       refetch();
     } catch (err: any) {
       const code = err?.response?.data?.error?.code;
-      const msg = getApiErrorMessage(err, "Gagal mengajukan Credit Note.");
+      const msg = getApiErrorMessage(err, `Gagal mengajukan ${docLabel}.`);
       if (code === "CLAIM_ALLOCATION_WARNING_CONFIRM_REQUIRED" && !confirmOverClaim) {
-        if (window.confirm(`${msg}\n\nLanjutkan submit dengan konfirmasi FR-66?`)) {
+        if (window.confirm(`${msg}\n\nLanjutkan submit dengan konfirmasi?`)) {
           setIsSubmitting(false);
           void handleSubmit(true);
           return;
@@ -103,10 +106,10 @@ export default function CnDetailPage() {
     setIsSubmitting(true);
     try {
       await approveCreditNote(id);
-      setActionSuccess("Credit Note berhasil disetujui (APPROVED).");
+      setActionSuccess(`${docLabel} berhasil disetujui (APPROVED).`);
       refetch();
     } catch (err) {
-      setActionError(getApiErrorMessage(err, "Gagal menyetujui Credit Note."));
+      setActionError(getApiErrorMessage(err, `Gagal menyetujui ${docLabel}.`));
     } finally {
       setIsSubmitting(false);
     }
@@ -129,10 +132,10 @@ export default function CnDetailPage() {
       await rejectCreditNote(id, trimmed);
       setIsRejectOpen(false);
       setRejectReason("");
-      setActionSuccess("Credit Note telah ditolak.");
+      setActionSuccess(`${docLabel} telah ditolak.`);
       refetch();
     } catch (err) {
-      setRejectError(getApiErrorMessage(err, "Gagal menolak Credit Note."));
+      setRejectError(getApiErrorMessage(err, `Gagal menolak ${docLabel}.`));
     } finally {
       setIsSubmitting(false);
     }
@@ -140,15 +143,15 @@ export default function CnDetailPage() {
 
   const handleKoreksi = async () => {
     if (!id || !cn) return;
-    if (!window.confirm(`Buat CN koreksi untuk membalik nilai ${cn.no_cn}?`)) return;
+    if (!window.confirm(`Buat koreksi untuk membalik nilai ${cn.no_cn}?`)) return;
     setActionError(null);
     setActionSuccess(null);
     setIsSubmitting(true);
     try {
       const kor = await createCnKoreksi(id);
-      navigate(`/cn/${kor.id}`);
+      navigate(kor.jenis === "TF" ? `/cn/${kor.id}?jenis=TF` : `/cn/${kor.id}`);
     } catch (err) {
-      setActionError(getApiErrorMessage(err, "Gagal membuat CN koreksi."));
+      setActionError(getApiErrorMessage(err, `Gagal membuat koreksi ${docLabel}.`));
     } finally {
       setIsSubmitting(false);
     }
@@ -392,13 +395,18 @@ export default function CnDetailPage() {
   if (isError || !cn) {
     return (
       <div className="space-y-4">
-        <Button variant="ghost" size="sm" onClick={() => navigate("/cn")}>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => navigate("/pembayaran/cn")}
+          className="whitespace-nowrap"
+        >
           <ArrowLeft className="mr-2 size-4" />
-          Kembali ke Daftar CN
+          Kembali ke Pembayaran CN
         </Button>
         <ErrorState
           message={
-            error instanceof Error ? error.message : "Data Credit Note tidak dapat dimuat."
+            error instanceof Error ? error.message : "Data pembayaran tidak dapat dimuat."
           }
           onRetry={() => refetch()}
         />
@@ -419,8 +427,9 @@ export default function CnDetailPage() {
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => navigate("/cn")}
+              onClick={() => navigate(listPath)}
               className="size-9 p-0"
+              title={isTf ? "Kembali ke Pembayaran TF" : "Kembali ke Pembayaran CN"}
             >
               <ArrowLeft className="size-5" />
             </Button>
@@ -430,24 +439,47 @@ export default function CnDetailPage() {
                   {cn.no_cn}
                 </h1>
                 <StatusBadge status={cn.status} />
+                <span
+                  className={`rounded px-2 py-0.5 text-xs font-semibold ${
+                    cn.jenis === "TF"
+                      ? "bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-300"
+                      : "bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300"
+                  }`}
+                >
+                  {cn.jenis}
+                </span>
                 <span className="rounded bg-neutral-100 px-2 py-0.5 text-xs font-semibold text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
-                  {cn.jenis} • {cn.sumber}
+                  {cn.sumber}
                 </span>
                 {cn.koreksi_dari_id && (
                   <button
                     type="button"
-                    onClick={() => navigate(`/cn/${cn.koreksi_dari_id}`)}
+                    onClick={() =>
+                      navigate(
+                        isTf
+                          ? `/cn/${cn.koreksi_dari_id}?jenis=TF`
+                          : `/cn/${cn.koreksi_dari_id}`,
+                      )
+                    }
                     className="rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800 hover:underline dark:bg-amber-900/40 dark:text-amber-300"
                   >
-                    Koreksi dari CN asal
+                    {isTf ? "Koreksi dari Transfer asal" : "Koreksi dari CN asal"}
                   </button>
                 )}
               </div>
               <p className="mt-1 text-xs text-neutral-500">
-                Tanggal CN: {cn.tgl_cn || "-"} • Total:{" "}
+                {isTf ? "Tanggal Transfer" : "Tanggal CN"}: {cn.tgl_cn || "-"} • Total:{" "}
                 <strong className="font-mono text-neutral-800 dark:text-neutral-200">
                   {formatRupiah(cn.total_cn)}
-                </strong>{" "}
+                </strong>
+                {isTf && cn.transfer_account ? (
+                  <>
+                    {" "}• Rekening:{" "}
+                    <span className="font-mono font-medium text-neutral-700 dark:text-neutral-300">
+                      {cn.transfer_account}
+                    </span>
+                  </>
+                ) : null}{" "}
                 • Dibuat oleh {cn.created_by_name || "-"}
               </p>
             </div>
@@ -535,7 +567,9 @@ export default function CnDetailPage() {
       {/* Summary Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-neutral-200/80 bg-white p-4 shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
-          <div className="text-xs text-neutral-500">Total CN</div>
+          <div className="text-xs text-neutral-500">
+            {isTf ? "Total Transfer" : "Total CN"}
+          </div>
           <div className="mt-1 font-mono text-xl font-bold text-neutral-900 dark:text-white">
             {formatRupiah(cn.total_cn)}
           </div>
@@ -641,7 +675,7 @@ export default function CnDetailPage() {
           {activeTab === "aliases" &&
             (cn.aliases.length === 0 ? (
               <div className="py-8 text-center text-xs text-neutral-500">
-                Belum ada nomor alias untuk Credit Note ini.
+                Belum ada nomor alias untuk {docLabel} ini.
               </div>
             ) : (
               <DataTable
@@ -656,7 +690,7 @@ export default function CnDetailPage() {
           {activeTab === "pemakaian" &&
             ((cn.pemakaian?.length ?? 0) === 0 ? (
               <div className="py-8 text-center text-xs text-neutral-500">
-                Credit Note ini belum digunakan pada dokumen pemakaian.
+                {docLabel} ini belum digunakan pada dokumen pemakaian.
               </div>
             ) : (
               <DataTable
@@ -690,7 +724,7 @@ export default function CnDetailPage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
           <div className="w-full max-w-md rounded-2xl border border-neutral-200 bg-white p-6 shadow-2xl dark:border-neutral-800 dark:bg-neutral-900">
             <h3 className="text-base font-bold text-neutral-900 dark:text-white">
-              Tolak Credit Note
+              Tolak {docLabel}
             </h3>
             <p className="mt-1 text-xs text-neutral-500">
               Masukkan alasan penolakan minimal 10 karakter agar pembuat dapat memperbaiki data.
