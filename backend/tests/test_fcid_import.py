@@ -715,3 +715,69 @@ def test_fcid_approved_batch_with_only_skipped_promos_cannot_be_reposted(
 
     with pytest.raises(ValueError):
         post_staging_batch(uuid.UUID(batch_id), env["maker"].id)
+
+
+def test_fcid_staging_bulk_tax_and_approval_snapshots(fcid_approval_env):
+    env = fcid_approval_env
+    client = env["client"]
+    div = env["div"]
+    maker_headers = env["maker_headers"]
+    checker_headers = env["checker_headers"]
+
+    from app.models.setting import PphRate
+
+    pph23 = PphRate.query.filter_by(name="PPh 23 (2%)").first()
+    assert pph23 is not None
+
+    xlsx = _build_fcid_xlsx(
+        ["promotion_code", "promotion_desc", "promo_claim_amount"],
+        [["FCID-TAX-01", "Promo FCID Tax Staging", 10900000]],
+    )
+    upload = client.post(
+        "/api/imports",
+        headers=maker_headers,
+        data={
+            "division_id": str(div.id),
+            "file_type": "FCID_MONITORING",
+            "jenis_promo": "ON_INVOICE",
+            "file": (io.BytesIO(xlsx), "fcid tax.xlsx"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert upload.status_code == 201, upload.get_json()
+    batch_id = upload.get_json()["data"]["batch_id"]
+
+    rows = client.get(f"/api/imports/{batch_id}/rows", headers=maker_headers).get_json()["data"]
+    assert len(rows) == 1
+    assert rows[0]["parsed_data"]["ppn_type"] == "PPN_KELUARAN"
+    assert rows[0]["parsed_data"]["pph_rate"] == 0.0
+
+    bulk_resp = client.patch(
+        f"/api/imports/{batch_id}/rows/bulk-tax",
+        headers=maker_headers,
+        json={
+            "ppn_type": "PPN_MASUKAN",
+            "pph_rate_id": str(pph23.id),
+        },
+    )
+    assert bulk_resp.status_code == 200, bulk_resp.get_json()
+    parsed = bulk_resp.get_json()["data"]["rows"][0]["parsed_data"]
+    assert parsed["ppn_type"] == "PPN_MASUKAN"
+    assert parsed["dpp_amount"] == 10000000.0
+    assert parsed["ppn_amount"] == 1100000.0
+    assert parsed["pph_amount"] == 200000.0
+
+    assert (
+        client.post(f"/api/imports/{batch_id}/submit", headers=maker_headers).status_code
+        == 200
+    )
+    approve = client.post(f"/api/imports/{batch_id}/approve", headers=checker_headers)
+    assert approve.status_code == 200, approve.get_json()
+
+    promo = Promo.query.filter_by(division_id=div.id, kode_promo="FCID-TAX-01").first()
+    assert promo is not None
+    assert promo.ppn_type == "PPN_MASUKAN"
+    assert promo.pph_rate_id == pph23.id
+    assert float(promo.pph_rate) == 2.0
+    assert float(promo.budget_dpp) == 10000000.0
+

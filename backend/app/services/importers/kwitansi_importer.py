@@ -397,16 +397,13 @@ def parse_kwitansi_excel(
             elif pph_val is not None and pph_val < Decimal("0.00"):
                 row_error = "Nominal PPh tidak boleh negatif."
 
-            pph_amount_dec = pph_val if pph_val is not None else Decimal("0.00")
-            ppn_amount_dec = ppn_val if ppn_val is not None else Decimal("0.00")
-            dpp_amount_dec = dpp_val if dpp_val is not None else Decimal("0.00")
+            pph_excel_dec = pph_val if pph_val is not None else Decimal("0.00")
+            ppn_excel_dec = ppn_val if ppn_val is not None else Decimal("0.00")
+            dpp_excel_dec = dpp_val if dpp_val is not None else Decimal("0.00")
             adj_amount_dec = nom_adj if nom_adj is not None else Decimal("0.00")
 
-            is_ppn_included = True
-            if ppn_amount_dec == Decimal("0.00") and nominal_dec is not None and dpp_amount_dec > Decimal("0.00"):
-                if abs(dpp_amount_dec - nominal_dec) <= Decimal("1.00"):
-                    is_ppn_included = False
-
+            # Excel uploads default to PPN_KELUARAN (exclude PPN / DPP) and PPh 0%;
+            # raw Excel tax columns remain in raw_data/provenance for audit reference.
             raw_data = {k: _json_safe(v) for k, v in mapped.items()}
             pph_done_raw = mapped.get("pph_done")
             pph_done = str(pph_done_raw).strip() if pph_done_raw is not None else ""
@@ -433,10 +430,13 @@ def parse_kwitansi_excel(
                     "nominal_adj": float(adj_amount_dec),
                     "nominal": float(nominal_dec) if nominal_dec is not None else None,
                     "nsfp_no": raw_nsfp_no or None,
-                    "nsfp_dpp": float(dpp_amount_dec),
-                    "nsfp_ppn": float(ppn_amount_dec),
-                    "is_ppn_included": is_ppn_included,
-                    "pph_amount": float(pph_amount_dec),
+                    "nsfp_dpp": float(dpp_excel_dec),
+                    "nsfp_ppn": float(ppn_excel_dec),
+                    "excel_pph_amount": float(pph_excel_dec),
+                    "ppn_type": "PPN_KELUARAN",
+                    "is_ppn_included": False,
+                    "pph_rate": 0.0,
+                    "pph_amount": 0.0,
                     "pph_done": pph_done or None,
                     "row_status": "ERROR" if row_error else "OK",
                     "error_message": row_error,

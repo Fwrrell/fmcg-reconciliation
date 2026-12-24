@@ -16,6 +16,7 @@ from app.models.cn import CnAlokasi, CnNoAlias, CreditNote
 from app.models.cn_usage import CnUsage
 from app.models.import_model import ImportBatch, ImportRow
 from app.models.promo import Promo, PromoCodeAlias, PromoEntri
+from app.models.setting import PphRate
 from app.models.user import Division
 from app.services.budget_service import (
     ACTIVE_STATUSES,
@@ -38,10 +39,19 @@ from app.services.importers.fcid_importer import parse_fcid_excel
 from app.services.importers.kwitansi_importer import parse_kwitansi_excel
 from app.services.importers.retur_importer import parse_retur_pdf
 from app.services.importers.vermis_importer import parse_vermis_zip
-from app.services.promo_service import PromoService
-from app.services.setting_service import get_toleransi_cn
+from app.services.promo_service import (
+    PromoService,
+    resolve_pph_choice,
+    resolve_ppn_type_input,
+)
+from app.services.setting_service import (
+    get_default_pph_rate,
+    get_effective_ppn_rate,
+    get_toleransi_cn,
+)
 from app.utils.money import (
     calculate_dpp,
+    calculate_tax_breakdown,
     normalize_promo_code,
     quantize_money,
     selisih_cn,
@@ -210,10 +220,25 @@ def create_staging_batch(
     # Jika file tipe FCID (hanya daftar master promo)
     if "master_promos" in parsed_payload:
         locked_promos = _existing_locked_promo_map(division_id)
+        effective_ppn = get_effective_ppn_rate(division_id)
+        default_pph = get_default_pph_rate()
+        default_pph_id = default_pph.id if isinstance(default_pph, PphRate) else None
+        default_pph_rate = quantize_money(default_pph.rate) if isinstance(default_pph, PphRate) else Decimal("0.00")
+        default_pph_name = default_pph.name if isinstance(default_pph, PphRate) else "Tanpa PPh (0%)"
+
         for p in parsed_payload["master_promos"]:
-            kode_norm = normalize_promo_code(p.get("kode_promo") or "")
+            p_enriched = _enrich_staging_tax_fields(
+                p,
+                amount_key="budget_gross",
+                ppn_rate=effective_ppn,
+                ppn_type="PPN_KELUARAN",
+                pph_rate_id=default_pph_id,
+                pph_rate=default_pph_rate,
+                pph_name=default_pph_name,
+            )
+            kode_norm = normalize_promo_code(p_enriched.get("kode_promo") or "")
             locked_existing = locked_promos.get(kode_norm) if kode_norm else None
-            raw_bg = p.get("budget_gross")
+            raw_bg = p_enriched.get("budget_gross")
             has_positive_budget = raw_bg is not None and Decimal(str(raw_bg)) > Decimal(
                 "0"
             )
@@ -224,7 +249,7 @@ def create_staging_batch(
                     f"Program {locked_existing.kode_promo} sudah memiliki budget terkunci "
                     f"(Rp {float(locked_existing.budget_gross):,.0f}); akan dilewati saat posting."
                 )
-            elif not has_positive_budget or p.get("budget_warning"):
+            elif not has_positive_budget or p_enriched.get("budget_warning"):
                 val_status = "WARNING"
                 val_msg = "Budget kosong/0. Program tetap disimpan tanpa batas budget (bisa diperbarui nanti)."
             else:
@@ -233,9 +258,9 @@ def create_staging_batch(
 
             row = ImportRow(
                 batch_id=batch.id,
-                row_index=p["row_index"],
-                raw_data=p.get("raw_data") or {},
-                parsed_data=p,
+                row_index=p_enriched["row_index"],
+                raw_data=p_enriched.get("raw_data") or {},
+                parsed_data=p_enriched,
                 resolved_promo_id=locked_existing.id if locked_existing else None,
                 validation_status=val_status,
                 validation_message=val_msg,
@@ -307,6 +332,11 @@ def create_staging_batch(
         code_map, alias_map, name_map = _build_division_promo_lookup(division_id)
         existing_docs = _existing_active_doc_norms(division_id)
         seen_docs: set[str] = set()
+        effective_ppn = get_effective_ppn_rate(division_id)
+        default_pph = get_default_pph_rate()
+        default_pph_id = default_pph.id if isinstance(default_pph, PphRate) else None
+        default_pph_rate = quantize_money(default_pph.rate) if isinstance(default_pph, PphRate) else Decimal("0.00")
+        default_pph_name = default_pph.name if isinstance(default_pph, PphRate) else "Tanpa PPh (0%)"
 
         for e in parsed_payload["entries"]:
             row_status = e.get("row_status")
@@ -344,16 +374,24 @@ def create_staging_batch(
                     val_status = "WARNING"
                     val_msg = " ".join(warnings)
 
-            parsed_row = {
-                **e,
-                "matched_kode_promo": matched_promo.kode_promo
-                if matched_promo
-                else None,
-                "matched_nama_promo": matched_promo.nama_promo
-                if matched_promo
-                else None,
-                "resolved_promo_id": str(matched_promo.id) if matched_promo else None,
-            }
+            parsed_row = _enrich_staging_tax_fields(
+                {
+                    **e,
+                    "matched_kode_promo": matched_promo.kode_promo
+                    if matched_promo
+                    else None,
+                    "matched_nama_promo": matched_promo.nama_promo
+                    if matched_promo
+                    else None,
+                    "resolved_promo_id": str(matched_promo.id) if matched_promo else None,
+                },
+                amount_key="nominal",
+                ppn_rate=effective_ppn,
+                ppn_type="PPN_KELUARAN",
+                pph_rate_id=default_pph_id,
+                pph_rate=default_pph_rate,
+                pph_name=default_pph_name,
+            )
             rows_to_insert.append(
                 ImportRow(
                     batch_id=batch.id,
@@ -420,6 +458,38 @@ def create_staging_batch(
 
     db.session.commit()
     return batch
+
+
+def _enrich_staging_tax_fields(
+    row_dict: Dict[str, Any],
+    amount_key: str,
+    ppn_rate: Decimal,
+    ppn_type: str,
+    pph_rate_id: Optional[uuid.UUID],
+    pph_rate: Decimal,
+    pph_name: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Attach centralized tax breakdown fields to a staging row parsed_data dict."""
+    updated = dict(row_dict)
+    raw_amt = updated.get(amount_key)
+    amt_dec = _safe_decimal(raw_amt)
+    if amt_dec < Decimal("0.00"):
+        amt_dec = Decimal("0.00")
+
+    bd = calculate_tax_breakdown(amt_dec, ppn_type, ppn_rate, pph_rate)
+    updated["ppn_type"] = ppn_type
+    updated["is_ppn_included"] = ppn_type != "PPN_KELUARAN"
+    updated["ppn_rate"] = float(ppn_rate)
+    updated["pph_rate_id"] = str(pph_rate_id) if pph_rate_id else None
+    updated["pph_rate"] = float(pph_rate)
+    if pph_name is not None:
+        updated["pph_name"] = pph_name
+    updated["dpp_amount"] = float(bd.dpp) if raw_amt is not None else None
+    updated["ppn_amount"] = float(bd.ppn_included_info) if raw_amt is not None else 0.0
+    updated["pph_amount"] = float(bd.pph_amount) if raw_amt is not None else 0.0
+    if amount_key == "budget_gross" and raw_amt is not None:
+        updated["budget_dpp"] = float(bd.dpp)
+    return updated
 
 
 def _existing_locked_promo_map(division_id: uuid.UUID) -> Dict[str, Promo]:
@@ -941,6 +1011,16 @@ def post_staging_batch(
             )
 
             if existing is None:
+                row_ppn_type = resolve_ppn_type_input(
+                    data.get("ppn_type"),
+                    is_ppn_included_fallback=data.get("is_ppn_included"),
+                    default="PPN_KELUARAN",
+                )
+                row_ppn_rate = (
+                    quantize_money(data["ppn_rate"])
+                    if data.get("ppn_rate") is not None
+                    else get_effective_ppn_rate(batch.division_id)
+                )
                 promo_payload = {
                     "division_id": batch.division_id,
                     "kode_promo": kode_promo,
@@ -949,9 +1029,12 @@ def post_staging_batch(
                     "periode_type": data.get("periode_type") or "MONTH",
                     "periode_start": data.get("periode_start"),
                     "periode_end": data.get("periode_end"),
-                    "is_ppn_included": False,
+                    "ppn_type": row_ppn_type,
+                    "is_ppn_included": row_ppn_type != "PPN_KELUARAN",
+                    "_force_ppn_rate": float(row_ppn_rate),
+                    "pph_rate_id": data.get("pph_rate_id"),
                     "budget_gross": budget_val,
-                    "budget_dpp": budget_val,
+                    "budget_dpp": data.get("budget_dpp") if data.get("budget_dpp") is not None else budget_val,
                     "budget_soft": budget_soft_val,
                     "is_budget_locked": has_positive_budget,
                     "status": "APPROVED",
@@ -980,9 +1063,37 @@ def post_staging_batch(
             else:
                 old_gross = existing.budget_gross
                 old_locked = bool(getattr(existing, "is_budget_locked", False))
-                existing.budget_gross = budget_val
-                existing.budget_dpp = budget_val
-                existing.is_ppn_included = False
+                row_ppn_type = resolve_ppn_type_input(
+                    data.get("ppn_type"),
+                    is_ppn_included_fallback=data.get("is_ppn_included"),
+                    default=getattr(existing, "ppn_type", None) or "PPN_KELUARAN",
+                )
+                row_ppn_rate = (
+                    quantize_money(existing.ppn_rate)
+                    if getattr(existing, "ppn_rate", None) is not None
+                    else get_effective_ppn_rate(batch.division_id)
+                )
+                pph_id, pph_rate_dec = resolve_pph_choice(
+                    data.get("pph_rate_id"), fallback_default=True
+                )
+                existing.ppn_type = row_ppn_type
+                existing.is_ppn_included = row_ppn_type != "PPN_KELUARAN"
+                existing.ppn_rate = float(row_ppn_rate)
+                existing.pph_rate_id = pph_id
+                existing.pph_rate = float(pph_rate_dec)
+                if has_positive_budget:
+                    bd = calculate_tax_breakdown(
+                        budget_val, row_ppn_type, row_ppn_rate, pph_rate_dec
+                    )
+                    existing.budget_gross = float(bd.input_amount)
+                    existing.budget_dpp = float(bd.dpp)
+                    existing.ppn_amount = float(bd.ppn_included_info)
+                    existing.pph_amount = float(bd.pph_amount)
+                else:
+                    existing.budget_gross = None
+                    existing.budget_dpp = None
+                    existing.ppn_amount = None
+                    existing.pph_amount = None
                 existing.is_budget_locked = has_positive_budget
                 if budget_soft_val is not None and hasattr(existing, "budget_soft"):
                     existing.budget_soft = budget_soft_val
@@ -1285,13 +1396,29 @@ def post_staging_batch(
 
         submitted_now = datetime.now(timezone.utc)
         touched_promo_ids: List[uuid.UUID] = []
+        default_ppn_rate = get_effective_ppn_rate(batch.division_id)
         for promo_id, group in rows_by_promo.items():
             touched_promo_ids.append(promo_id)
             promo_obj = group[0][1]
             for r, _ in group:
                 p_data = r.parsed_data or {}
                 nominal_dec = quantize_money(Decimal(str(p_data.get("nominal") or 0)))
-                pph_dec = quantize_money(Decimal(str(p_data.get("pph_amount") or 0)))
+                row_ppn_type = resolve_ppn_type_input(
+                    p_data.get("ppn_type"),
+                    is_ppn_included_fallback=p_data.get("is_ppn_included"),
+                    default="PPN_KELUARAN",
+                )
+                row_ppn_rate = (
+                    quantize_money(p_data["ppn_rate"])
+                    if p_data.get("ppn_rate") is not None
+                    else default_ppn_rate
+                )
+                pph_id, pph_rate_dec = resolve_pph_choice(
+                    p_data.get("pph_rate_id"), fallback_default=True
+                )
+                bd = calculate_tax_breakdown(
+                    nominal_dec, row_ppn_type, row_ppn_rate, pph_rate_dec
+                )
                 entri = PromoEntri(
                     promo_id=promo_id,
                     division_id=batch.division_id,
@@ -1299,12 +1426,17 @@ def post_staging_batch(
                     no_dokumen=p_data.get("no_dokumen"),
                     periode_month=p_data.get("periode_month"),
                     nominal=float(nominal_dec),
-                    is_ppn_included=bool(p_data.get("is_ppn_included", True)),
+                    is_ppn_included=(row_ppn_type != "PPN_KELUARAN"),
+                    ppn_type=row_ppn_type,
+                    ppn_rate=float(row_ppn_rate),
+                    dpp_amount=float(bd.dpp),
+                    ppn_amount=float(bd.ppn_included_info),
                     kriteria=p_data.get("kriteria")
                     or p_data.get("type")
                     or promo_obj.jenis_promo,
-                    pph_rate=None,
-                    pph_amount=float(pph_dec),
+                    pph_rate_id=pph_id,
+                    pph_rate=float(pph_rate_dec),
+                    pph_amount=float(bd.pph_amount),
                     source="IMPORT",
                     status="SUBMITTED",
                     created_by=user_id,
@@ -1319,6 +1451,7 @@ def post_staging_batch(
                         "nsfp_no": p_data.get("nsfp_no"),
                         "nsfp_dpp": p_data.get("nsfp_dpp"),
                         "nsfp_ppn": p_data.get("nsfp_ppn"),
+                        "excel_pph_amount": p_data.get("excel_pph_amount"),
                         "pph_done": p_data.get("pph_done"),
                     },
                 )
@@ -1844,6 +1977,40 @@ def update_staging_row_item(
                 )
         row.parsed_data = merged
 
+    norm_type = normalize_file_type(batch.file_type)
+    if norm_type in ("KWITANSI_BP", *FCID_FILE_TYPES) and any(
+        k in payload for k in ("ppn_type", "pph_rate_id", "parsed_data")
+    ):
+        cur_p = dict(row.parsed_data or {})
+        raw_ppn_type = (
+            payload["ppn_type"]
+            if "ppn_type" in payload
+            else cur_p.get("ppn_type", "PPN_KELUARAN")
+        )
+        raw_pph_id = (
+            payload["pph_rate_id"]
+            if "pph_rate_id" in payload
+            else cur_p.get("pph_rate_id")
+        )
+        resolved_ppn_type = resolve_ppn_type_input(raw_ppn_type, default="PPN_KELUARAN")
+        pph_id, pph_rate_dec = resolve_pph_choice(raw_pph_id, fallback_default=True)
+        pph_obj = db.session.get(PphRate, pph_id) if pph_id else None
+        effective_ppn = (
+            quantize_money(cur_p["ppn_rate"])
+            if cur_p.get("ppn_rate") is not None
+            else get_effective_ppn_rate(batch.division_id)
+        )
+        amt_key = "budget_gross" if norm_type in FCID_FILE_TYPES else "nominal"
+        row.parsed_data = _enrich_staging_tax_fields(
+            cur_p,
+            amount_key=amt_key,
+            ppn_rate=effective_ppn,
+            ppn_type=resolved_ppn_type,
+            pph_rate_id=pph_id,
+            pph_rate=pph_rate_dec,
+            pph_name=pph_obj.name if isinstance(pph_obj, PphRate) else None,
+        )
+
     if "is_ignored" in payload:
         row.is_ignored = bool(payload["is_ignored"])
         if row.is_ignored:
@@ -1890,6 +2057,104 @@ def update_staging_row_item(
     recompute_batch_counts(batch)
     db.session.commit()
     return row
+
+
+def bulk_update_staging_tax(
+    batch: ImportBatch,
+    payload: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Bulk update ppn_type and/or pph_rate_id across staging rows and recompute breakdown."""
+    if batch.status != "STAGED":
+        raise ValueError(
+            f"Baris staging tidak dapat diubah saat batch berstatus {batch.status}"
+        )
+
+    norm_type = normalize_file_type(batch.file_type)
+    if norm_type not in ("KWITANSI_BP", *FCID_FILE_TYPES):
+        raise ValueError(
+            f"Pengaturan pajak staging hanya berlaku untuk KWITANSI_BP dan PROMO_FCID (saat ini: {batch.file_type})."
+        )
+
+    has_ppn_type = "ppn_type" in payload and payload.get("ppn_type") not in (None, "")
+    has_pph_id = "pph_rate_id" in payload
+    if not has_ppn_type and not has_pph_id:
+        raise ValueError("Pilih minimal ppn_type atau pph_rate_id untuk diterapkan.")
+
+    target_ppn_type = (
+        resolve_ppn_type_input(payload.get("ppn_type"), default="PPN_KELUARAN")
+        if has_ppn_type
+        else None
+    )
+    if has_pph_id:
+        pph_id, pph_rate_dec = resolve_pph_choice(
+            payload.get("pph_rate_id"), fallback_default=True
+        )
+        pph_obj = db.session.get(PphRate, pph_id) if pph_id else None
+        pph_name = pph_obj.name if isinstance(pph_obj, PphRate) else None
+    else:
+        pph_id, pph_rate_dec, pph_name = None, Decimal("0.00"), None
+
+    row_ids_raw = payload.get("row_ids")
+    query = ImportRow.query.filter_by(batch_id=batch.id)
+    if row_ids_raw is not None:
+        if not isinstance(row_ids_raw, list) or len(row_ids_raw) == 0:
+            raise ValueError("row_ids harus berupa daftar ID baris yang tidak kosong.")
+        parsed_ids = [uuid.UUID(str(rid)) for rid in row_ids_raw]
+        query = query.filter(ImportRow.id.in_(parsed_ids))
+    elif not bool(payload.get("include_ignored", False)):
+        query = query.filter(ImportRow.is_ignored.is_(False))
+
+    target_rows = query.order_by(ImportRow.row_index.asc()).all()
+    if not target_rows:
+        raise ValueError("Tidak ada baris staging yang memenuhi filter.")
+
+    effective_ppn = get_effective_ppn_rate(batch.division_id)
+    amt_key = "budget_gross" if norm_type in FCID_FILE_TYPES else "nominal"
+    updated_count = 0
+    updated_rows_payload: List[Dict[str, Any]] = []
+
+    for row in target_rows:
+        cur_p = dict(row.parsed_data or {})
+        row_ppn = target_ppn_type or cur_p.get("ppn_type") or "PPN_KELUARAN"
+        if has_pph_id:
+            row_pph_id, row_pph_rate, row_pph_name = pph_id, pph_rate_dec, pph_name
+        else:
+            row_pph_id, row_pph_rate = resolve_pph_choice(
+                cur_p.get("pph_rate_id"), fallback_default=True
+            )
+            row_pph_name = cur_p.get("pph_name")
+
+        row_ppn_rate = (
+            quantize_money(cur_p["ppn_rate"])
+            if cur_p.get("ppn_rate") is not None
+            else effective_ppn
+        )
+        row.parsed_data = _enrich_staging_tax_fields(
+            cur_p,
+            amount_key=amt_key,
+            ppn_rate=row_ppn_rate,
+            ppn_type=row_ppn,
+            pph_rate_id=row_pph_id,
+            pph_rate=row_pph_rate,
+            pph_name=row_pph_name,
+        )
+        updated_count += 1
+        updated_rows_payload.append(
+            {
+                "id": str(row.id),
+                "parsed_data": row.parsed_data,
+                "validation_status": row.validation_status,
+                "validation_message": row.validation_message,
+            }
+        )
+
+    db.session.commit()
+    return {
+        "batch_id": str(batch.id),
+        "updated_rows": updated_count,
+        "updated_count": updated_count,
+        "rows": updated_rows_payload,
+    }
 
 
 def cancel_staging_batch(batch_id: uuid.UUID, user_id: uuid.UUID) -> Dict[str, Any]:

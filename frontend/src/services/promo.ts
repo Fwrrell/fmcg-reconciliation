@@ -603,6 +603,8 @@ export async function updateImportRow(
   rowId: string,
   payload: {
     is_ignored?: boolean;
+    ppn_type?: PpnType;
+    pph_rate_id?: string | null;
     parsed_data?: Record<string, unknown>;
     resolved_promo_id?: string | null;
     resolved_claim_id?: string | null;
@@ -612,10 +614,32 @@ export async function updateImportRow(
   is_ignored: boolean;
   validation_status: string;
   validation_message?: string | null;
+  parsed_data?: Record<string, unknown>;
   resolved_promo_id?: string | null;
   resolved_claim_id?: string | null;
 }> {
   const response = await api.patch(`/imports/${batchId}/rows/${rowId}`, payload);
+  return response.data.data;
+}
+
+export async function bulkUpdateImportRowsTax(
+  batchId: string,
+  payload: {
+    row_ids?: string[];
+    ppn_type?: PpnType;
+    pph_rate_id?: string | null;
+    include_ignored?: boolean;
+  },
+): Promise<{
+  updated_count: number;
+  rows: Array<{
+    id: string;
+    parsed_data: Record<string, unknown>;
+    validation_status: string;
+    validation_message?: string | null;
+  }>;
+}> {
+  const response = await api.patch(`/imports/${batchId}/rows/bulk-tax`, payload);
   return response.data.data;
 }
 

@@ -25,10 +25,17 @@ import {
 import { SettleModal } from "@/components/easyui/settle-modal";
 import { useAuthStore } from "@/store/useAuthStore";
 import { can, roleFor } from "@/lib/permissions";
-import { formatRupiah } from "@/lib/promo";
+import {
+  PPN_TYPE_LABEL,
+  PPN_TYPE_OPTIONS,
+  computeTaxBreakdown,
+  formatRupiah,
+} from "@/lib/promo";
+import { getTaxOptions, type TaxOptionsResponse } from "@/services/admin";
 import { listClaims } from "@/services/claim";
 import {
   approveImportBatch,
+  bulkUpdateImportRowsTax,
   cancelImportBatch,
   getImportBatch,
   listImportBatchRows,
@@ -41,7 +48,7 @@ import {
   type ImportRowItem,
 } from "@/services/promo";
 import type { Claim } from "@/types/finance";
-import type { MasterPromo } from "@/types/promo";
+import type { MasterPromo, PpnType } from "@/types/promo";
 
 export default function ImportReviewPage() {
   const { batchId } = useParams<{ batchId: string }>();
@@ -84,6 +91,10 @@ export default function ImportReviewPage() {
   const [postedJenis, setPostedJenis] = useState<("CN" | "TF")[] | null>(null);
   const [claimSearch, setClaimSearch] = useState("");
   const [debouncedClaimSearch, setDebouncedClaimSearch] = useState("");
+  const [selectedRowIds, setSelectedRowIds] = useState<string[]>([]);
+  const [bulkPpnType, setBulkPpnType] = useState<PpnType | "">("");
+  const [bulkPphRateId, setBulkPphRateId] = useState<string>("");
+  const [bulkTaxApplying, setBulkTaxApplying] = useState(false);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -121,8 +132,23 @@ export default function ImportReviewPage() {
   };
 
   const isKwitansiBp = batch?.file_type === "KWITANSI_BP";
+  const isFcid =
+    batch?.file_type === "PROMO_FCID" ||
+    batch?.file_type === "PROMO_BP" ||
+    batch?.file_type === "FCID_MONITORING";
   const isDcvPayment = batch?.file_type === "PEMBAYARAN_DCV";
   const isStagedForQuery = batch?.status === "STAGED";
+
+  const { data: taxOptions } = useQuery<TaxOptionsResponse>({
+    queryKey: ["tax-options", batch?.division_id],
+    enabled: Boolean(batch?.division_id && (isKwitansiBp || isFcid)),
+    queryFn: () => getTaxOptions(batch!.division_id),
+  });
+
+  const pphRates = taxOptions?.pph_rates ?? [];
+  const effectivePpnRate = taxOptions?.effective_ppn_rate ?? 11;
+  const defaultPphRateId =
+    pphRates.find((rate) => rate.is_default)?.id ?? pphRates[0]?.id ?? "";
   const { data: masterPromos = [] } = useQuery<MasterPromo[]>({
     queryKey: ["import-kwitansi-master-promos", batch?.division_id],
     enabled: Boolean(isKwitansiBp && batch?.division_id && isStagedForQuery),
@@ -179,6 +205,71 @@ export default function ImportReviewPage() {
       );
     } finally {
       setRowUpdatingId(null);
+    }
+  };
+
+  const handleUpdateRowTax = async (
+    row: ImportRowItem,
+    changes: { ppn_type?: PpnType; pph_rate_id?: string | null },
+  ) => {
+    if (!batchId) return;
+    setRowUpdatingId(row.id);
+    setActionError(null);
+    try {
+      await updateImportRow(batchId, row.id, changes);
+      await Promise.all([refetchBatch(), refetchRows()]);
+    } catch (err: any) {
+      setActionError(
+        err?.response?.data?.error?.message ||
+          err?.response?.data?.message ||
+          "Gagal memperbarui pengaturan pajak baris.",
+      );
+    } finally {
+      setRowUpdatingId(null);
+    }
+  };
+
+  const handleBulkTaxApply = async (scope: "selected" | "all") => {
+    if (!batchId) return;
+    if (!bulkPpnType && !bulkPphRateId) {
+      setActionError("Pilih Jenis PPN atau Tarif PPh terlebih dahulu.");
+      return;
+    }
+    if (scope === "selected" && selectedRowIds.length === 0) {
+      setActionError("Pilih minimal satu baris pada tabel.");
+      return;
+    }
+    setBulkTaxApplying(true);
+    setActionError(null);
+    try {
+      const payload: {
+        row_ids?: string[];
+        ppn_type?: PpnType;
+        pph_rate_id?: string | null;
+      } = {};
+      if (scope === "selected") {
+        payload.row_ids = selectedRowIds;
+      }
+      if (bulkPpnType) {
+        payload.ppn_type = bulkPpnType;
+      }
+      if (bulkPphRateId) {
+        payload.pph_rate_id = bulkPphRateId;
+      }
+      const res = await bulkUpdateImportRowsTax(batchId, payload);
+      setActionSuccess(
+        `Pengaturan pajak berhasil diterapkan ke ${res.updated_count} baris.`,
+      );
+      setSelectedRowIds([]);
+      await Promise.all([refetchBatch(), refetchRows()]);
+    } catch (err: any) {
+      setActionError(
+        err?.response?.data?.error?.message ||
+          err?.response?.data?.message ||
+          "Gagal menerapkan pajak massal.",
+      );
+    } finally {
+      setBulkTaxApplying(false);
     }
   };
 
@@ -447,10 +538,6 @@ export default function ImportReviewPage() {
   }
 
   const isBr4 = batch.file_type === "CN_BR4";
-  const isFcid =
-    batch.file_type === "PROMO_FCID" ||
-    batch.file_type === "PROMO_BP" ||
-    batch.file_type === "FCID_MONITORING";
   const isStaged = batch.status === "STAGED";
   const isPendingApproval = batch.status === "PENDING_APPROVAL";
   const isRejected = batch.status === "REJECTED";
@@ -1039,6 +1126,59 @@ export default function ImportReviewPage() {
         </button>
       </div>
 
+      {(isKwitansiBp || isFcid) && canEditRows && (
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-panel px-4 py-3 text-xs">
+          <div className="font-semibold text-ink-12">
+            Atur Pajak Massal ({effectivePpnRate.toLocaleString("id-ID")}% PPN):
+          </div>
+          <select
+            value={bulkPpnType}
+            onChange={(e) => setBulkPpnType(e.target.value as PpnType | "")}
+            className="h-8 rounded-md border border-line bg-ink-1 px-2.5 text-xs text-ink-12 focus:outline-none"
+          >
+            <option value="">-- Jenis PPN (Opsional) --</option>
+            {PPN_TYPE_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+          <select
+            value={bulkPphRateId}
+            onChange={(e) => setBulkPphRateId(e.target.value)}
+            className="h-8 rounded-md border border-line bg-ink-1 px-2.5 text-xs text-ink-12 focus:outline-none"
+          >
+            <option value="">-- Tarif PPh (Opsional) --</option>
+            {pphRates.map((rate) => (
+              <option key={rate.id} value={rate.id}>
+                {rate.name} ({rate.rate}%)
+              </option>
+            ))}
+          </select>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={bulkTaxApplying || selectedRowIds.length === 0}
+            onClick={() => void handleBulkTaxApply("selected")}
+            className="h-8 whitespace-nowrap text-xs"
+          >
+            {bulkTaxApplying
+              ? "Menerapkan..."
+              : `Terapkan ke Terpilih (${selectedRowIds.length})`}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            disabled={bulkTaxApplying}
+            onClick={() => void handleBulkTaxApply("all")}
+            className="h-8 whitespace-nowrap text-xs"
+          >
+            Terapkan ke Semua Baris Aktif
+          </Button>
+        </div>
+      )}
+
       {/* Staging Data Table */}
       {loadingRows ? (
         <div className="flex h-32 items-center justify-center rounded-xl border border-line bg-panel">
@@ -1071,6 +1211,27 @@ export default function ImportReviewPage() {
                 </tr>
               ) : (
                 <tr>
+                  {(isKwitansiBp || isFcid) && canEditRows && (
+                    <th className="px-2 py-2.5 w-9 text-center">
+                      <input
+                        type="checkbox"
+                        aria-label="Pilih semua baris"
+                        checked={
+                          filteredRows.some((r) => !r.is_ignored) &&
+                          filteredRows
+                            .filter((r) => !r.is_ignored)
+                            .every((r) => selectedRowIds.includes(r.id))
+                        }
+                        onChange={(e) => {
+                          const selectableIds = filteredRows
+                            .filter((r) => !r.is_ignored)
+                            .map((r) => r.id);
+                          setSelectedRowIds(e.target.checked ? selectableIds : []);
+                        }}
+                        className="size-3.5 rounded border-line accent-ink-12"
+                      />
+                    </th>
+                  )}
                   <th className="px-3 py-2.5 w-12 text-center">#</th>
                   <th className="px-3 py-2.5 w-24">Status</th>
                   <th className="px-3 py-2.5">
@@ -1092,6 +1253,15 @@ export default function ImportReviewPage() {
                   <th className="px-3 py-2.5 text-right">
                     {isBr4 ? "Total" : "Nominal / Budget"}
                   </th>
+                  {(isKwitansiBp || isFcid) && (
+                    <>
+                      <th className="px-3 py-2.5 min-w-[140px]">Jenis PPN</th>
+                      <th className="px-3 py-2.5 min-w-[140px]">Tarif PPh</th>
+                      <th className="px-3 py-2.5 min-w-[180px] text-right">
+                        Breakdown (DPP / PPN / PPh)
+                      </th>
+                    </>
+                  )}
                   <th className="px-3 py-2.5">Catatan / Validasi</th>
                   {canEditRows && (
                     <th className="px-3 py-2.5 text-right w-24">Aksi</th>
@@ -1269,6 +1439,30 @@ export default function ImportReviewPage() {
                   );
                 }
 
+                const rowPpnType = (parsed.ppn_type || "PPN_KELUARAN") as PpnType;
+                const rowPpnRate =
+                  parsed.ppn_rate != null ? Number(parsed.ppn_rate) : effectivePpnRate;
+                const rowPphRateId = parsed.pph_rate_id
+                  ? String(parsed.pph_rate_id)
+                  : defaultPphRateId;
+                const rowPphRate =
+                  parsed.pph_rate != null
+                    ? Number(parsed.pph_rate)
+                    : (pphRates.find((p) => p.id === rowPphRateId)?.rate ?? 0);
+                const liveTax =
+                  parsed.dpp_amount != null
+                    ? {
+                        dpp: Number(parsed.dpp_amount),
+                        ppnIncludedInfo: Number(parsed.ppn_amount ?? 0),
+                        pphAmount: Number(parsed.pph_amount ?? 0),
+                      }
+                    : computeTaxBreakdown(
+                        Number(nominal || 0),
+                        rowPpnType,
+                        rowPpnRate,
+                        rowPphRate,
+                      );
+
                 return (
                   <tr
                     key={r.id}
@@ -1276,6 +1470,23 @@ export default function ImportReviewPage() {
                       r.is_ignored ? "opacity-50 bg-ink-2/20" : ""
                     }`}
                   >
+                    {(isKwitansiBp || isFcid) && canEditRows && (
+                      <td className="px-2 py-2.5 text-center">
+                        <input
+                          type="checkbox"
+                          disabled={r.is_ignored}
+                          checked={selectedRowIds.includes(r.id)}
+                          onChange={(e) => {
+                            setSelectedRowIds((prev) =>
+                              e.target.checked
+                                ? [...prev, r.id]
+                                : prev.filter((id) => id !== r.id),
+                            );
+                          }}
+                          className="size-3.5 rounded border-line accent-ink-12"
+                        />
+                      </td>
+                    )}
                     <td className="px-3 py-2.5 text-center font-mono text-ink-10">
                       {r.row_index}
                     </td>
@@ -1329,10 +1540,10 @@ export default function ImportReviewPage() {
                           {parsed.periode_month && (
                             <span>Periode: {parsed.periode_month}</span>
                           )}
-                          {Number(parsed.pph_amount || 0) > 0 && (
+                          {Number(parsed.excel_pph_amount || 0) > 0 && (
                             <span>
-                              PPh: Rp{" "}
-                              {Number(parsed.pph_amount).toLocaleString(
+                              PPh Excel: Rp{" "}
+                              {Number(parsed.excel_pph_amount).toLocaleString(
                                 "id-ID",
                               )}
                             </span>
@@ -1375,6 +1586,78 @@ export default function ImportReviewPage() {
                         ? `Rp ${Number(nominal).toLocaleString("id-ID")}`
                         : "–"}
                     </td>
+                    {(isKwitansiBp || isFcid) && (
+                      <>
+                        <td className="px-3 py-2.5">
+                          {canEditRows && !r.is_ignored ? (
+                            <select
+                              value={rowPpnType}
+                              disabled={rowUpdatingId === r.id}
+                              onChange={(e) =>
+                                void handleUpdateRowTax(r, {
+                                  ppn_type: e.target.value as PpnType,
+                                })
+                              }
+                              className="h-7 w-full rounded border border-line bg-ink-1 px-1.5 text-[11px] text-ink-12"
+                            >
+                              {PPN_TYPE_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span className="text-[11px] text-ink-11">
+                              {PPN_TYPE_LABEL[rowPpnType] || rowPpnType}
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5">
+                          {canEditRows && !r.is_ignored ? (
+                            <select
+                              value={rowPphRateId}
+                              disabled={rowUpdatingId === r.id}
+                              onChange={(e) =>
+                                void handleUpdateRowTax(r, {
+                                  pph_rate_id: e.target.value || null,
+                                })
+                              }
+                              className="h-7 w-full rounded border border-line bg-ink-1 px-1.5 text-[11px] text-ink-12"
+                            >
+                              {pphRates.length === 0 ? (
+                                <option value="">Tanpa PPh (0%)</option>
+                              ) : (
+                                pphRates.map((rate) => (
+                                  <option key={rate.id} value={rate.id}>
+                                    {rate.name} ({rate.rate}%)
+                                  </option>
+                                ))
+                              )}
+                            </select>
+                          ) : (
+                            <span className="text-[11px] text-ink-11">
+                              {rowPphRate > 0 ? `${rowPphRate}%` : "0%"}
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 text-right tabular text-[11px] text-ink-11">
+                          {nominal != null && Number(nominal) > 0 ? (
+                            <div className="space-y-0.5">
+                              <div className="font-medium text-ink-12">
+                                DPP: {formatRupiah(liveTax.dpp)}
+                              </div>
+                              <div>
+                                PPN ({rowPpnRate}%):{" "}
+                                {formatRupiah(liveTax.ppnIncludedInfo)} | PPh:{" "}
+                                {formatRupiah(liveTax.pphAmount)}
+                              </div>
+                            </div>
+                          ) : (
+                            "–"
+                          )}
+                        </td>
+                      </>
+                    )}
                     <td className="px-3 py-2.5">
                       {r.validation_message ? (
                         <span

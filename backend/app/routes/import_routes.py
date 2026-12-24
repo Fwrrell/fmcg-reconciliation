@@ -13,6 +13,7 @@ from app.services.budget_service import ACTIVE_STATUSES
 from app.services.import_engine import (
     FCID_FILE_TYPES,
     approve_and_post_fcid_batch,
+    bulk_update_staging_tax,
     cancel_staging_batch,
     create_staging_batch,
     normalize_file_type,
@@ -385,6 +386,7 @@ def update_staging_row(batch_id, row_id):
                 "is_ignored": row.is_ignored,
                 "validation_status": row.validation_status,
                 "validation_message": row.validation_message,
+                "parsed_data": row.parsed_data,
                 "resolved_promo_id": str(row.resolved_promo_id)
                 if row.resolved_promo_id
                 else None,
@@ -392,6 +394,30 @@ def update_staging_row(batch_id, row_id):
                 if row.resolved_claim_id
                 else None,
             },
+        }
+    ), 200
+
+
+@import_bp.route("/<uuid:batch_id>/rows/bulk-tax", methods=["PATCH"])
+@require_auth
+@require_permission("promo.create")
+def bulk_update_staging_rows_tax(batch_id):
+    """Mengubah Jenis PPN dan/atau Tarif PPh secara massal pada baris staging."""
+    batch = db.session.get(ImportBatch, batch_id)
+    if not batch:
+        raise NotFound("Batch impor tidak ditemukan.")
+    assert_division_access(g.user, batch.division_id)
+
+    payload = request.get_json() or {}
+    try:
+        res = bulk_update_staging_tax(batch, payload)
+    except ValueError as e:
+        raise BadRequest(str(e))
+
+    return jsonify(
+        {
+            "message": f"Pengaturan pajak berhasil diterapkan ke {res['updated_rows']} baris.",
+            "data": res,
         }
     ), 200
 

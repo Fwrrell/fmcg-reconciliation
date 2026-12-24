@@ -229,8 +229,10 @@ def test_parse_kwitansi_excel_merged_headers_and_template_skip():
     assert e0["outlet_name"] == "TOKO BERKAH"
     assert e0["jenis_promo"] == "OFF_INVOICE"
     assert e0["nominal"] == 1110000.0
-    assert e0["pph_amount"] == 20000.0
-    assert "pph_rate" not in e0
+    assert e0["ppn_type"] == "PPN_KELUARAN"
+    assert e0["pph_amount"] == 0.0
+    assert e0["pph_rate"] == 0.0
+    assert e0["excel_pph_amount"] == 20000.0
     assert e0["nsfp_no"] == "010.000-26.000001"
     assert e0["pph_done"] == "OK"
     assert e0["row_status"] == "OK"
@@ -375,8 +377,10 @@ def test_kwitansi_engine_staging_and_post_mocked():
             assert len(added_objects) == 2
             assert all(isinstance(o, PromoEntri) for o in added_objects)
             assert added_objects[0].no_dokumen == "MT2.10/26.010"
-            assert added_objects[0].pph_rate is None
-            assert added_objects[0].pph_amount == 18000.0
+            assert added_objects[0].ppn_type == "PPN_KELUARAN"
+            assert float(added_objects[0].pph_rate) == 0.0
+            assert float(added_objects[0].pph_amount) == 0.0
+            assert inserted_rows[0].parsed_data.get("excel_pph_amount") == 18000.0
             assert added_objects[0].status == "SUBMITTED"
             assert added_objects[0].source == "IMPORT"
 
@@ -563,7 +567,29 @@ def test_kwitansi_upload_rejects_br4_and_posts_valid_entries(kwitansi_env):
     assert patch_resp.status_code == 200
     assert patch_resp.get_json()["data"]["validation_status"] == "VALID"
 
-    # 5. Post batch -> creates 2 PromoEntri (ERROR row skipped), pph_rate is None
+    # 4.5 Bulk update tax & per-row preview via staging tax endpoints
+    from app.models.setting import PphRate
+
+    pph23 = PphRate.query.filter_by(name="PPh 23 (2%)").first()
+    assert pph23 is not None
+    bulk_resp = client.patch(
+        f"/api/imports/{batch_id}/rows/bulk-tax",
+        headers=headers,
+        json={
+            "row_ids": [str(warn_row["id"])],
+            "ppn_type": "PPN_MASUKAN",
+            "pph_rate_id": str(pph23.id),
+        },
+    )
+    assert bulk_resp.status_code == 200, bulk_resp.get_json()
+    bulk_data = bulk_resp.get_json()["data"]
+    assert bulk_data["updated_count"] == 1
+    warn_parsed = bulk_data["rows"][0]["parsed_data"]
+    assert warn_parsed["ppn_type"] == "PPN_MASUKAN"
+    assert Decimal(str(warn_parsed["dpp_amount"])) == Decimal("458715.60")
+    assert Decimal(str(warn_parsed["pph_amount"])) == Decimal("9174.31")
+
+    # 5. Post batch -> creates 2 PromoEntri (ERROR row skipped) with staging tax snapshots
     post_resp = client.post(f"/api/imports/{batch_id}/post", headers=headers, json={})
     assert post_resp.status_code == 200, post_resp.get_json()
     post_data = post_resp.get_json()["data"]
@@ -574,11 +600,15 @@ def test_kwitansi_upload_rejects_br4_and_posts_valid_entries(kwitansi_env):
     assert len(entris) == 2
     by_doc = {e.no_dokumen: e for e in entris}
     assert Decimal(str(by_doc["MT2.10/26.101"].nominal)) == Decimal("1500000.00")
-    assert Decimal(str(by_doc["MT2.10/26.101"].pph_amount)) == Decimal("27000.00")
-    assert by_doc["MT2.10/26.101"].pph_rate is None
+    assert by_doc["MT2.10/26.101"].ppn_type == "PPN_KELUARAN"
+    assert Decimal(str(by_doc["MT2.10/26.101"].pph_amount)) == Decimal("0.00")
+    assert Decimal(str(by_doc["MT2.10/26.101"].pph_rate)) == Decimal("0.00")
     assert by_doc["MT2.10/26.101"].status == "SUBMITTED"
     assert by_doc["MT2.10/26.101"].source == "IMPORT"
     assert by_doc["MT2.10/26.102"].promo_id == promo_alt.id
+    assert by_doc["MT2.10/26.102"].ppn_type == "PPN_MASUKAN"
+    assert Decimal(str(by_doc["MT2.10/26.102"].dpp_amount)) == Decimal("458715.60")
+    assert Decimal(str(by_doc["MT2.10/26.102"].pph_amount)) == Decimal("9174.31")
 
     # 6. Re-upload with same No. BP triggers duplicate WARNING
     dup_resp = client.post(
