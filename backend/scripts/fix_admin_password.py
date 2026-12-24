@@ -14,8 +14,10 @@ with app.app_context():
     admin = AppUser.query.filter_by(username="admin").first()
     if admin:
         admin.password_hash = hash_password("Admin#2026")
+        admin.status = "ACTIVE"
         admin.failed_login_count = 0
         admin.locked_until = None
+        admin.must_change_password = False
         db.session.commit()
         print("SUCCESS: Admin password updated to Admin#2026")
     else:
