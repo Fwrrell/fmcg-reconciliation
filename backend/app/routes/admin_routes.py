@@ -9,7 +9,12 @@ from werkzeug.exceptions import BadRequest, Conflict, Forbidden, NotFound
 
 from app import db
 from app.core.errors import ApiError
-from app.core.security import require_auth, require_permission, require_platform_admin
+from app.core.security import (
+    assert_division_access,
+    require_auth,
+    require_permission,
+    require_platform_admin,
+)
 from app.models.audit import PromoAudit
 from app.models.user import (
     AppUser,
@@ -21,9 +26,22 @@ from app.models.user import (
     utcnow,
 )
 from app.services.password_service import check_password_policy, hash_password
+from app.services.setting_service import (
+    create_pph_rate,
+    delete_pph_rate,
+    get_division_ppn_override,
+    get_effective_ppn_rate,
+    get_global_ppn_rate,
+    list_pph_rates,
+    serialize_pph_rate,
+    set_division_ppn_override,
+    set_global_ppn_rate,
+    update_pph_rate,
+)
 
 admin_bp = Blueprint("admin", __name__, url_prefix="/api/admin")
 divisions_bp = Blueprint("divisions", __name__, url_prefix="/api/divisions")
+tax_bp = Blueprint("tax", __name__, url_prefix="/api/tax")
 
 
 def _serialize_user_admin(user: AppUser) -> dict:
@@ -569,24 +587,31 @@ def list_promo_audit_events():
 # ============================================================================
 
 
+def _serialize_division(d: Division, global_ppn: float | None = None) -> dict:
+    if global_ppn is None:
+        global_ppn = float(get_global_ppn_rate())
+    override = get_division_ppn_override(d.id)
+    override_val = float(override) if override is not None else None
+    effective_val = override_val if override_val is not None else global_ppn
+    return {
+        "id": str(d.id),
+        "code": d.code,
+        "label": d.label,
+        "principal": d.principal,
+        "sort_order": d.sort_order,
+        "is_active": d.is_active,
+        "ppn_rate_override": override_val,
+        "effective_ppn_rate": effective_val,
+    }
+
+
 @divisions_bp.route("", methods=["GET"])
 @require_auth
 def list_all_divisions():
     divisions = Division.query.order_by(Division.sort_order.asc()).all()
+    global_ppn = float(get_global_ppn_rate())
     return jsonify(
-        {
-            "data": [
-                {
-                    "id": str(d.id),
-                    "code": d.code,
-                    "label": d.label,
-                    "principal": d.principal,
-                    "sort_order": d.sort_order,
-                    "is_active": d.is_active,
-                }
-                for d in divisions
-            ]
-        }
+        {"data": [_serialize_division(d, global_ppn=global_ppn) for d in divisions]}
     ), 200
 
 
@@ -631,14 +656,7 @@ def create_division():
     return jsonify(
         {
             "message": "Divisi berhasil dibuat.",
-            "data": {
-                "id": str(div.id),
-                "code": div.code,
-                "label": div.label,
-                "principal": div.principal,
-                "sort_order": div.sort_order,
-                "is_active": div.is_active,
-            },
+            "data": _serialize_division(div),
         }
     ), 201
 
@@ -649,18 +667,7 @@ def get_division(division_id):
     division = db.session.get(Division, division_id)
     if not division:
         raise NotFound("Divisi tidak ditemukan.")
-    return jsonify(
-        {
-            "data": {
-                "id": str(division.id),
-                "code": division.code,
-                "label": division.label,
-                "principal": division.principal,
-                "sort_order": division.sort_order,
-                "is_active": division.is_active,
-            }
-        }
-    ), 200
+    return jsonify({"data": _serialize_division(division)}), 200
 
 
 @divisions_bp.route("/<uuid:division_id>", methods=["PATCH"])
@@ -680,19 +687,185 @@ def update_division(division_id):
         division.sort_order = int(payload["sort_order"])
     if "is_active" in payload:
         division.is_active = bool(payload["is_active"])
+    if "ppn_rate_override" in payload:
+        set_division_ppn_override(
+            division_id, payload.get("ppn_rate_override"), user_id=g.user.id
+        )
 
     db.session.commit()
 
     return jsonify(
         {
             "message": "Divisi berhasil diperbarui.",
+            "data": _serialize_division(division),
+        }
+    ), 200
+
+
+# ============================================================================
+# Tax Settings & PPh Master Endpoints
+# ============================================================================
+
+
+@admin_bp.route("/tax-settings", methods=["GET"])
+@require_auth
+@require_platform_admin
+def get_admin_tax_settings():
+    global_ppn = float(get_global_ppn_rate())
+    divisions = Division.query.order_by(Division.sort_order.asc()).all()
+    return jsonify(
+        {
             "data": {
-                "id": str(division.id),
-                "code": division.code,
-                "label": division.label,
-                "principal": division.principal,
-                "sort_order": division.sort_order,
-                "is_active": division.is_active,
+                "global_ppn_rate": global_ppn,
+                "divisions": [
+                    _serialize_division(d, global_ppn=global_ppn) for d in divisions
+                ],
+            }
+        }
+    ), 200
+
+
+@admin_bp.route("/tax-settings/global", methods=["PATCH"])
+@require_auth
+@require_platform_admin
+def update_global_tax_settings():
+    payload = request.get_json() or {}
+    if "ppn_rate_default" not in payload:
+        raise BadRequest("ppn_rate_default wajib diisi.")
+
+    old_rate = float(get_global_ppn_rate())
+    new_rate = set_global_ppn_rate(payload.get("ppn_rate_default"), user_id=g.user.id)
+    db.session.add(
+        AuthEvent(
+            user_id=g.user.id,
+            event_type="TAX_GLOBAL_PPN_UPDATED",
+            outcome="SUCCESS",
+            ip=request.remote_addr or "",
+            user_agent=request.headers.get("User-Agent", ""),
+            detail={"old_rate": old_rate, "new_rate": float(new_rate)},
+        )
+    )
+    db.session.commit()
+    return jsonify(
+        {
+            "message": "Tarif PPN global berhasil diperbarui.",
+            "data": {"global_ppn_rate": float(new_rate)},
+        }
+    ), 200
+
+
+@admin_bp.route("/tax-settings/divisions/<uuid:division_id>", methods=["PATCH"])
+@require_auth
+@require_platform_admin
+def update_division_tax_settings(division_id):
+    payload = request.get_json() or {}
+    if "ppn_rate_override" not in payload:
+        raise BadRequest("ppn_rate_override wajib disertakan (angka atau null).")
+
+    old_override = get_division_ppn_override(division_id)
+    new_override = set_division_ppn_override(
+        division_id, payload.get("ppn_rate_override"), user_id=g.user.id
+    )
+    effective = get_effective_ppn_rate(division_id)
+    db.session.add(
+        AuthEvent(
+            user_id=g.user.id,
+            event_type="TAX_DIVISION_PPN_UPDATED",
+            outcome="SUCCESS",
+            ip=request.remote_addr or "",
+            user_agent=request.headers.get("User-Agent", ""),
+            detail={
+                "division_id": str(division_id),
+                "old_override": float(old_override) if old_override is not None else None,
+                "new_override": float(new_override) if new_override is not None else None,
+                "effective_ppn_rate": float(effective),
             },
+        )
+    )
+    db.session.commit()
+    return jsonify(
+        {
+            "message": "Pengaturan PPN divisi berhasil diperbarui.",
+            "data": {
+                "division_id": str(division_id),
+                "ppn_rate_override": float(new_override) if new_override is not None else None,
+                "effective_ppn_rate": float(effective),
+            },
+        }
+    ), 200
+
+
+@admin_bp.route("/pph-rates", methods=["GET"])
+@require_auth
+@require_platform_admin
+def admin_list_pph_rates():
+    items = list_pph_rates(include_inactive=True)
+    return jsonify({"data": [serialize_pph_rate(item) for item in items]}), 200
+
+
+@admin_bp.route("/pph-rates", methods=["POST"])
+@require_auth
+@require_platform_admin
+def admin_create_pph_rate():
+    payload = request.get_json() or {}
+    item = create_pph_rate(payload, user_id=g.user.id)
+    return jsonify(
+        {
+            "message": "Tarif PPh berhasil ditambahkan.",
+            "data": serialize_pph_rate(item),
+        }
+    ), 201
+
+
+@admin_bp.route("/pph-rates/<uuid:rate_id>", methods=["PATCH"])
+@require_auth
+@require_platform_admin
+def admin_update_pph_rate(rate_id):
+    payload = request.get_json() or {}
+    item = update_pph_rate(rate_id, payload)
+    return jsonify(
+        {
+            "message": "Tarif PPh berhasil diperbarui.",
+            "data": serialize_pph_rate(item),
+        }
+    ), 200
+
+
+@admin_bp.route("/pph-rates/<uuid:rate_id>", methods=["DELETE"])
+@require_auth
+@require_platform_admin
+def admin_delete_pph_rate(rate_id):
+    delete_pph_rate(rate_id)
+    return jsonify({"message": "Tarif PPh berhasil dihapus."}), 200
+
+
+@tax_bp.route("/options", methods=["GET"])
+@require_auth
+def get_tax_options():
+    """Read-only active tax configuration for transaction forms."""
+    div_str = request.args.get("division_id") or request.headers.get("X-Division-Id")
+    division_id = None
+    if div_str:
+        try:
+            division_id = uuid.UUID(div_str)
+        except ValueError:
+            raise BadRequest("Format division_id tidak valid.")
+        assert_division_access(g.user, division_id)
+    elif g.user.last_division_id:
+        division_id = g.user.last_division_id
+
+    global_ppn = float(get_global_ppn_rate())
+    override = get_division_ppn_override(division_id)
+    effective = float(get_effective_ppn_rate(division_id))
+    active_pph = list_pph_rates(include_inactive=False)
+
+    return jsonify(
+        {
+            "data": {
+                "global_ppn_rate": global_ppn,
+                "ppn_rate_override": float(override) if override is not None else None,
+                "effective_ppn_rate": effective,
+                "pph_rates": [serialize_pph_rate(item) for item in active_pph],
+            }
         }
     ), 200

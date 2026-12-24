@@ -15,6 +15,7 @@ import {
   LayoutDashboard,
   LogOut,
   MonitorSmartphone,
+  Percent,
   Receipt,
   ShieldCheck,
   TrendingUp,
@@ -105,6 +106,7 @@ export default function AppShell() {
       { id: "platform-dashboard", label: "Dashboard Platform", path: "/platform", icon: <LayoutDashboard className="size-4" />, show: isAdmin },
       { id: "pengguna", label: "Pengguna", path: "/platform/pengguna", icon: <Users className="size-4" />, show: isAdmin },
       { id: "divisi", label: "Divisi", path: "/platform/divisi", icon: <Building2 className="size-4" />, show: isAdmin },
+      { id: "platform-pajak", label: "Pengaturan Pajak", path: "/platform/pajak", icon: <Percent className="size-4" />, show: isAdmin },
       { id: "platform-audit", label: "Audit & Keamanan", path: "/platform/audit", icon: <ShieldCheck className="size-4" />, show: isAdmin },
       { id: "platform-sesi", label: "Sesi Aktif", path: "/platform/sesi", icon: <MonitorSmartphone className="size-4" />, show: isAdmin },
     ].filter((item) => item.show);
@@ -161,6 +163,7 @@ export default function AppShell() {
     { id: "platform-dashboard", label: "Dashboard Platform", path: "/platform", icon: <LayoutDashboard className="size-4" />, show: isAdmin },
     { id: "pengguna", label: "Pengguna", path: "/platform/pengguna", icon: <Users className="size-4" />, show: isAdmin },
     { id: "divisi", label: "Divisi", path: "/platform/divisi", icon: <Building2 className="size-4" />, show: isAdmin },
+    { id: "platform-pajak", label: "Pengaturan Pajak", path: "/platform/pajak", icon: <Percent className="size-4" />, show: isAdmin },
     { id: "platform-audit", label: "Audit & Keamanan", path: "/platform/audit", icon: <ShieldCheck className="size-4" />, show: isAdmin },
     { id: "platform-sesi", label: "Sesi Aktif", path: "/platform/sesi", icon: <MonitorSmartphone className="size-4" />, show: isAdmin },
     { id: "profil", label: "Profil", path: "/profil", icon: <User className="size-4" />, show: true },

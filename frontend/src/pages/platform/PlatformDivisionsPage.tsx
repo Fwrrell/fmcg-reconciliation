@@ -44,6 +44,17 @@ export default function PlatformDivisionsPage() {
       },
       { key: "label", header: "Nama Divisi", cell: (row) => row.label },
       { key: "principal", header: "Principal", cell: (row) => row.principal || "–" },
+      {
+        key: "effective_ppn_rate",
+        header: "PPN Efektif",
+        numeric: true,
+        cell: (row) => (
+          <span className="font-mono text-xs">
+            {row.effective_ppn_rate ?? 11}%
+            {row.ppn_rate_override != null ? " (Override)" : ""}
+          </span>
+        ),
+      },
       { key: "sort_order", header: "Urutan", numeric: true, cell: (row) => row.sort_order },
       {
         key: "status",

@@ -36,8 +36,19 @@ class Promo(db.Model):
 
     budget_gross: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
     is_ppn_included: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    ppn_type: Mapped[str] = mapped_column(
+        String(20), default="PPN_KELUARAN", server_default="PPN_KELUARAN", nullable=False
+    )
     ppn_rate: Mapped[float] = mapped_column(Numeric(5, 2), default=11.0, nullable=False)
     budget_dpp: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
+    ppn_amount: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
+    pph_rate_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("pph_rate.id"), nullable=True
+    )
+    pph_rate: Mapped[float] = mapped_column(
+        Numeric(5, 2), default=0.0, server_default="0.00", nullable=False
+    )
+    pph_amount: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
     budget_soft: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
 
     is_claimable: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
@@ -73,6 +84,10 @@ class Promo(db.Model):
         CheckConstraint(
             "max_entri IS NULL OR max_entri >= 1",
             name="promo_max_entri_check",
+        ),
+        CheckConstraint(
+            "ppn_type IN ('PPN_KELUARAN', 'PPN_MASUKAN', 'PPN_DIRECT')",
+            name="promo_ppn_type_check",
         ),
     )
 
@@ -127,6 +142,10 @@ class PromoEntri(db.Model):
 
     nominal: Mapped[float] = mapped_column(Numeric(18, 2), nullable=False)
     is_ppn_included: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    ppn_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    ppn_rate: Mapped[float | None] = mapped_column(Numeric(5, 2), nullable=True)
+    dpp_amount: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
+    ppn_amount: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
     kriteria: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
     confidence_min: Mapped[float | None] = mapped_column(Numeric(4, 3), nullable=True)
@@ -156,6 +175,9 @@ class PromoEntri(db.Model):
     )
     reject_reason: Mapped[str | None] = mapped_column(db.Text, nullable=True)
 
+    pph_rate_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("pph_rate.id"), nullable=True
+    )
     pph_rate: Mapped[float | None] = mapped_column(Numeric(5, 2), nullable=True)
     pph_amount: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
 
@@ -177,6 +199,10 @@ class PromoEntri(db.Model):
         CheckConstraint(
             "source IN ('SCAN', 'BULK_SCAN', 'MANUAL', 'IMPORT')",
             name="entri_source_check",
+        ),
+        CheckConstraint(
+            "ppn_type IS NULL OR ppn_type IN ('PPN_KELUARAN', 'PPN_MASUKAN', 'PPN_DIRECT')",
+            name="entri_ppn_type_check",
         ),
     )
 

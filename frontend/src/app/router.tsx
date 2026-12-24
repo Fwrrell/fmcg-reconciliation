@@ -31,6 +31,7 @@ import PlatformUsersPage from "@/pages/platform/PlatformUsersPage";
 import PlatformUserDetailPage from "@/pages/platform/PlatformUserDetailPage";
 import PlatformDivisionsPage from "@/pages/platform/PlatformDivisionsPage";
 import PlatformDivisionDetailPage from "@/pages/platform/PlatformDivisionDetailPage";
+import PlatformTaxSettingsPage from "@/pages/platform/PlatformTaxSettingsPage";
 import PlatformAuditPage from "@/pages/platform/PlatformAuditPage";
 import PlatformSessionsPage from "@/pages/platform/PlatformSessionsPage";
 import RealisasiListPage from "@/pages/realisasi/RealisasiListPage";
@@ -115,6 +116,7 @@ export default function AppRouter() {
                 <Route path="/platform/pengguna/:id" element={<PlatformUserDetailPage />} />
                 <Route path="/platform/divisi" element={<PlatformDivisionsPage />} />
                 <Route path="/platform/divisi/:id" element={<PlatformDivisionDetailPage />} />
+                <Route path="/platform/pajak" element={<PlatformTaxSettingsPage />} />
                 <Route path="/platform/audit" element={<PlatformAuditPage />} />
                 <Route path="/platform/sesi" element={<PlatformSessionsPage />} />
               </Route>

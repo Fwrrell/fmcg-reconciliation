@@ -7,6 +7,31 @@ export interface DivisionItem {
   principal: string;
   sort_order: number;
   is_active: boolean;
+  ppn_rate_override?: number | null;
+  effective_ppn_rate?: number;
+}
+
+export interface PphRateItem {
+  id: string;
+  name: string;
+  rate: number;
+  is_active: boolean;
+  sort_order: number;
+  is_default: boolean;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface AdminTaxSettings {
+  global_ppn_rate: number;
+  divisions: DivisionItem[];
+}
+
+export interface TaxOptionsResponse {
+  global_ppn_rate: number;
+  ppn_rate_override: number | null;
+  effective_ppn_rate: number;
+  pph_rates: PphRateItem[];
 }
 
 export interface CreateDivisionPayload {
@@ -162,10 +187,83 @@ export async function getDivision(divisionId: string): Promise<DivisionItem> {
 
 export async function updateDivision(
   divisionId: string,
-  payload: { label?: string; principal?: string; sort_order?: number; is_active?: boolean }
+  payload: {
+    label?: string;
+    principal?: string;
+    sort_order?: number;
+    is_active?: boolean;
+    ppn_rate_override?: number | null;
+  }
 ): Promise<{ message: string; data: DivisionItem }> {
   const response = await api.patch(`/divisions/${divisionId}`, payload);
   return response.data;
+}
+
+export async function getAdminTaxSettings(): Promise<AdminTaxSettings> {
+  const response = await api.get("/admin/tax-settings");
+  return response.data.data;
+}
+
+export async function updateGlobalPpnRate(
+  ppn_rate_default: number
+): Promise<{ message: string; data: { global_ppn_rate: number } }> {
+  const response = await api.patch("/admin/tax-settings/global", { ppn_rate_default });
+  return response.data;
+}
+
+export async function updateDivisionPpnOverride(
+  divisionId: string,
+  ppn_rate_override: number | null
+): Promise<{
+  message: string;
+  data: { division_id: string; ppn_rate_override: number | null; effective_ppn_rate: number };
+}> {
+  const response = await api.patch(`/admin/tax-settings/divisions/${divisionId}`, {
+    ppn_rate_override,
+  });
+  return response.data;
+}
+
+export async function listAdminPphRates(): Promise<PphRateItem[]> {
+  const response = await api.get("/admin/pph-rates");
+  return response.data.data;
+}
+
+export async function createPphRate(payload: {
+  name: string;
+  rate: number;
+  sort_order?: number;
+  is_active?: boolean;
+  is_default?: boolean;
+}): Promise<{ message: string; data: PphRateItem }> {
+  const response = await api.post("/admin/pph-rates", payload);
+  return response.data;
+}
+
+export async function updatePphRate(
+  rateId: string,
+  payload: {
+    name?: string;
+    rate?: number;
+    sort_order?: number;
+    is_active?: boolean;
+    is_default?: boolean;
+  }
+): Promise<{ message: string; data: PphRateItem }> {
+  const response = await api.patch(`/admin/pph-rates/${rateId}`, payload);
+  return response.data;
+}
+
+export async function deletePphRate(rateId: string): Promise<{ message: string }> {
+  const response = await api.delete(`/admin/pph-rates/${rateId}`);
+  return response.data;
+}
+
+export async function getTaxOptions(divisionId?: string): Promise<TaxOptionsResponse> {
+  const response = await api.get("/tax/options", {
+    params: divisionId ? { division_id: divisionId } : undefined,
+  });
+  return response.data.data;
 }
 
 export async function listAuditEvents(params?: {

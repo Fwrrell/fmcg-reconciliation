@@ -20,6 +20,7 @@ export function EditDivisionModal({
   const [label, setLabel] = useState("");
   const [principal, setPrincipal] = useState("");
   const [isActive, setIsActive] = useState(true);
+  const [ppnOverride, setPpnOverride] = useState("");
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -29,6 +30,9 @@ export function EditDivisionModal({
     setLabel(division.label || "");
     setPrincipal(division.principal || "");
     setIsActive(Boolean(division.is_active));
+    setPpnOverride(
+      division.ppn_rate_override != null ? String(division.ppn_rate_override) : ""
+    );
     setError(null);
   }, [open, division]);
 
@@ -46,6 +50,16 @@ export function EditDivisionModal({
       return;
     }
 
+    const trimmedOverride = ppnOverride.trim();
+    let parsedOverride: number | null = null;
+    if (trimmedOverride !== "") {
+      parsedOverride = Number(trimmedOverride);
+      if (!Number.isFinite(parsedOverride) || parsedOverride < 0 || parsedOverride > 100) {
+        setError("Override tarif PPN harus antara 0% dan 100%.");
+        return;
+      }
+    }
+
     setSaving(true);
     setError(null);
 
@@ -54,6 +68,7 @@ export function EditDivisionModal({
         label: label.trim(),
         principal: principal.trim() || undefined,
         is_active: isActive,
+        ppn_rate_override: parsedOverride,
       });
 
       onSuccess?.();
@@ -171,6 +186,26 @@ export function EditDivisionModal({
             <option value="true">Aktif (Operasional)</option>
             <option value="false">Non-aktif (Ditangguhkan)</option>
           </select>
+        </div>
+
+        {/* Override Tarif PPN */}
+        <div>
+          <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300 mb-1.5">
+            Override Tarif PPN (%)
+          </label>
+          <input
+            type="number"
+            min="0"
+            max="100"
+            step="0.01"
+            value={ppnOverride}
+            onChange={(e) => setPpnOverride(e.target.value)}
+            placeholder="Kosongkan untuk ikut tarif global"
+            className="h-9 w-full rounded-lg border border-neutral-200 bg-white px-3 text-xs text-neutral-900 outline-none transition-colors focus:border-neutral-900 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-100 dark:focus:border-neutral-100"
+          />
+          <p className="mt-1 text-[11px] text-neutral-400">
+            Tarif efektif saat ini: {division?.effective_ppn_rate ?? 11}%. Kosongkan untuk mengikuti pengaturan PPN global.
+          </p>
         </div>
       </form>
     </SettleModal>

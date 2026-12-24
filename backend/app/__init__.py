@@ -29,7 +29,7 @@ def create_app(config_class=Config):
     db.init_app(app)
     Migrate(app, db)
 
-    from app.routes.admin_routes import admin_bp, divisions_bp
+    from app.routes.admin_routes import admin_bp, divisions_bp, tax_bp
     from app.routes.auth_routes import auth_bp
     from app.routes.claim_routes import claim_bp
     from app.routes.cn_routes import cn_bp
@@ -45,6 +45,7 @@ def create_app(config_class=Config):
     app.register_blueprint(auth_bp)
     app.register_blueprint(admin_bp)
     app.register_blueprint(divisions_bp)
+    app.register_blueprint(tax_bp)
     app.register_blueprint(promo_bp)
     app.register_blueprint(intake_bp)
     app.register_blueprint(import_bp)

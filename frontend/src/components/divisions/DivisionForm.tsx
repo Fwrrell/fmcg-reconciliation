@@ -10,6 +10,8 @@ export function DivisionForm({ divisionId }: { divisionId: string }) {
   const [label, setLabel] = useState("");
   const [principal, setPrincipal] = useState("");
   const [active, setActive] = useState("true");
+  const [ppnOverride, setPpnOverride] = useState("");
+  const [effectivePpn, setEffectivePpn] = useState<number>(11);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -25,6 +27,8 @@ export function DivisionForm({ divisionId }: { divisionId: string }) {
         setLabel(data.label);
         setPrincipal(data.principal || "");
         setActive(data.is_active ? "true" : "false");
+        setPpnOverride(data.ppn_rate_override != null ? String(data.ppn_rate_override) : "");
+        setEffectivePpn(data.effective_ppn_rate ?? 11);
       })
       .catch((err) => {
         if (!isMounted) return;
@@ -46,16 +50,28 @@ export function DivisionForm({ divisionId }: { divisionId: string }) {
       return;
     }
 
+    const trimmedOverride = ppnOverride.trim();
+    let parsedOverride: number | null = null;
+    if (trimmedOverride !== "") {
+      parsedOverride = Number(trimmedOverride);
+      if (!Number.isFinite(parsedOverride) || parsedOverride < 0 || parsedOverride > 100) {
+        setError("Override tarif PPN harus antara 0% dan 100%.");
+        return;
+      }
+    }
+
     setSaving(true);
     setError(null);
     setSuccess(null);
 
     try {
-      await updateDivision(divisionId, {
+      const res = await updateDivision(divisionId, {
         label: label.trim(),
         principal: principal.trim(),
         is_active: active === "true",
+        ppn_rate_override: parsedOverride,
       });
+      setEffectivePpn(res.data.effective_ppn_rate ?? 11);
       setSuccess("Data divisi berhasil diperbarui.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal menyimpan perubahan divisi.");
@@ -152,6 +168,26 @@ export function DivisionForm({ divisionId }: { divisionId: string }) {
             <option value="false">Nonaktif</option>
           </select>
           <p className={HELP}>Divisi nonaktif tidak dapat dipilih oleh pengguna biasa.</p>
+        </div>
+
+        <div>
+          <label htmlFor="division-ppn-override" className={LABEL}>
+            Override Tarif PPN (%)
+          </label>
+          <input
+            id="division-ppn-override"
+            type="number"
+            min="0"
+            max="100"
+            step="0.01"
+            value={ppnOverride}
+            onChange={(event) => setPpnOverride(event.target.value)}
+            placeholder="Kosongkan untuk ikut tarif global"
+            className={FIELD}
+          />
+          <p className={HELP}>
+            Tarif PPN efektif saat ini: {effectivePpn}%. Kosongkan kolom ini agar divisi mengikuti tarif PPN global.
+          </p>
         </div>
       </div>
 

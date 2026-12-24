@@ -35,6 +35,7 @@ class Claim(db.Model):
     )  # dihitung: dpp + ppn_amount - pph_amount (D7)
 
     is_ppn_included: Mapped[bool | None] = mapped_column(Boolean, default=True)
+    ppn_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
     ppn_rate: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), default=Decimal("11.00"))
     dpp: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
     ppn_amount: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
@@ -123,6 +124,10 @@ class Claim(db.Model):
             "sumber IN ('IMPORT','MANUAL','LEGACY')",
             name="claim_sumber_check",
         ),
+        CheckConstraint(
+            "ppn_type IS NULL OR ppn_type IN ('PPN_KELUARAN', 'PPN_MASUKAN', 'PPN_DIRECT', 'MIXED')",
+            name="claim_ppn_type_check",
+        ),
     )
 
     def __init__(self, **kwargs):
@@ -146,6 +151,15 @@ class ClaimProgram(db.Model):
     nominal: Mapped[Decimal] = mapped_column(
         Numeric(18, 2), nullable=False
     )
+    ppn_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    ppn_rate: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
+    dpp: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
+    ppn_amount: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
+    pph_rate_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("pph_rate.id"), nullable=True
+    )
+    pph_rate: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
+    pph_amount: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
     is_primary: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
     created_at: Mapped[datetime] = mapped_column(
@@ -162,6 +176,10 @@ class ClaimProgram(db.Model):
     __table_args__ = (
         UniqueConstraint("claim_id", "promo_id", name="uq_claim_program_claim_promo"),
         CheckConstraint("nominal > 0", name="claim_program_nominal_positive"),
+        CheckConstraint(
+            "ppn_type IS NULL OR ppn_type IN ('PPN_KELUARAN', 'PPN_MASUKAN', 'PPN_DIRECT')",
+            name="claim_program_ppn_type_check",
+        ),
     )
 
     def __init__(self, **kwargs):

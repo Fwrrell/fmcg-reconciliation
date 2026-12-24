@@ -1,8 +1,16 @@
 from decimal import Decimal
+from typing import Any, Dict, List, Optional
+import uuid
+
+from sqlalchemy import func
+from werkzeug.exceptions import BadRequest, Conflict, NotFound
 
 from app import db
-from app.models.setting import DivisionSetting
+from app.models.promo import Promo, PromoEntri
+from app.models.claim import ClaimProgram
+from app.models.setting import DivisionSetting, GlobalSetting, PphRate
 from app.models.user import Division
+from app.utils.money import quantize_money
 
 
 def get_setting(division_id, key, default=None):
@@ -39,14 +47,91 @@ def _amount_from_value(raw, default: Decimal) -> Decimal:
     return Decimal(str(raw))
 
 
+def _validate_rate(raw_rate: Any, field_label: str = "Tarif") -> Decimal:
+    if raw_rate is None or str(raw_rate).strip() == "":
+        raise BadRequest(f"{field_label} wajib diisi.")
+    try:
+        dec = quantize_money(raw_rate)
+    except Exception as exc:
+        raise BadRequest(f"Format {field_label} tidak valid.") from exc
+    if dec < Decimal("0.00") or dec > Decimal("100.00"):
+        raise BadRequest(f"{field_label} harus antara 0% dan 100%.")
+    return dec
+
+
 def get_toleransi_cn(division_id) -> Decimal:
     raw = get_setting(division_id, "toleransi_cn")
     return _amount_from_value(raw, Decimal("1.00"))
 
 
-def get_ppn_rate(division_id, default=Decimal("12.00")) -> Decimal:
+def get_global_ppn_rate(default: Decimal = Decimal("11.00")) -> Decimal:
+    row = GlobalSetting.query.filter_by(key="ppn_rate_default").first()
+    if row is None:
+        return quantize_money(default)
+    return quantize_money(_amount_from_value(row.value, default))
+
+
+def set_global_ppn_rate(rate: Any, user_id: Optional[uuid.UUID] = None) -> Decimal:
+    rate_dec = _validate_rate(rate, "Tarif PPN global")
+    row = GlobalSetting.query.filter_by(key="ppn_rate_default").first()
+    if row is None:
+        row = GlobalSetting(
+            key="ppn_rate_default",
+            value=float(rate_dec),
+            updated_by=user_id,
+        )
+        db.session.add(row)
+    else:
+        row.value = float(rate_dec)
+        if user_id is not None:
+            row.updated_by = user_id
+    db.session.commit()
+    return rate_dec
+
+
+def get_division_ppn_override(division_id: Optional[uuid.UUID]) -> Optional[Decimal]:
+    if not division_id:
+        return None
     raw = get_setting(division_id, "ppn_rate_default")
-    return _amount_from_value(raw, default)
+    if raw is None:
+        return None
+    return quantize_money(_amount_from_value(raw, Decimal("11.00")))
+
+
+def set_division_ppn_override(
+    division_id: uuid.UUID,
+    rate: Any,
+    user_id: Optional[uuid.UUID] = None,
+) -> Optional[Decimal]:
+    division = db.session.get(Division, division_id)
+    if not division:
+        raise NotFound("Divisi tidak ditemukan.")
+
+    if rate is None or (isinstance(rate, str) and rate.strip() == ""):
+        DivisionSetting.query.filter_by(
+            division_id=division_id, key="ppn_rate_default"
+        ).delete()
+        db.session.commit()
+        return None
+
+    rate_dec = _validate_rate(rate, "Override tarif PPN")
+    set_setting(division_id, "ppn_rate_default", float(rate_dec), user_id=user_id)
+    return rate_dec
+
+
+def get_effective_ppn_rate(
+    division_id: Optional[uuid.UUID] = None,
+    default: Decimal = Decimal("11.00"),
+) -> Decimal:
+    """Resolve PPN rate: division override first, then global setting, then 11.00%."""
+    override = get_division_ppn_override(division_id)
+    if override is not None:
+        return override
+    return get_global_ppn_rate(default=default)
+
+
+def get_ppn_rate(division_id=None, default=Decimal("11.00")) -> Decimal:
+    return get_effective_ppn_rate(division_id, default=default)
 
 
 def get_pph_rate(division_id, default=Decimal("2.00")) -> Decimal:
@@ -54,9 +139,145 @@ def get_pph_rate(division_id, default=Decimal("2.00")) -> Decimal:
     return _amount_from_value(raw, default)
 
 
+def serialize_pph_rate(item: PphRate) -> Dict[str, Any]:
+    return {
+        "id": str(item.id),
+        "name": item.name,
+        "rate": float(quantize_money(item.rate)),
+        "is_active": bool(item.is_active),
+        "sort_order": int(item.sort_order or 0),
+        "is_default": bool(item.is_default),
+        "created_at": item.created_at.isoformat() if item.created_at else None,
+        "updated_at": item.updated_at.isoformat() if item.updated_at else None,
+    }
+
+
+def list_pph_rates(include_inactive: bool = False) -> List[PphRate]:
+    query = PphRate.query
+    if not include_inactive:
+        query = query.filter(PphRate.is_active.is_(True))
+    return query.order_by(PphRate.sort_order.asc(), PphRate.name.asc()).all()
+
+
+def get_default_pph_rate() -> Optional[PphRate]:
+    row = (
+        PphRate.query.filter_by(is_active=True, is_default=True)
+        .order_by(PphRate.sort_order.asc())
+        .first()
+    )
+    if row is not None:
+        return row
+    return (
+        PphRate.query.filter_by(is_active=True)
+        .order_by(PphRate.sort_order.asc(), PphRate.rate.asc())
+        .first()
+    )
+
+
+def create_pph_rate(data: Dict[str, Any], user_id: Optional[uuid.UUID] = None) -> PphRate:
+    name = (data.get("name") or "").strip()
+    if not name:
+        raise BadRequest("Nama tarif PPh wajib diisi.")
+
+    existing = PphRate.query.filter(
+        func.lower(PphRate.name) == name.lower()
+    ).first()
+    if existing:
+        raise Conflict(f"Tarif PPh '{name}' sudah ada.")
+
+    rate_dec = _validate_rate(data.get("rate"), "Tarif PPh (%)")
+    is_active = bool(data.get("is_active", True))
+    is_default = bool(data.get("is_default", False))
+    try:
+        sort_order = int(data.get("sort_order", 0))
+    except (ValueError, TypeError) as exc:
+        raise BadRequest("Urutan (sort_order) harus berupa angka.") from exc
+
+    if is_default:
+        if not is_active:
+            raise BadRequest("Tarif PPh default harus berstatus aktif.")
+        PphRate.query.update({"is_default": False})
+
+    item = PphRate(
+        name=name,
+        rate=rate_dec,
+        is_active=is_active,
+        sort_order=sort_order,
+        is_default=is_default,
+        created_by=user_id,
+    )
+    db.session.add(item)
+    db.session.commit()
+    return item
+
+
+def update_pph_rate(
+    rate_id: uuid.UUID,
+    data: Dict[str, Any],
+) -> PphRate:
+    item = db.session.get(PphRate, rate_id)
+    if not item:
+        raise NotFound("Tarif PPh tidak ditemukan.")
+
+    if "name" in data:
+        name = (data.get("name") or "").strip()
+        if not name:
+            raise BadRequest("Nama tarif PPh wajib diisi.")
+        dup = PphRate.query.filter(
+            func.lower(PphRate.name) == name.lower(),
+            PphRate.id != item.id,
+        ).first()
+        if dup:
+            raise Conflict(f"Tarif PPh '{name}' sudah ada.")
+        item.name = name
+
+    if "rate" in data:
+        item.rate = _validate_rate(data.get("rate"), "Tarif PPh (%)")
+
+    if "sort_order" in data and data.get("sort_order") is not None:
+        try:
+            item.sort_order = int(data["sort_order"])
+        except (ValueError, TypeError) as exc:
+            raise BadRequest("Urutan (sort_order) harus berupa angka.") from exc
+
+    if "is_active" in data:
+        item.is_active = bool(data["is_active"])
+        if not item.is_active and item.is_default:
+            item.is_default = False
+
+    if "is_default" in data:
+        want_default = bool(data["is_default"])
+        if want_default:
+            if not item.is_active:
+                raise BadRequest("Tarif PPh default harus berstatus aktif.")
+            PphRate.query.filter(PphRate.id != item.id).update({"is_default": False})
+        item.is_default = want_default
+
+    db.session.commit()
+    return item
+
+
+def delete_pph_rate(rate_id: uuid.UUID) -> None:
+    item = db.session.get(PphRate, rate_id)
+    if not item:
+        raise NotFound("Tarif PPh tidak ditemukan.")
+
+    in_use = (
+        db.session.query(Promo.id).filter_by(pph_rate_id=item.id).first() is not None
+        or db.session.query(PromoEntri.id).filter_by(pph_rate_id=item.id).first() is not None
+        or db.session.query(ClaimProgram.id).filter_by(pph_rate_id=item.id).first() is not None
+    )
+    if in_use:
+        raise Conflict(
+            "Tarif PPh sudah digunakan pada transaksi historis. Nonaktifkan statusnya alih-alih menghapus."
+        )
+
+    db.session.delete(item)
+    db.session.commit()
+
+
 DEFAULT_SETTINGS = {
     "toleransi_cn": {"amount": 1.0},
-    "ppn_rate_default": 12.0,
     "pph_rate_default": 2.0,
     "cn_penomoran": {"prefix": "USAGE", "format": "{prefix}-{div}-{yyyy}-{seq:03d}"},
     "aging_prioritas": [
@@ -66,6 +287,32 @@ DEFAULT_SETTINGS = {
         "BELUM_CLAIM",
     ],
 }
+
+
+DEFAULT_PPH_RATES = [
+    {"name": "Tanpa PPh (0%)", "rate": Decimal("0.00"), "is_default": True, "sort_order": 1},
+    {"name": "PPh 23 (2%)", "rate": Decimal("2.00"), "is_default": False, "sort_order": 2},
+    {"name": "PPh 4(2) Sewa (10%)", "rate": Decimal("10.00"), "is_default": False, "sort_order": 3},
+]
+
+
+def seed_tax_settings() -> None:
+    if GlobalSetting.query.filter_by(key="ppn_rate_default").first() is None:
+        db.session.add(GlobalSetting(key="ppn_rate_default", value=11.0))
+
+    has_default = PphRate.query.filter_by(is_default=True).first() is not None
+    for spec in DEFAULT_PPH_RATES:
+        if PphRate.query.filter_by(name=spec["name"]).first() is None:
+            db.session.add(
+                PphRate(
+                    name=spec["name"],
+                    rate=spec["rate"],
+                    is_active=True,
+                    sort_order=spec["sort_order"],
+                    is_default=(spec["is_default"] and not has_default),
+                )
+            )
+    db.session.commit()
 
 
 def seed_division_settings() -> None:
@@ -88,4 +335,5 @@ def seed_division_settings() -> None:
                 created += 1
 
     db.session.commit()
+    seed_tax_settings()
     print(f"Division settings: {created} created.")
