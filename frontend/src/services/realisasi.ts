@@ -139,9 +139,17 @@ export interface UpdateRealisasiNdBarisInput {
   nilai_adjustment?: number | null;
 }
 
+export interface UpdateRealisasiNdItemInput {
+  no_nd: string;
+  nilai_pembanding?: number | null;
+  catatan?: string | null;
+}
+
 export interface UpdateRealisasiNdPayload {
   no_nd?: string | null;
   total_pembanding?: number | null;
+  nd_items?: UpdateRealisasiNdItemInput[];
+  clear_baris_pembanding?: boolean;
   baris?: UpdateRealisasiNdBarisInput[];
 }
 

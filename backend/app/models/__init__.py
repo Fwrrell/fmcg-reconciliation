@@ -6,7 +6,7 @@ from app.models.document import Document
 from app.models.import_model import ImportBatch, ImportRow
 from app.models.intake import IntakeItem, IntakeJob, RateBucket
 from app.models.promo import Promo, PromoCodeAlias, PromoEntri
-from app.models.realisasi import Realisasi, RealisasiBaris, RealisasiProgram
+from app.models.realisasi import Realisasi, RealisasiBaris, RealisasiNd, RealisasiProgram
 from app.models.setting import DivisionSetting
 from app.models.user import (
     AppUser,
@@ -38,6 +38,7 @@ __all__ = [
     "ImportRow",
     "Realisasi",
     "RealisasiBaris",
+    "RealisasiNd",
     "RealisasiProgram",
     "Claim",
     "ClaimProgram",

@@ -1,6 +1,6 @@
 import io
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -12,7 +12,7 @@ from app import db
 from app.models.audit import PromoAudit
 from app.models.claim import Claim, ClaimAlokasi
 from app.models.promo import Promo, PromoEntri
-from app.models.realisasi import Realisasi, RealisasiBaris, RealisasiProgram
+from app.models.realisasi import Realisasi, RealisasiBaris, RealisasiNd, RealisasiProgram
 from app.models.user import AppUser
 from app.services.budget_service import (
     BUDGET_TOLERANCE,
@@ -51,11 +51,28 @@ def _parse_optional_money(
     return dec
 
 
+def _serialize_nd_item(item: RealisasiNd) -> Dict[str, Any]:
+    return {
+        "id": str(item.id),
+        "no_nd": item.no_nd,
+        "nilai_pembanding": (
+            float(quantize_money(item.nilai_pembanding))
+            if item.nilai_pembanding is not None
+            else None
+        ),
+        "catatan": item.catatan,
+    }
+
+
 def _summarize_pembanding(
     r: Realisasi,
     baris_items: List[RealisasiBaris],
+    nd_items: Optional[List[RealisasiNd]] = None,
 ) -> Dict[str, Any]:
-    """Compute ND and comparison totals from baris first, falling back to header."""
+    """Compute comparison totals from baris, multi ND items, then header."""
+    if nd_items is None:
+        nd_items = list(r.nd_items or [])
+
     baris_with_comp = [b for b in baris_items if b.nilai_pembanding is not None]
     if baris_with_comp:
         total_pembanding = sum(
@@ -67,6 +84,18 @@ def _summarize_pembanding(
             Decimal("0.00"),
         )
         has_pembanding = True
+    elif nd_items:
+        nd_values = [
+            n.nilai_pembanding for n in nd_items if n.nilai_pembanding is not None
+        ]
+        if nd_values:
+            total_pembanding = sum(nd_values, Decimal("0.00"))
+            selisih = r.total_bruto - total_pembanding
+            has_pembanding = True
+        else:
+            total_pembanding = Decimal("0.00")
+            selisih = Decimal("0.00")
+            has_pembanding = False
     elif r.total_pembanding is not None:
         total_pembanding = r.total_pembanding
         selisih = r.total_bruto - r.total_pembanding
@@ -77,26 +106,34 @@ def _summarize_pembanding(
         has_pembanding = False
 
     nd_list: List[str] = []
-    if r.no_nd:
-        nd_list.append(r.no_nd)
-    for b in baris_items:
-        if b.no_nd and b.no_nd not in nd_list:
-            nd_list.append(b.no_nd)
+    seen_nd: set[str] = set()
+    for raw_no_nd in (
+        r.no_nd,
+        *(item.no_nd for item in nd_items),
+        *(b.no_nd for b in baris_items),
+    ):
+        cleaned = _clean_optional_str(raw_no_nd)
+        if cleaned and cleaned.casefold() not in seen_nd:
+            seen_nd.add(cleaned.casefold())
+            nd_list.append(cleaned)
 
-    if r.no_nd:
-        no_nd_display: Optional[str] = r.no_nd
+    if not nd_list:
+        no_nd_display: Optional[str] = None
     elif len(nd_list) == 1:
         no_nd_display = nd_list[0]
-    elif len(nd_list) > 1:
-        no_nd_display = f"{nd_list[0]} (+{len(nd_list) - 1})"
     else:
-        no_nd_display = None
+        no_nd_display = f"{nd_list[0]} (+{len(nd_list) - 1})"
 
     return {
         "no_nd": no_nd_display,
         "header_no_nd": r.no_nd,
-        "header_total_pembanding": float(r.total_pembanding) if r.total_pembanding is not None else None,
+        "header_total_pembanding": (
+            float(quantize_money(r.total_pembanding))
+            if r.total_pembanding is not None
+            else None
+        ),
         "nd_list": nd_list,
+        "nd_items": [_serialize_nd_item(item) for item in nd_items],
         "has_pembanding": has_pembanding,
         "total_pembanding": float(quantize_money(total_pembanding)),
         "selisih": float(quantize_money(selisih)),
@@ -203,6 +240,7 @@ class RealisasiService:
                     Promo.nama_promo.ilike(term),
                     Realisasi.no_nd.ilike(term),
                     Realisasi.baris.any(RealisasiBaris.no_nd.ilike(term)),
+                    Realisasi.nd_items.any(RealisasiNd.no_nd.ilike(term)),
                 )
             )
 
@@ -267,6 +305,7 @@ class RealisasiService:
                 "no_nd": pembanding_info["no_nd"],
                 "header_no_nd": pembanding_info["header_no_nd"],
                 "nd_list": pembanding_info["nd_list"],
+                "nd_items": pembanding_info["nd_items"],
                 "has_pembanding": pembanding_info["has_pembanding"],
                 "total_pembanding": pembanding_info["total_pembanding"],
                 "selisih": pembanding_info["selisih"],
@@ -324,7 +363,12 @@ class RealisasiService:
                 "catatan": b.catatan,
             })
 
-        pembanding_info = _summarize_pembanding(r, baris_items)
+        nd_items = (
+            RealisasiNd.query.filter_by(realisasi_id=r.id)
+            .order_by(RealisasiNd.created_at.asc(), RealisasiNd.id.asc())
+            .all()
+        )
+        pembanding_info = _summarize_pembanding(r, baris_items, nd_items)
 
         user_map = {
             u.id: (u.full_name or u.username)
@@ -399,6 +443,7 @@ class RealisasiService:
             "header_no_nd": pembanding_info["header_no_nd"],
             "header_total_pembanding": pembanding_info["header_total_pembanding"],
             "nd_list": pembanding_info["nd_list"],
+            "nd_items": pembanding_info["nd_items"],
             "has_pembanding": pembanding_info["has_pembanding"],
             "total_pembanding": pembanding_info["total_pembanding"],
             "selisih": pembanding_info["selisih"],
@@ -1015,12 +1060,56 @@ class RealisasiService:
         old_baris = RealisasiBaris.query.filter_by(realisasi_id=r.id).all()
         old_summary = _summarize_pembanding(r, old_baris)
 
-        if "no_nd" in data:
-            r.no_nd = _clean_optional_str(data.get("no_nd"))
-        if "total_pembanding" in data:
-            r.total_pembanding = _parse_optional_money(
-                data.get("total_pembanding"), "total_pembanding"
-            )
+        nd_items_provided = "nd_items" in data
+        parsed_nd_items: List[Dict[str, Any]] = []
+        if nd_items_provided:
+            raw_nd_items = data.get("nd_items")
+            if not isinstance(raw_nd_items, list):
+                raise ValueError("Format 'nd_items' harus berupa array.")
+            seen_no_nd: set[str] = set()
+            for idx, raw_item in enumerate(raw_nd_items):
+                if not isinstance(raw_item, dict):
+                    raise ValueError(f"Item nd_items ke-{idx + 1} harus berupa objek.")
+                item_no_nd = _clean_optional_str(raw_item.get("no_nd"))
+                if not item_no_nd:
+                    raise ValueError(f"Nomor ND pada nd_items ke-{idx + 1} wajib diisi.")
+                if len(item_no_nd) > 100:
+                    raise ValueError(
+                        f"Nomor ND pada nd_items ke-{idx + 1} melebihi 100 karakter."
+                    )
+                norm_no_nd = item_no_nd.casefold()
+                if norm_no_nd in seen_no_nd:
+                    raise ValueError(
+                        f"Nomor ND duplikat pada nd_items: {item_no_nd}."
+                    )
+                seen_no_nd.add(norm_no_nd)
+                item_value = _parse_optional_money(
+                    raw_item.get("nilai_pembanding"),
+                    f"nilai_pembanding pada nd_items ke-{idx + 1}",
+                )
+                parsed_nd_items.append(
+                    {
+                        "no_nd": item_no_nd,
+                        "nilai_pembanding": item_value,
+                        "catatan": _clean_optional_str(raw_item.get("catatan")),
+                    }
+                )
+
+        clear_baris_pembanding = data.get("clear_baris_pembanding", False)
+        if not isinstance(clear_baris_pembanding, bool):
+            raise ValueError("Nilai 'clear_baris_pembanding' harus boolean.")
+
+        if not nd_items_provided:
+            if "no_nd" in data:
+                r.no_nd = _clean_optional_str(data.get("no_nd"))
+            if "total_pembanding" in data:
+                r.total_pembanding = _parse_optional_money(
+                    data.get("total_pembanding"), "total_pembanding"
+                )
+
+        if clear_baris_pembanding:
+            for b in old_baris:
+                b.nilai_pembanding = None
 
         baris_updates = data.get("baris")
         if baris_updates is not None:
@@ -1051,9 +1140,48 @@ class RealisasiService:
                         allow_negative=True,
                     )
 
+        if nd_items_provided:
+            RealisasiNd.query.filter_by(realisasi_id=r.id).delete(
+                synchronize_session=False
+            )
+            db.session.flush()
+            base_ts = datetime.now(timezone.utc)
+            for idx, parsed_item in enumerate(parsed_nd_items):
+                item_ts = base_ts + timedelta(microseconds=idx)
+                db.session.add(
+                    RealisasiNd(
+                        realisasi_id=r.id,
+                        division_id=r.division_id,
+                        no_nd=parsed_item["no_nd"],
+                        nilai_pembanding=parsed_item["nilai_pembanding"],
+                        catatan=parsed_item["catatan"],
+                        created_at=item_ts,
+                        updated_at=item_ts,
+                    )
+                )
+            r.no_nd = parsed_nd_items[0]["no_nd"] if parsed_nd_items else None
+            r.total_pembanding = (
+                quantize_money(
+                    sum(
+                        (
+                            item["nilai_pembanding"] or Decimal("0.00")
+                            for item in parsed_nd_items
+                        ),
+                        Decimal("0.00"),
+                    )
+                )
+                if parsed_nd_items
+                else None
+            )
+
         db.session.flush()
         new_baris = RealisasiBaris.query.filter_by(realisasi_id=r.id).all()
-        new_summary = _summarize_pembanding(r, new_baris)
+        new_nd_items = (
+            RealisasiNd.query.filter_by(realisasi_id=r.id)
+            .order_by(RealisasiNd.created_at.asc(), RealisasiNd.id.asc())
+            .all()
+        )
+        new_summary = _summarize_pembanding(r, new_baris, new_nd_items)
 
         RealisasiService.log_audit(
             entity_id=r.id,
@@ -1095,6 +1223,7 @@ class RealisasiService:
                     Promo.nama_promo.ilike(term),
                     Realisasi.no_nd.ilike(term),
                     Realisasi.baris.any(RealisasiBaris.no_nd.ilike(term)),
+                    Realisasi.nd_items.any(RealisasiNd.no_nd.ilike(term)),
                 )
             )
         rows = query.order_by(Realisasi.created_at.desc()).all()
@@ -1123,12 +1252,17 @@ class RealisasiService:
                 rp.promo.kode_promo for rp in programs if rp.promo
             ) or (r.promo.kode_promo if r.promo else "-")
             baris_list = RealisasiBaris.query.filter_by(realisasi_id=r.id).all()
-            pembanding_info = _summarize_pembanding(r, baris_list)
+            nd_items = (
+                RealisasiNd.query.filter_by(realisasi_id=r.id)
+                .order_by(RealisasiNd.created_at.asc(), RealisasiNd.id.asc())
+                .all()
+            )
+            pembanding_info = _summarize_pembanding(r, baris_list, nd_items)
             ws.append([
                 r.tgl_input.isoformat() if r.tgl_input else "",
                 r.periode_month or "",
                 kode_list,
-                pembanding_info["no_nd"] or "",
+                ", ".join(pembanding_info["nd_list"]),
                 float(r.total_bruto),
                 pembanding_info["total_pembanding"] if pembanding_info["has_pembanding"] else "",
                 pembanding_info["selisih"] if pembanding_info["has_pembanding"] else "",

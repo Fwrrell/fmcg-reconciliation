@@ -600,6 +600,59 @@ export default function RealisasiDetailPage() {
         )}
       </div>
 
+      {/* Multi ND Section */}
+      {realisasi.nd_items && realisasi.nd_items.length > 0 && (
+        <div className="rounded-xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold text-neutral-900 dark:text-white">
+                Daftar Nomor ND ({realisasi.nd_items.length})
+              </h2>
+              <p className="text-xs text-neutral-500">
+                Rincian nomor ND dan nominal pembanding yang tercatat pada realisasi ini.
+              </p>
+            </div>
+            <div className="rounded-lg bg-neutral-50 px-3 py-1.5 text-xs text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
+              Total Pembanding:{" "}
+              <span className="font-mono font-semibold text-neutral-900 dark:text-white">
+                {hasPembanding ? formatRupiah(realisasi.total_pembanding) : "-"}
+              </span>
+            </div>
+          </div>
+          <div className="overflow-x-auto rounded-lg border border-neutral-200/80 dark:border-neutral-800">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-neutral-50 text-neutral-600 dark:bg-neutral-800/60 dark:text-neutral-300">
+                <tr>
+                  <th className="p-3">Nomor ND</th>
+                  <th className="p-3 text-right">Nominal Pembanding (Rp)</th>
+                  <th className="p-3">Catatan</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800">
+                {realisasi.nd_items.map((item, idx) => (
+                  <tr
+                    key={item.id || `${item.no_nd}-${idx}`}
+                    className="hover:bg-neutral-50/50 dark:hover:bg-neutral-800/30"
+                  >
+                    <td className="p-3 font-mono font-semibold text-neutral-900 dark:text-white">
+                      {item.no_nd}
+                    </td>
+                    <td className="p-3 text-right font-mono text-neutral-800 dark:text-neutral-200">
+                      {item.nilai_pembanding !== null && item.nilai_pembanding !== undefined
+                        ? formatRupiah(item.nilai_pembanding)
+                        : "-"}
+                    </td>
+                    <td className="p-3 text-neutral-600 dark:text-neutral-400">
+                      {item.catatan || "-"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {/* Baris Table */}
       <div className="space-y-3 rounded-xl border border-neutral-200 bg-white p-5 shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">

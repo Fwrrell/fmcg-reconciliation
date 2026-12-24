@@ -116,6 +116,12 @@ class Realisasi(db.Model):
     baris = relationship(
         "RealisasiBaris", backref="realisasi", cascade="all, delete-orphan", lazy="dynamic"
     )
+    nd_items = relationship(
+        "RealisasiNd",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+        order_by="RealisasiNd.created_at.asc()",
+    )
     programs = relationship(
         "RealisasiProgram",
         cascade="all, delete-orphan",
@@ -221,6 +227,39 @@ class RealisasiBaris(db.Model):
         CheckConstraint(
             "basis_realisasi IN ('KWITANSI','ADJUSTMENT','DISKON','MANUAL')",
             name="realisasi_baris_basis_check",
+        ),
+    )
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+
+
+class RealisasiNd(db.Model):
+    __tablename__ = "realisasi_nd"
+
+    id: Mapped[uuid.UUID] = mapped_column(db.Uuid, primary_key=True, default=uuid.uuid4)
+    realisasi_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("realisasi.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    division_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("division.id"), nullable=False, index=True
+    )
+    no_nd: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    nilai_pembanding: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
+    catatan: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "nilai_pembanding IS NULL OR nilai_pembanding >= 0",
+            name="realisasi_nd_nilai_pembanding_check",
         ),
     )
 

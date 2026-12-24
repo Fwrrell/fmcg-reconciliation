@@ -9,7 +9,7 @@ import pytest
 from app import create_app, db
 from app.models.audit import PromoAudit
 from app.models.promo import Promo, PromoEntri
-from app.models.realisasi import Realisasi, RealisasiBaris, RealisasiProgram
+from app.models.realisasi import Realisasi, RealisasiBaris, RealisasiNd, RealisasiProgram
 from app.models.user import AppUser, AuthEvent, AuthSession, Division, UserDivision
 from app.services.password_service import hash_password
 from app.services.promo_service import normalize_promo_code
@@ -163,6 +163,9 @@ def nd_env():
             r.id for r in Realisasi.query.filter_by(division_id=div_a.id).all()
         ]
         if real_ids:
+            RealisasiNd.query.filter(RealisasiNd.realisasi_id.in_(real_ids)).delete(
+                synchronize_session=False
+            )
             RealisasiBaris.query.filter(RealisasiBaris.realisasi_id.in_(real_ids)).delete(
                 synchronize_session=False
             )
@@ -344,3 +347,186 @@ def test_rollup_realisasi_nd_per_baris_even_after_approved(nd_env):
     assert "Selisih Variance" in headers_row
     nd_col_idx = headers_row.index("Nomor ND") + 1
     assert ws.cell(row=2, column=nd_col_idx).value == nd_no
+
+
+def test_multi_nd_items_dynamic_update_search_export_and_legacy(nd_env):
+    client = nd_env["client"]
+    headers = nd_env["staff_headers"]
+    suffix = nd_env["suffix"]
+
+    gen_resp = client.post(
+        "/api/realisasi/generate",
+        json={"periode_month": "2026-07", "dry_run": False},
+        headers=headers,
+    )
+    assert gen_resp.status_code == 200, gen_resp.get_json()
+    real_id = gen_resp.get_json()["data"]["created_ids"][0]
+
+    detail_resp = client.get(f"/api/realisasi/{real_id}", headers=headers)
+    assert detail_resp.status_code == 200
+    detail = detail_resp.get_json()["data"]
+    assert len(detail["baris"]) == 2
+    b1, b2 = detail["baris"][0], detail["baris"][1]
+
+    seed_baris = client.patch(
+        f"/api/realisasi/{real_id}/nd",
+        json={
+            "baris": [
+                {"id": b1["id"], "nilai_pembanding": 1450000.00},
+                {"id": b2["id"], "nilai_pembanding": 500000.00},
+            ]
+        },
+        headers=headers,
+    )
+    assert seed_baris.status_code == 200, seed_baris.get_json()
+    seeded = seed_baris.get_json()["data"]
+    assert seeded["total_pembanding"] == pytest.approx(1950000.00)
+    assert seeded["has_pembanding"] is True
+
+    nd_a = f"ND-A-{suffix}"
+    nd_b = f"ND-B-{suffix}"
+    multi_resp = client.patch(
+        f"/api/realisasi/{real_id}/nd",
+        json={
+            "nd_items": [
+                {
+                    "no_nd": nd_a,
+                    "nilai_pembanding": 400000.25,
+                    "catatan": "Cicilan pertama",
+                },
+                {"no_nd": nd_b, "nilai_pembanding": 300000.10},
+            ],
+            "clear_baris_pembanding": True,
+        },
+        headers=headers,
+    )
+    assert multi_resp.status_code == 200, multi_resp.get_json()
+    multi = multi_resp.get_json()["data"]
+    assert multi["header_no_nd"] == nd_a
+    assert multi["no_nd"] == f"{nd_a} (+1)"
+    assert multi["nd_list"] == [nd_a, nd_b]
+    assert len(multi["nd_items"]) == 2
+    assert multi["nd_items"][0]["no_nd"] == nd_a
+    assert multi["nd_items"][0]["nilai_pembanding"] == pytest.approx(400000.25)
+    assert multi["nd_items"][0]["catatan"] == "Cicilan pertama"
+    assert multi["nd_items"][1]["no_nd"] == nd_b
+    assert multi["nd_items"][1]["nilai_pembanding"] == pytest.approx(300000.10)
+    assert multi["header_total_pembanding"] == pytest.approx(700000.35)
+    assert multi["total_pembanding"] == pytest.approx(700000.35)
+    assert multi["selisih"] == pytest.approx(1500000.00 - 700000.35)
+    assert multi["has_pembanding"] is True
+    assert all(row["nilai_pembanding"] is None for row in multi["baris"])
+
+    dup_resp = client.patch(
+        f"/api/realisasi/{real_id}/nd",
+        json={
+            "nd_items": [
+                {"no_nd": nd_a, "nilai_pembanding": 1000},
+                {"no_nd": nd_a.lower(), "nilai_pembanding": 2000},
+            ]
+        },
+        headers=headers,
+    )
+    assert dup_resp.status_code == 400
+    assert "duplikat" in dup_resp.get_json()["error"]["message"].lower()
+
+    empty_no_nd_resp = client.patch(
+        f"/api/realisasi/{real_id}/nd",
+        json={"nd_items": [{"no_nd": "   ", "nilai_pembanding": 1000}]},
+        headers=headers,
+    )
+    assert empty_no_nd_resp.status_code == 400
+
+    negative_resp = client.patch(
+        f"/api/realisasi/{real_id}/nd",
+        json={"nd_items": [{"no_nd": "ND-NEG", "nilai_pembanding": -1}]},
+        headers=headers,
+    )
+    assert negative_resp.status_code == 400
+
+    bad_flag_resp = client.patch(
+        f"/api/realisasi/{real_id}/nd",
+        json={
+            "nd_items": [{"no_nd": "ND-FLAG", "nilai_pembanding": 1000}],
+            "clear_baris_pembanding": "yes",
+        },
+        headers=headers,
+    )
+    assert bad_flag_resp.status_code == 400
+
+    unchanged = client.get(f"/api/realisasi/{real_id}", headers=headers)
+    assert unchanged.status_code == 200
+    unchanged_data = unchanged.get_json()["data"]
+    assert [item["no_nd"] for item in unchanged_data["nd_items"]] == [nd_a, nd_b]
+
+    nd_c = f"ND-C-{suffix}"
+    updated_resp = client.patch(
+        f"/api/realisasi/{real_id}/nd",
+        json={
+            "nd_items": [
+                {"no_nd": nd_a, "nilai_pembanding": 450000.50, "catatan": "Revisi"},
+                {"no_nd": nd_c},
+            ]
+        },
+        headers=headers,
+    )
+    assert updated_resp.status_code == 200, updated_resp.get_json()
+    updated = updated_resp.get_json()["data"]
+    assert [item["no_nd"] for item in updated["nd_items"]] == [nd_a, nd_c]
+    assert updated["nd_items"][0]["nilai_pembanding"] == pytest.approx(450000.50)
+    assert updated["nd_items"][1]["nilai_pembanding"] is None
+    assert updated["header_no_nd"] == nd_a
+    assert updated["no_nd"] == f"{nd_a} (+1)"
+    assert updated["nd_list"] == [nd_a, nd_c]
+    assert updated["header_total_pembanding"] == pytest.approx(450000.50)
+    assert updated["total_pembanding"] == pytest.approx(450000.50)
+    assert updated["selisih"] == pytest.approx(1500000.00 - 450000.50)
+    assert updated["has_pembanding"] is True
+
+    list_resp = client.get(f"/api/realisasi?q={nd_c}", headers=headers)
+    assert list_resp.status_code == 200
+    rows = list_resp.get_json()["data"]
+    assert len(rows) == 1
+    assert rows[0]["id"] == real_id
+    assert [item["no_nd"] for item in rows[0]["nd_items"]] == [nd_a, nd_c]
+
+    exp_resp = client.get(f"/api/realisasi/export.xlsx?q={nd_c}", headers=headers)
+    assert exp_resp.status_code == 200
+    wb = openpyxl.load_workbook(io.BytesIO(exp_resp.data))
+    ws = wb.active
+    headers_row = [cell.value for cell in ws[1]]
+    nd_col_idx = headers_row.index("Nomor ND") + 1
+    pembanding_col_idx = headers_row.index("Pembanding ND") + 1
+    selisih_col_idx = headers_row.index("Selisih Variance") + 1
+    assert ws.cell(row=2, column=nd_col_idx).value == f"{nd_a}, {nd_c}"
+    assert ws.cell(row=2, column=pembanding_col_idx).value == pytest.approx(450000.50)
+    assert ws.cell(row=2, column=selisih_col_idx).value == pytest.approx(
+        1500000.00 - 450000.50
+    )
+
+    clear_resp = client.patch(
+        f"/api/realisasi/{real_id}/nd",
+        json={"nd_items": []},
+        headers=headers,
+    )
+    assert clear_resp.status_code == 200, clear_resp.get_json()
+    cleared = clear_resp.get_json()["data"]
+    assert cleared["nd_items"] == []
+    assert cleared["header_no_nd"] is None
+    assert cleared["no_nd"] is None
+    assert cleared["has_pembanding"] is False
+    assert cleared["total_pembanding"] == pytest.approx(0.0)
+    assert cleared["selisih"] == pytest.approx(0.0)
+
+    legacy_resp = client.patch(
+        f"/api/realisasi/{real_id}/nd",
+        json={"no_nd": f"ND-LEGACY-{suffix}", "total_pembanding": 123456.78},
+        headers=headers,
+    )
+    assert legacy_resp.status_code == 200, legacy_resp.get_json()
+    legacy = legacy_resp.get_json()["data"]
+    assert legacy["header_no_nd"] == f"ND-LEGACY-{suffix}"
+    assert legacy["no_nd"] == f"ND-LEGACY-{suffix}"
+    assert legacy["total_pembanding"] == pytest.approx(123456.78)
+    assert legacy["selisih"] == pytest.approx(1500000.00 - 123456.78)
+    assert legacy["nd_items"] == []

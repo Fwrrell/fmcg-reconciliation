@@ -42,6 +42,13 @@ export interface RealisasiBaris {
   created_at?: string;
 }
 
+export interface RealisasiNdItem {
+  id?: string;
+  no_nd: string;
+  nilai_pembanding: number | null;
+  catatan?: string | null;
+}
+
 export interface Realisasi {
   id: string;
   division_id: string;
@@ -90,6 +97,7 @@ export interface Realisasi {
   header_no_nd?: string | null;
   header_total_pembanding?: number | null;
   nd_list?: string[];
+  nd_items?: RealisasiNdItem[];
   has_pembanding?: boolean;
   total_pembanding: number;
   selisih: number;
