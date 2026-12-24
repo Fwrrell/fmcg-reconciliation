@@ -24,6 +24,7 @@ from app.services.budget_service import (
     visibility_status_for,
 )
 from app.services.promo_service import normalize_promo_code
+from app.utils.money import quantize_money
 
 
 class ClaimService:
@@ -226,7 +227,7 @@ class ClaimService:
                 "nominal": float(al.nominal),
                 "catatan": al.catatan,
             })
-        total_alokasi = sum(a["nominal"] for a in alokasi_data)
+        total_alokasi = quantize_money(sum(a["nominal"] for a in alokasi_data))
         cn_usage_map = get_claim_cn_usage([c.id])
         cn_allocated = cn_usage_map.get(c.id, Decimal("0.00"))
         cn_ceiling = get_claim_cn_ceiling_base(c)
@@ -310,8 +311,8 @@ class ClaimService:
             "aliases": aliases_data,
             "baris": baris_data,
             "alokasi": alokasi_data,
-            "total_alokasi": total_alokasi,
-            "sisa_alokasi": float(c.total_claim) - total_alokasi,
+            "total_alokasi": float(total_alokasi),
+            "sisa_alokasi": float(quantize_money(Decimal(str(c.total_claim)) - total_alokasi)),
         }
 
     @staticmethod
@@ -331,33 +332,33 @@ class ClaimService:
         tgl_claim = datetime.strptime(data["tgl_claim"], "%Y-%m-%d").date() if "tgl_claim" in data else date.today()
 
         # Formula Resmi D7: Total Claim = DPP + PPN - PPh (PPh wajib manual, boleh 0)
-        dpp = Decimal(str(data.get("dpp", 0)))
+        dpp = quantize_money(data.get("dpp", 0))
         raw_ppn = data.get("ppn_amount") if data.get("ppn_amount") is not None else data.get("ppn", 0)
         raw_pph = data.get("pph_amount") if data.get("pph_amount") is not None else data.get("pph")
         if raw_pph is None or (isinstance(raw_pph, str) and raw_pph.strip() == ""):
             pph_amount = Decimal("0.00")
         else:
-            pph_amount = Decimal(str(raw_pph))
+            pph_amount = quantize_money(raw_pph)
             if pph_amount < Decimal("0.00"):
                 raise ValueError("Nominal PPh tidak boleh negatif.")
-        ppn_amount = Decimal(str(raw_ppn))
+        ppn_amount = quantize_money(raw_ppn)
 
         # Jika total_claim diisi langsung (mis. input manual tanpa komponen DPP/PPN)
         if "total_claim" in data and dpp == 0 and ppn_amount == 0:
-            total_claim = Decimal(str(data["total_claim"]))
+            total_claim = quantize_money(data["total_claim"])
             ppn_rate = Decimal(str(data.get("ppn_rate", "11.00")))
             gross_before_pph = total_claim + pph_amount
-            dpp = round(gross_before_pph / (Decimal("1") + ppn_rate / Decimal("100")), 2)
-            ppn_amount = gross_before_pph - dpp
-            total_claim = dpp + ppn_amount - pph_amount
+            dpp = quantize_money(gross_before_pph / (Decimal("1") + ppn_rate / Decimal("100")))
+            ppn_amount = quantize_money(gross_before_pph - dpp)
+            total_claim = quantize_money(dpp + ppn_amount - pph_amount)
         else:
-            total_claim = dpp + ppn_amount - pph_amount
+            total_claim = quantize_money(dpp + ppn_amount - pph_amount)
 
         if total_claim <= Decimal("0.00"):
             raise ValueError("Total claim harus lebih besar dari 0.")
 
-        amount_approved = Decimal(str(data["amount_approved"])) if "amount_approved" in data and data["amount_approved"] is not None else None
-        selisih = (amount_approved - total_claim) if amount_approved is not None else None
+        amount_approved = quantize_money(data["amount_approved"]) if "amount_approved" in data and data["amount_approved"] is not None else None
+        selisih = quantize_money(amount_approved - total_claim) if amount_approved is not None else None
 
         # Program association (multi-promo D5) validated before creating records
         programs_input = list(data.get("programs", []))
@@ -369,10 +370,10 @@ class ClaimService:
 
         if len(programs_input) == 1:
             p_nom_raw = programs_input[0].get("nominal") if programs_input[0].get("nominal") is not None else programs_input[0].get("nominal_diajukan")
-            if p_nom_raw is None or Decimal(str(p_nom_raw)) == 0:
+            if p_nom_raw is None or quantize_money(p_nom_raw) == 0:
                 programs_input[0]["nominal"] = total_claim
             else:
-                programs_input[0]["nominal"] = Decimal(str(p_nom_raw))
+                programs_input[0]["nominal"] = quantize_money(p_nom_raw)
 
         parsed_programs = []
         for idx, p_item in enumerate(programs_input):
@@ -381,7 +382,7 @@ class ClaimService:
             if not promo or promo.division_id != division_id:
                 raise ValueError(f"Promo {p_uuid} tidak ditemukan atau bukan milik divisi ini.")
             p_nom_raw = p_item.get("nominal") if p_item.get("nominal") is not None else p_item.get("nominal_diajukan", total_claim)
-            p_nom = Decimal(str(p_nom_raw))
+            p_nom = quantize_money(p_nom_raw)
             if p_nom <= Decimal("0.00"):
                 raise ValueError("Nominal program claim harus lebih besar dari 0.")
             parsed_programs.append({
@@ -578,8 +579,8 @@ class ClaimService:
 
         appr_val = data.get("amount_approved") if "amount_approved" in data else data.get("amount_approved_principal")
         if appr_val is not None:
-            c.amount_approved = Decimal(str(appr_val))
-            c.selisih = c.amount_approved - c.total_claim
+            c.amount_approved = quantize_money(appr_val)
+            c.selisih = quantize_money(c.amount_approved - c.total_claim)
 
         p_note = data.get("principal_note") if "principal_note" in data else data.get("catatan_principal")
         if p_note is not None:

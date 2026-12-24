@@ -16,22 +16,30 @@ interface ClaimCreateModalProps {
   onSuccess: () => void;
 }
 
+function roundMoney(value: number) {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
 export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModalProps) {
   const activeDivisionId = useAuthStore((s) => s.activeDivisionId) ?? "";
 
   const [noClaim, setNoClaim] = useState("");
   const [tglClaim, setTglClaim] = useState(new Date().toISOString().slice(0, 10));
   const [periodeClaim, setPeriodeClaim] = useState(new Date().toISOString().slice(0, 7));
-  const [dpp, setDpp] = useState<number>(0);
-  const [ppn, setPpn] = useState<number>(0);
+  const [dppInput, setDppInput] = useState<string>("");
+  const [ppnInput, setPpnInput] = useState<string>("");
   const [pphInput, setPphInput] = useState<string>("");
 
+  const parsedDpp = dppInput.trim() !== "" ? Number(dppInput) : NaN;
+  const dpp = Number.isFinite(parsedDpp) && parsedDpp >= 0 ? roundMoney(parsedDpp) : 0;
+  const parsedPpn = ppnInput.trim() !== "" ? Number(ppnInput) : 0;
+  const ppn = Number.isFinite(parsedPpn) && parsedPpn >= 0 ? roundMoney(parsedPpn) : 0;
   const parsedPph = pphInput.trim() !== "" ? Number(pphInput) : NaN;
-  const pph = Number.isFinite(parsedPph) && parsedPph >= 0 ? parsedPph : 0;
+  const pph = Number.isFinite(parsedPph) && parsedPph >= 0 ? roundMoney(parsedPph) : 0;
 
   // Program links (D5 Multi-promo support)
-  const [selectedPrograms, setSelectedPrograms] = useState<{ promo_id: string; nominal: number }[]>([
-    { promo_id: "", nominal: 0 },
+  const [selectedPrograms, setSelectedPrograms] = useState<{ promo_id: string; nominal: string }[]>([
+    { promo_id: "", nominal: "" },
   ]);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -50,32 +58,42 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
   });
 
   // Calculate DPP, PPN, manual PPh and formula D7
-  const handleDppChange = (val: number) => {
-    setDpp(val);
-    setPpn(Math.round(val * 0.11)); // standard PPN 11%
+  const handleDppChange = (val: string) => {
+    setDppInput(val);
+    const numeric = val.trim() !== "" ? Number(val) : NaN;
+    if (Number.isFinite(numeric) && numeric >= 0) {
+      setPpnInput(String(roundMoney(numeric * 0.11)));
+    } else if (val.trim() === "") {
+      setPpnInput("");
+    }
   };
 
   const totalClaim = useMemo(() => {
-    return Math.max(0, dpp + ppn - pph);
+    return Math.max(0, roundMoney(dpp + ppn - pph));
   }, [dpp, ppn, pph]);
 
   const totalAllocated = useMemo(() => {
-    return selectedPrograms.reduce((sum, p) => sum + (p.nominal || 0), 0);
+    return roundMoney(
+      selectedPrograms.reduce((sum, p) => {
+        const nominal = p.nominal.trim() !== "" ? Number(p.nominal) : 0;
+        return sum + (Number.isFinite(nominal) ? nominal : 0);
+      }, 0)
+    );
   }, [selectedPrograms]);
 
-  const sisaClaim = totalClaim - totalAllocated;
+  const sisaClaim = roundMoney(totalClaim - totalAllocated);
 
   if (!isOpen) return null;
 
   const handleAddProgram = () => {
-    setSelectedPrograms([...selectedPrograms, { promo_id: "", nominal: 0 }]);
+    setSelectedPrograms([...selectedPrograms, { promo_id: "", nominal: "" }]);
   };
 
   const handleRemoveProgram = (idx: number) => {
     setSelectedPrograms(selectedPrograms.filter((_, i) => i !== idx));
   };
 
-  const handleProgramChange = (idx: number, field: "promo_id" | "nominal", val: any) => {
+  const handleProgramChange = (idx: number, field: "promo_id" | "nominal", val: string) => {
     const updated = [...selectedPrograms];
     updated[idx] = { ...updated[idx], [field]: val };
     setSelectedPrograms(updated);
@@ -87,8 +105,12 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
       setErrorMsg("Nomor claim wajib diisi.");
       return;
     }
-    if (dpp <= 0) {
-      setErrorMsg("DPP harus lebih besar dari 0.");
+    if (!Number.isFinite(parsedDpp) || parsedDpp <= 0) {
+      setErrorMsg("DPP harus diisi angka lebih besar dari 0.");
+      return;
+    }
+    if (ppnInput.trim() !== "" && (!Number.isFinite(parsedPpn) || parsedPpn < 0)) {
+      setErrorMsg("Nominal PPN tidak valid atau bernilai negatif.");
       return;
     }
     if (pphInput.trim() === "" || Number.isNaN(parsedPph) || parsedPph < 0) {
@@ -99,14 +121,16 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
       setErrorMsg("Minimal harus memilih 1 program promo.");
       return;
     }
+    const parsedPrograms: { promo_id: string; nominal: number; is_primary: boolean }[] = [];
     for (let i = 0; i < selectedPrograms.length; i++) {
       const p = selectedPrograms[i];
       if (!p.promo_id) {
         setErrorMsg(`Pilih program promo pada baris ke-${i + 1}.`);
         return;
       }
-      if (!p.nominal || p.nominal <= 0) {
-        setErrorMsg(`Nominal program pada baris ke-${i + 1} harus lebih dari 0.`);
+      const nominal = p.nominal.trim() !== "" ? Number(p.nominal) : NaN;
+      if (!Number.isFinite(nominal) || nominal <= 0) {
+        setErrorMsg(`Nominal program pada baris ke-${i + 1} harus diisi angka lebih dari 0.`);
         return;
       }
       const matched = promos?.find((item) => item.id === p.promo_id);
@@ -115,13 +139,18 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
         matched.budget_gross != null &&
         matched.budget_gross > 0 &&
         typeof matched.claim_remaining === "number" &&
-        p.nominal > matched.claim_remaining + 0.01
+        nominal > matched.claim_remaining + 0.01
       ) {
         setErrorMsg(
-          `Nominal klaim promo ${matched.kode_promo} (${formatRupiah(p.nominal)}) melebihi sisa kuota claim (${formatRupiah(matched.claim_remaining)}).`
+          `Nominal klaim promo ${matched.kode_promo} (${formatRupiah(nominal)}) melebihi sisa kuota claim (${formatRupiah(matched.claim_remaining)}).`
         );
         return;
       }
+      parsedPrograms.push({
+        promo_id: p.promo_id,
+        nominal: roundMoney(nominal),
+        is_primary: i === 0,
+      });
     }
     if (Math.abs(totalAllocated - totalClaim) > 0.01) {
       setErrorMsg(
@@ -144,11 +173,7 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
         ppn_amount: ppn,
         pph_amount: pph,
         total_claim: totalClaim,
-        programs: selectedPrograms.map((p, idx) => ({
-          promo_id: p.promo_id,
-          nominal: p.nominal,
-          is_primary: idx === 0,
-        })),
+        programs: parsedPrograms,
       };
 
       await createClaim(payload);
@@ -230,21 +255,21 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
           <div className="rounded-xl border border-primary-200 bg-primary-50/50 p-4 dark:border-primary-900/50 dark:bg-primary-950/20">
             <div className="flex items-center gap-2 text-xs font-bold text-primary-800 dark:text-primary-300">
               <Calculator className="size-4" />
-              <span>Komponen Finansial (Formula D7: DPP + PPN - PPh)</span>
+              <span>Komponen Finansial (Formula: DPP + PPN - PPh)</span>
             </div>
 
             <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div>
                 <label className="mb-1 block text-xs text-neutral-600 dark:text-neutral-400">
-                  DPP (Dasar Pengenaan Pajak) *
+                  DPP *
                 </label>
                 <Input
                   type="number"
                   min="0"
-                  step="1000"
+                  step="any"
                   placeholder="0"
-                  value={dpp || ""}
-                  onChange={(e) => handleDppChange(parseFloat(e.target.value) || 0)}
+                  value={dppInput}
+                  onChange={(e) => handleDppChange(e.target.value)}
                   required
                 />
               </div>
@@ -255,9 +280,9 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
                 <Input
                   type="number"
                   min="0"
-                  step="1000"
-                  value={ppn || ""}
-                  onChange={(e) => setPpn(parseFloat(e.target.value) || 0)}
+                  step="any"
+                  value={ppnInput}
+                  onChange={(e) => setPpnInput(e.target.value)}
                 />
               </div>
               <div>
@@ -290,7 +315,7 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                Program Terkait (D5 Multi-Program)
+                Program Terkait (Multi-Program)
               </label>
               <Button
                 type="button"
@@ -329,10 +354,12 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
                     />
                     <Input
                       type="number"
+                      min="0"
+                      step="any"
                       placeholder="Nominal dialokasikan"
-                      value={prog.nominal || ""}
+                      value={prog.nominal}
                       onChange={(e) =>
-                        handleProgramChange(idx, "nominal", parseFloat(e.target.value) || 0)
+                        handleProgramChange(idx, "nominal", e.target.value)
                       }
                       className="w-full text-xs"
                     />

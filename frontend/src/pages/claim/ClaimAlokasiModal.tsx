@@ -33,7 +33,7 @@ export function ClaimAlokasiModal({
   const [searchQuery, setSearchQuery] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [isAllocating, setIsAllocating] = useState<string | null>(null);
-  const [nominalInputs, setNominalInputs] = useState<Record<string, number>>({});
+  const [nominalInputs, setNominalInputs] = useState<Record<string, string>>({});
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
@@ -51,11 +51,11 @@ export function ClaimAlokasiModal({
     try {
       const data = await getAlokasiSuggestions(claimId);
       setSuggestions(data);
-      const initial: Record<string, number> = {};
+      const initial: Record<string, string> = {};
       data.forEach((s) => {
         const key = getSuggestionKey(s);
         if (key) {
-          initial[key] = Math.min(s.remaining_unallocated, sisaClaim);
+          initial[key] = String(Math.min(s.remaining_unallocated, sisaClaim));
         }
       });
       setNominalInputs(initial);
@@ -79,9 +79,13 @@ export function ClaimAlokasiModal({
 
   const handleAllocate = async (suggestion: AlokasiSuggestion) => {
     const key = getSuggestionKey(suggestion);
-    const nominal = nominalInputs[key] || 0;
-    if (nominal <= 0) {
-      setErrorMsg("Nominal alokasi harus lebih dari 0.");
+    const rawNominal = nominalInputs[key] ?? "";
+    const parsedNominal = rawNominal.trim() !== "" ? Number(rawNominal) : NaN;
+    const nominal = Number.isFinite(parsedNominal) && parsedNominal > 0
+      ? Math.round((parsedNominal + Number.EPSILON) * 100) / 100
+      : 0;
+    if (!Number.isFinite(parsedNominal) || nominal <= 0) {
+      setErrorMsg("Nominal alokasi harus diisi angka lebih dari 0.");
       return;
     }
     if (nominal > sisaClaim + 0.01) {
@@ -189,7 +193,9 @@ export function ClaimAlokasiModal({
           ) : (
             filteredSuggestions.map((item) => {
               const key = getSuggestionKey(item);
-              const currentInput = nominalInputs[key] || 0;
+              const currentRaw = nominalInputs[key] ?? "";
+              const parsedCurrent = currentRaw.trim() !== "" ? Number(currentRaw) : NaN;
+              const currentInput = Number.isFinite(parsedCurrent) && parsedCurrent > 0 ? parsedCurrent : 0;
               const isMatchHigh = item.confidence_score >= 0.7;
               const isDirectEntri = item.target_type === "PROMO_ENTRI" || !item.realisasi_baris_id;
 
@@ -257,12 +263,13 @@ export function ClaimAlokasiModal({
                         <Input
                           type="number"
                           min="0"
+                          step="any"
                           max={Math.min(item.remaining_unallocated, sisaClaim)}
-                          value={currentInput || ""}
+                          value={currentRaw}
                           onChange={(e) =>
                             setNominalInputs({
                               ...nominalInputs,
-                              [key]: parseFloat(e.target.value) || 0,
+                              [key]: e.target.value,
                             })
                           }
                           className="h-8 w-36 text-xs font-mono"

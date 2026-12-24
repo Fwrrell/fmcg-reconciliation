@@ -187,6 +187,7 @@ class AllocationService:
         if bool(realisasi_baris_id) == bool(promo_entri_id):
             raise ValueError("Pilih tepat satu target: realisasi_baris_id atau promo_entri_id.")
 
+        nominal = quantize_money(nominal)
         if nominal <= Decimal("0.00"):
             raise ValueError("Nominal alokasi harus lebih besar dari 0.")
 

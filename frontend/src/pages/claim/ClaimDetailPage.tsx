@@ -56,7 +56,7 @@ export default function ClaimDetailPage() {
 
   // Principal modal form state
   const [pStatus, setPStatus] = useState<PrincipalStatus>("DISETUJUI");
-  const [pApprovedAmount, setPApprovedAmount] = useState<number>(0);
+  const [pApprovedAmount, setPApprovedAmount] = useState<string>("");
   const [pTglSetuju, setPTglSetuju] = useState(new Date().toISOString().slice(0, 10));
   const [pCatatan, setPCatatan] = useState("");
 
@@ -119,12 +119,17 @@ export default function ClaimDetailPage() {
   const handleSavePrincipalStatus = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!id) return;
+    const parsedApproved = pApprovedAmount.trim() !== "" ? Number(pApprovedAmount) : NaN;
+    if (!Number.isFinite(parsedApproved) || parsedApproved < 0) {
+      setActionError("Nominal disetujui principal tidak valid atau bernilai negatif.");
+      return;
+    }
     setActionError(null);
     setIsSubmitting(true);
     try {
       await updatePrincipalStatus(id, {
         status_principal: pStatus,
-        amount_approved_principal: pApprovedAmount,
+        amount_approved_principal: Math.round((parsedApproved + Number.EPSILON) * 100) / 100,
         tgl_persetujuan_principal: pTglSetuju,
         catatan_principal: pCatatan.trim() || undefined,
       });
@@ -407,7 +412,7 @@ export default function ClaimDetailPage() {
             variant="outline"
             onClick={() => {
               setPStatus((claim.status_principal || (claim as any).principal_status || "DISETUJUI") as PrincipalStatus);
-              setPApprovedAmount(claim.amount_approved_principal || claim.total_claim);
+              setPApprovedAmount(String(claim.amount_approved_principal ?? claim.total_claim ?? ""));
               setIsPrincipalModalOpen(true);
             }}
             className="flex items-center gap-2"
@@ -712,9 +717,9 @@ export default function ClaimDetailPage() {
                 <Input
                   type="number"
                   min="0"
-                  step="1000"
-                  value={pApprovedAmount || ""}
-                  onChange={(e) => setPApprovedAmount(parseFloat(e.target.value) || 0)}
+                  step="any"
+                  value={pApprovedAmount}
+                  onChange={(e) => setPApprovedAmount(e.target.value)}
                   placeholder="0"
                 />
               </div>

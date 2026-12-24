@@ -1,0 +1,288 @@
+import uuid
+from datetime import datetime, timezone
+from decimal import Decimal
+
+import pytest
+
+from app import create_app, db
+from app.models.audit import PromoAudit
+from app.models.claim import Claim, ClaimAlokasi, ClaimProgram
+from app.models.promo import Promo
+from app.models.realisasi import Realisasi, RealisasiBaris, RealisasiProgram
+from app.models.user import AppUser, AuthEvent, AuthSession, Division, UserDivision
+from app.services.password_service import hash_password
+from app.services.promo_service import normalize_promo_code
+
+
+@pytest.fixture
+def decimal_claim_env():
+    app = create_app()
+    with app.app_context():
+        suffix = uuid.uuid4().hex[:8]
+        div = Division(
+            code=f"DCL{suffix[:5]}",
+            label=f"Decimal Claim {suffix}",
+            principal="DEMO",
+            sort_order=97,
+            is_active=True,
+        )
+        db.session.add(div)
+        db.session.flush()
+
+        staff = AppUser(
+            username=f"dcl_staff_{suffix}",
+            email=f"dcl_staff_{suffix}@demo.local",
+            full_name="Decimal Claim Staff",
+            status="ACTIVE",
+            is_admin=False,
+            password_hash=hash_password("DemoPass#2026!"),
+            must_change_password=False,
+            last_division_id=div.id,
+        )
+        db.session.add(staff)
+        db.session.flush()
+        db.session.add(
+            UserDivision(user_id=staff.id, division_id=div.id, role="STAFF")
+        )
+
+        kode = f"CLAIMDEC-{suffix}"
+        promo = Promo(
+            division_id=div.id,
+            jenis_promo="OFF_INVOICE",
+            kode_promo=kode,
+            kode_promo_norm=normalize_promo_code(kode),
+            nama_promo=f"Promo Decimal Claim {suffix}",
+            periode_type="MONTHLY",
+            periode_month="2026-09",
+            budget_gross=Decimal("50000000.00"),
+            is_ppn_included=True,
+            ppn_rate=Decimal("11.00"),
+            is_claimable=True,
+            status="APPROVED",
+            created_by=staff.id,
+        )
+        db.session.add(promo)
+        db.session.commit()
+
+        client = app.test_client()
+        login_resp = client.post(
+            "/api/auth/login",
+            json={"username": staff.username, "password": "DemoPass#2026!"},
+        )
+        assert login_resp.status_code == 200, login_resp.get_json()
+        headers = {
+            "Authorization": f"Bearer {login_resp.get_json()['access_token']}",
+            "X-Division-Id": str(div.id),
+        }
+
+        now = datetime.now(timezone.utc)
+        realisasi = Realisasi(
+            division_id=div.id,
+            promo_id=promo.id,
+            periode_month="2026-09",
+            kategori="KWITANSI",
+            sumber="MANUAL",
+            total_bruto=Decimal("1573272.45"),
+            porsi_principal=Decimal("1573272.45"),
+            porsi_distributor=Decimal("0.00"),
+            has_baris=True,
+            status="APPROVED",
+            created_by=staff.id,
+            approved_by=staff.id,
+            approved_at=now,
+        )
+        db.session.add(realisasi)
+        db.session.flush()
+        db.session.add(
+            RealisasiProgram(
+                realisasi_id=realisasi.id,
+                division_id=div.id,
+                promo_id=promo.id,
+                nominal=Decimal("1573272.45"),
+                is_primary=True,
+            )
+        )
+        baris_a = RealisasiBaris(
+            realisasi_id=realisasi.id,
+            division_id=div.id,
+            promo_id=promo.id,
+            no_invoice=f"INV-DEC-A-{suffix}",
+            outlet_name="Outlet Decimal A",
+            nilai_bruto=Decimal("786636.00"),
+            nilai_realisasi=Decimal("786636.00"),
+        )
+        baris_b = RealisasiBaris(
+            realisasi_id=realisasi.id,
+            division_id=div.id,
+            promo_id=promo.id,
+            no_invoice=f"INV-DEC-B-{suffix}",
+            outlet_name="Outlet Decimal B",
+            nilai_bruto=Decimal("786636.45"),
+            nilai_realisasi=Decimal("786636.45"),
+        )
+        db.session.add_all([baris_a, baris_b])
+        db.session.commit()
+
+        yield {
+            "app": app,
+            "client": client,
+            "headers": headers,
+            "div": div,
+            "staff": staff,
+            "promo": promo,
+            "baris_a": baris_a,
+            "baris_b": baris_b,
+            "suffix": suffix,
+        }
+
+        db.session.rollback()
+        ClaimAlokasi.query.filter_by(division_id=div.id).delete(
+            synchronize_session=False
+        )
+        ClaimProgram.query.filter_by(division_id=div.id).delete(
+            synchronize_session=False
+        )
+        Claim.query.filter_by(division_id=div.id).delete(synchronize_session=False)
+        real_ids = [
+            row.id for row in Realisasi.query.filter_by(division_id=div.id).all()
+        ]
+        if real_ids:
+            RealisasiBaris.query.filter(
+                RealisasiBaris.realisasi_id.in_(real_ids)
+            ).delete(synchronize_session=False)
+            RealisasiProgram.query.filter(
+                RealisasiProgram.realisasi_id.in_(real_ids)
+            ).delete(synchronize_session=False)
+            Realisasi.query.filter(Realisasi.id.in_(real_ids)).delete(
+                synchronize_session=False
+            )
+        PromoAudit.query.filter_by(division_id=div.id).delete(
+            synchronize_session=False
+        )
+        Promo.query.filter_by(division_id=div.id).delete(synchronize_session=False)
+        AuthEvent.query.filter_by(user_id=staff.id).delete(synchronize_session=False)
+        AuthSession.query.filter_by(user_id=staff.id).delete(
+            synchronize_session=False
+        )
+        UserDivision.query.filter_by(user_id=staff.id).delete(
+            synchronize_session=False
+        )
+        AppUser.query.filter_by(id=staff.id).delete(synchronize_session=False)
+        Division.query.filter_by(id=div.id).delete(synchronize_session=False)
+        db.session.commit()
+
+
+def test_claim_decimal_creation_principal_and_allocation(decimal_claim_env):
+    client = decimal_claim_env["client"]
+    headers = decimal_claim_env["headers"]
+    promo = decimal_claim_env["promo"]
+    suffix = decimal_claim_env["suffix"]
+
+    create_a = client.post(
+        "/api/claim",
+        json={
+            "no_claim": f"CLM-DEC-A-{suffix}",
+            "tgl_claim": "2026-09-15",
+            "dpp": 786636,
+            "ppn": 86529.96,
+            "ppn_amount": 86529.96,
+            "pph": 0,
+            "pph_amount": 0,
+            "total_claim": 873165.96,
+            "programs": [
+                {"promo_id": str(promo.id), "nominal": 873165.96, "is_primary": True}
+            ],
+        },
+        headers=headers,
+    )
+    assert create_a.status_code == 201, create_a.get_json()
+    claim_a = create_a.get_json()["data"]
+    assert claim_a["dpp"] == pytest.approx(786636.0)
+    assert claim_a["ppn_amount"] == pytest.approx(86529.96)
+    assert claim_a["total_claim"] == pytest.approx(873165.96)
+    assert claim_a["programs"][0]["nominal"] == pytest.approx(873165.96)
+
+    create_b = client.post(
+        "/api/claim",
+        json={
+            "no_claim": f"CLM-DEC-B-{suffix}",
+            "tgl_claim": "2026-09-16",
+            "dpp": 786636.45,
+            "ppn": 86530.01,
+            "ppn_amount": 86530.01,
+            "pph": 0,
+            "pph_amount": 0,
+            "total_claim": 873166.46,
+            "programs": [
+                {"promo_id": str(promo.id), "nominal": 873166.46, "is_primary": True}
+            ],
+        },
+        headers=headers,
+    )
+    assert create_b.status_code == 201, create_b.get_json()
+    claim_b = create_b.get_json()["data"]
+    assert claim_b["dpp"] == pytest.approx(786636.45)
+    assert claim_b["total_claim"] == pytest.approx(873166.46)
+
+    principal_a = client.post(
+        f"/api/claim/{claim_a['id']}/principal-status",
+        json={
+            "status_principal": "DISETUJUI",
+            "amount_approved_principal": 873165.45,
+            "tgl_persetujuan_principal": "2026-09-20",
+        },
+        headers=headers,
+    )
+    assert principal_a.status_code == 200, principal_a.get_json()
+    principal_a_data = principal_a.get_json()["data"]
+    assert principal_a_data["amount_approved"] == pytest.approx(873165.45)
+    assert principal_a_data["selisih"] == pytest.approx(-0.51)
+
+    principal_b = client.post(
+        f"/api/claim/{claim_b['id']}/principal-status",
+        json={
+            "status_principal": "DISETUJUI",
+            "amount_approved_principal": 873000.25,
+            "tgl_persetujuan_principal": "2026-09-20",
+        },
+        headers=headers,
+    )
+    assert principal_b.status_code == 200, principal_b.get_json()
+    principal_b_data = principal_b.get_json()["data"]
+    assert principal_b_data["amount_approved"] == pytest.approx(873000.25)
+    assert principal_b_data["selisih"] == pytest.approx(-166.21)
+
+    allocate_a = client.post(
+        f"/api/claim/{claim_a['id']}/alokasi",
+        json={
+            "realisasi_baris_id": str(decimal_claim_env["baris_a"].id),
+            "nominal": 786636,
+        },
+        headers=headers,
+    )
+    assert allocate_a.status_code == 201, allocate_a.get_json()
+    assert allocate_a.get_json()["data"]["nominal"] == pytest.approx(786636.0)
+
+    detail_a = client.get(f"/api/claim/{claim_a['id']}", headers=headers)
+    assert detail_a.status_code == 200
+    detail_a_data = detail_a.get_json()["data"]
+    assert detail_a_data["total_alokasi"] == pytest.approx(786636.0)
+    assert detail_a_data["sisa_alokasi"] == pytest.approx(86529.96)
+    assert detail_a_data["alokasi"][0]["nominal"] == pytest.approx(786636.0)
+
+    allocate_b = client.post(
+        f"/api/claim/{claim_b['id']}/alokasi",
+        json={
+            "realisasi_baris_id": str(decimal_claim_env["baris_b"].id),
+            "nominal": 786636.45,
+        },
+        headers=headers,
+    )
+    assert allocate_b.status_code == 201, allocate_b.get_json()
+    assert allocate_b.get_json()["data"]["nominal"] == pytest.approx(786636.45)
+
+    detail_b = client.get(f"/api/claim/{claim_b['id']}", headers=headers)
+    assert detail_b.status_code == 200
+    detail_b_data = detail_b.get_json()["data"]
+    assert detail_b_data["total_alokasi"] == pytest.approx(786636.45)
+    assert detail_b_data["sisa_alokasi"] == pytest.approx(86530.01)
