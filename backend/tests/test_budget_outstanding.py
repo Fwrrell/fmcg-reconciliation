@@ -973,12 +973,85 @@ def test_generate_kwitansi_elimination_and_accumulation(budget_env):
     assert res["created_count"] == 1
     real = db.session.get(Realisasi, uuid.UUID(res["created_ids"][0]))
     assert float(real.total_bruto) == 500000.0
-    assert float(real.pph_amount) == 10000.0
+    assert real.pph_amount is None
+    assert real.ppn_amount is None
+    assert real.dpp is None
 
     db.session.refresh(e1)
     db.session.refresh(e2)
     assert e1.is_hidden is True
     assert e2.is_hidden is False
+
+
+def test_realisasi_no_taxes_and_single_program_lock(budget_env):
+    app = budget_env["app"]
+    div = budget_env["div"]
+    maker = budget_env["maker"]
+
+    p1 = Promo(
+        division_id=div.id,
+        kode_promo=f"RP1-{budget_env['suffix']}",
+        kode_promo_norm=normalize_promo_code(f"RP1-{budget_env['suffix']}"),
+        nama_promo="Realisasi Promo 1",
+        jenis_promo="OFF_INVOICE",
+        periode_type="MONTH",
+        periode_month="2026-09",
+        budget_gross=Decimal("2000000.00"),
+        budget_dpp=Decimal("2000000.00"),
+        status="APPROVED",
+        created_by=maker.id,
+    )
+    p2 = Promo(
+        division_id=div.id,
+        kode_promo=f"RP2-{budget_env['suffix']}",
+        kode_promo_norm=normalize_promo_code(f"RP2-{budget_env['suffix']}"),
+        nama_promo="Realisasi Promo 2",
+        jenis_promo="OFF_INVOICE",
+        periode_type="MONTH",
+        periode_month="2026-09",
+        budget_gross=Decimal("2000000.00"),
+        budget_dpp=Decimal("2000000.00"),
+        status="APPROVED",
+        created_by=maker.id,
+    )
+    db.session.add_all([p1, p2])
+    db.session.commit()
+
+    client = app.test_client()
+    tok = create_access_token(maker, div.id)
+    headers = {"Authorization": f"Bearer {tok}", "X-Division-Id": str(div.id)}
+
+    multi_resp = client.post(
+        "/api/realisasi",
+        headers=headers,
+        json={
+            "periode_month": "2026-09",
+            "programs": [
+                {"promo_id": str(p1.id), "nominal": 100000},
+                {"promo_id": str(p2.id), "nominal": 100000},
+            ],
+        },
+    )
+    assert multi_resp.status_code == 400
+    assert "1 program promo" in multi_resp.get_json()["error"]["message"]
+
+    single_resp = client.post(
+        "/api/realisasi",
+        headers=headers,
+        json={
+            "periode_month": "2026-09",
+            "programs": [{"promo_id": str(p1.id), "nominal": 250000}],
+            "is_ppn_included": True,
+            "ppn_rate": 11,
+            "pph_amount": 5000,
+        },
+    )
+    assert single_resp.status_code == 201, single_resp.get_json()
+    created_data = single_resp.get_json()["data"]
+    assert created_data["dpp"] is None
+    assert created_data["ppn_amount"] is None
+    assert created_data["pph_amount"] is None
+    assert created_data["total_net"] is None
 
 
 def test_manual_pph_required_accepts_zero_and_rejects_empty(budget_env):

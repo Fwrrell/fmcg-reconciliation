@@ -140,35 +140,6 @@ def _summarize_pembanding(
     }
 
 
-def _parse_manual_pph_amount(data: Dict[str, Any], default: Optional[Decimal] = None) -> Optional[Decimal]:
-    """Parse manual pph_amount (>= 0). When explicitly present as None/'', raise ValueError."""
-    if "pph_amount" not in data:
-        return default
-    raw = data.get("pph_amount")
-    if raw is None or (isinstance(raw, str) and raw.strip() == ""):
-        raise ValueError("Nominal PPh wajib diisi (isi 0 jika tidak ada PPh).")
-    dec = _parse_optional_money(raw, "pph_amount", allow_negative=False)
-    return dec if dec is not None else Decimal("0.00")
-
-
-def _compute_taxes(
-    total_bruto: Decimal,
-    is_ppn_included: bool,
-    ppn_rate: Decimal,
-    pph_amount: Decimal = Decimal("0.00"),
-) -> Tuple[Decimal, Decimal, Decimal, Decimal]:
-    """Return (dpp, ppn_amount, pph_amount, total_net) using manual pph_amount."""
-    if is_ppn_included:
-        dpp = round(total_bruto / (Decimal("1") + ppn_rate / Decimal("100")), 2)
-        ppn_amount = total_bruto - dpp
-    else:
-        dpp = total_bruto
-        ppn_amount = round(dpp * ppn_rate / Decimal("100"), 2)
-    pph_val = quantize_money(pph_amount)
-    total_net = dpp + ppn_amount - pph_val
-    return dpp, ppn_amount, pph_val, total_net
-
-
 def _serialize_program(rp: RealisasiProgram) -> Dict[str, Any]:
     p = rp.promo
     return {
@@ -523,7 +494,6 @@ class RealisasiService:
                     "realized_amount": float(info["realized"]),
                     "direct_claimed_amount": float(info["direct_claimed"]),
                     "remaining_nominal": float(rem),
-                    "pph_amount": float(e.pph_amount or 0.0),
                 })
 
             programs_summary = []
@@ -623,59 +593,48 @@ class RealisasiService:
         ]
         validate_budget(programs_for_budget, exclude_entri_allocations=exclude_allocs_exec)
 
-        # Sum proportional manual PPh amounts from selected entries (no percentage fallback)
-        combined_pph = Decimal("0.00")
-        for e, taken in selected_pairs:
-            if e.pph_amount is not None and Decimal(str(e.nominal)) > Decimal("0"):
-                ratio = taken / Decimal(str(e.nominal))
-                combined_pph += Decimal(str(e.pph_amount)) * ratio
-        combined_pph = quantize_money(combined_pph)
-
-        ppn_rate = Decimal("11.00")
-        dpp, ppn_amount, pph_amount, total_net = _compute_taxes(
-            quantize_money(combined_total), True, ppn_rate, combined_pph
-        )
-
-        primary_promo_id = next(iter(grouped_exec))
-
-        realisasi = Realisasi(
-            division_id=division_id,
-            promo_id=primary_promo_id,
-            periode_month=periode_month,
-            tgl_input=date.today(),
-            kategori="KWITANSI",
-            sumber="KWITANSI",
-            total_bruto=quantize_money(combined_total),
-            porsi_principal=quantize_money(combined_total),
-            porsi_distributor=Decimal("0.00"),
-            is_ppn_included=True,
-            ppn_rate=ppn_rate,
-            dpp=dpp,
-            ppn_amount=ppn_amount,
-            pph_rate=None,
-            pph_amount=pph_amount,
-            total_net=total_net,
-            has_baris=True,
-            status="DRAFT",
-            catatan=f"Generated otomatis periode {periode_month}",
-            created_by=user_id,
-        )
-        db.session.add(realisasi)
-        db.session.flush()
-
-        program_count = 0
+        # Enforce 1 Realisasi = 1 Program: create one Realisasi header per program
+        created_ids: List[str] = []
+        created_uuid_ids: List[uuid.UUID] = []
         for p_id, items_for_promo in grouped_exec.items():
             promo = db.session.get(Promo, p_id)
-            group_total = sum((taken for _, taken in items_for_promo), Decimal("0.00"))
+            group_total = quantize_money(
+                sum((taken for _, taken in items_for_promo), Decimal("0.00"))
+            )
+
+            realisasi = Realisasi(
+                division_id=division_id,
+                promo_id=p_id,
+                periode_month=periode_month,
+                tgl_input=date.today(),
+                kategori="KWITANSI",
+                sumber="KWITANSI",
+                total_bruto=group_total,
+                porsi_principal=group_total,
+                porsi_distributor=Decimal("0.00"),
+                is_ppn_included=False,
+                ppn_rate=Decimal("0.00"),
+                dpp=None,
+                ppn_amount=None,
+                pph_rate=None,
+                pph_amount=None,
+                total_net=None,
+                has_baris=True,
+                status="DRAFT",
+                catatan=f"Generated otomatis periode {periode_month}",
+                created_by=user_id,
+            )
+            db.session.add(realisasi)
+            db.session.flush()
+
             rp = RealisasiProgram(
                 realisasi_id=realisasi.id,
                 division_id=division_id,
                 promo_id=p_id,
-                nominal=quantize_money(group_total),
-                is_primary=(p_id == primary_promo_id),
+                nominal=group_total,
+                is_primary=True,
             )
             db.session.add(rp)
-            program_count += 1
 
             for e, taken in items_for_promo:
                 baris = RealisasiBaris(
@@ -698,30 +657,32 @@ class RealisasiService:
                 )
                 db.session.add(baris)
 
-        RealisasiService.log_audit(
-            entity_id=realisasi.id,
-            action="GENERATE_FROM_KWITANSI",
-            actor_id=user_id,
-            division_id=division_id,
-            new_val={
-                "total_nominal": float(combined_total),
-                "program_count": program_count,
-                "kwitansi_count": len(selected_pairs),
-            },
-        )
+            RealisasiService.log_audit(
+                entity_id=realisasi.id,
+                action="GENERATE_FROM_KWITANSI",
+                actor_id=user_id,
+                division_id=division_id,
+                new_val={
+                    "total_nominal": float(group_total),
+                    "program_count": 1,
+                    "kwitansi_count": len(items_for_promo),
+                },
+            )
+            created_ids.append(str(realisasi.id))
+            created_uuid_ids.append(realisasi.id)
 
         rolled_entri_ids = [e.id for e, _ in selected_pairs]
         db.session.flush()
         sync_entri_visibility(rolled_entri_ids)
         sync_promo_visibility(grouped_exec.keys())
-        sync_realisasi_visibility([realisasi.id])
+        sync_realisasi_visibility(created_uuid_ids)
 
         db.session.commit()
         return {
             "dry_run": False,
-            "created_count": 1,
-            "created_ids": [str(realisasi.id)],
-            "created_program_count": program_count,
+            "created_count": len(created_ids),
+            "created_ids": created_ids,
+            "created_program_count": len(created_ids),
             "skipped_already_used": skipped_count,
         }
 
@@ -734,7 +695,9 @@ class RealisasiService:
         programs_input = data.get("programs") or []
 
         if programs_input:
-            # Validate every program belongs to this division and has positive nominal
+            if len(programs_input) != 1:
+                raise ValueError("Satu Realisasi hanya boleh terkait dengan 1 program promo.")
+            # Validate program belongs to this division and has positive nominal
             validated_programs = []
             for item in programs_input:
                 promo_id = uuid.UUID(str(item["promo_id"]))
@@ -753,7 +716,12 @@ class RealisasiService:
             if not promo_id_raw:
                 raise ValueError("promo_id atau programs wajib diisi.")
             primary_promo_id = uuid.UUID(str(promo_id_raw))
+            promo = db.session.get(Promo, primary_promo_id)
+            if not promo or promo.division_id != division_id:
+                raise ValueError(f"Promo {primary_promo_id} tidak ditemukan atau bukan milik divisi ini.")
             total_bruto = Decimal(str(data["total_bruto"]))
+            if total_bruto <= 0:
+                raise ValueError("Nominal realisasi harus lebih besar dari 0.")
             validated_programs = [{"promo_id": primary_promo_id, "nominal": total_bruto}]
 
         items_input = data.get("items") or []
@@ -783,6 +751,8 @@ class RealisasiService:
                         raise ValueError(f"Entri promo {eid} tidak ditemukan pada divisi ini.")
                     if entri_obj.status != "APPROVED":
                         raise ValueError("Hanya Entri Promo berstatus APPROVED yang dapat direalisasikan.")
+                    if entri_obj.promo_id != primary_promo_id:
+                        raise ValueError("Kwitansi tertaut harus berasal dari program promo yang sama.")
                     info = entri_breakdown.get(eid, {"total_used": Decimal("0.00")})
                     already_taken_here = exclude_entri_allocs.get(eid, Decimal("0.00"))
                     rem_entri = quantize_money(
@@ -811,15 +781,8 @@ class RealisasiService:
             if "tgl_input" in data else date.today()
         )
 
-        ppn_rate = Decimal(str(data.get("ppn_rate", "11.00")))
-        pph_input = _parse_manual_pph_amount(data, default=Decimal("0.00"))
-        is_ppn_included = data.get("is_ppn_included", True)
         no_nd = _clean_optional_str(data.get("no_nd"))
         total_pembanding = _parse_optional_money(data.get("total_pembanding"), "total_pembanding")
-
-        dpp, ppn_amount, pph_amount, total_net = _compute_taxes(
-            total_bruto, is_ppn_included, ppn_rate, pph_input or Decimal("0.00")
-        )
 
         r = Realisasi(
             division_id=division_id,
@@ -833,13 +796,13 @@ class RealisasiService:
             porsi_distributor=porsi_d,
             no_nd=no_nd,
             total_pembanding=total_pembanding,
-            is_ppn_included=is_ppn_included,
-            ppn_rate=ppn_rate,
-            dpp=dpp,
-            ppn_amount=ppn_amount,
+            is_ppn_included=False,
+            ppn_rate=Decimal("0.00"),
+            dpp=None,
+            ppn_amount=None,
             pph_rate=None,
-            pph_amount=pph_amount,
-            total_net=total_net,
+            pph_amount=None,
+            total_net=None,
             has_baris=bool(parsed_items),
             status="DRAFT",
             catatan=data.get("catatan"),
@@ -930,33 +893,27 @@ class RealisasiService:
 
         editable = (
             "periode_month", "tgl_input", "kategori", "catatan",
-            "porsi_principal", "porsi_distributor", "is_ppn_included",
-            "ppn_rate", "no_nd", "total_pembanding",
+            "porsi_principal", "porsi_distributor", "no_nd", "total_pembanding",
         )
         for field in editable:
             if field in data:
                 val = data[field]
                 if field == "tgl_input" and isinstance(val, str):
                     val = datetime.strptime(val, "%Y-%m-%d").date()
-                elif field in ("porsi_principal", "porsi_distributor", "ppn_rate"):
+                elif field in ("porsi_principal", "porsi_distributor"):
                     val = Decimal(str(val))
-                elif field == "is_ppn_included":
-                    val = bool(val)
                 elif field == "no_nd":
                     val = _clean_optional_str(val)
                 elif field == "total_pembanding":
                     val = _parse_optional_money(val, "total_pembanding")
                 setattr(r, field, val)
 
-        manual_pph = _parse_manual_pph_amount(data, default=None)
-        if manual_pph is not None:
-            r.pph_amount = manual_pph
-            r.pph_rate = None
-
         old_promo_ids = [rp.promo_id for rp in r.programs]
         programs_input = data.get("programs")
         if programs_input is not None:
-            # Validate programs
+            if len(programs_input) != 1:
+                raise ValueError("Satu Realisasi hanya boleh terkait dengan 1 program promo.")
+            # Validate program
             validated = []
             for item in programs_input:
                 promo_id = uuid.UUID(str(item["promo_id"]))
@@ -1008,17 +965,11 @@ class RealisasiService:
             ]
             validate_budget(programs_for_budget, exclude_realisasi_id=r.id)
 
-        # Recompute taxes using manual pph_amount (0 allowed)
-        dpp, ppn_amount, pph_amount, total_net = _compute_taxes(
-            r.total_bruto,
-            bool(r.is_ppn_included),
-            Decimal(str(r.ppn_rate)),
-            Decimal(str(r.pph_amount or 0)),
-        )
-        r.dpp = dpp
-        r.ppn_amount = ppn_amount
-        r.pph_amount = pph_amount
-        r.total_net = total_net
+        r.dpp = None
+        r.ppn_amount = None
+        r.pph_rate = None
+        r.pph_amount = None
+        r.total_net = None
 
         RealisasiService.log_audit(
             entity_id=r.id,
@@ -1235,7 +1186,7 @@ class RealisasiService:
         headers = [
             "Tanggal Input", "Periode", "Program", "Nomor ND", "Total Bruto",
             "Pembanding ND", "Selisih Variance",
-            "DPP", "PPN", "PPh", "Total Net", "Status", "Sumber", "Catatan", "Alasan Void",
+            "Status", "Sumber", "Catatan", "Alasan Void",
         ]
         ws.append(headers)
 
@@ -1266,17 +1217,13 @@ class RealisasiService:
                 float(r.total_bruto),
                 pembanding_info["total_pembanding"] if pembanding_info["has_pembanding"] else "",
                 pembanding_info["selisih"] if pembanding_info["has_pembanding"] else "",
-                float(r.dpp) if r.dpp is not None else "",
-                float(r.ppn_amount) if r.ppn_amount is not None else "",
-                float(r.pph_amount) if r.pph_amount is not None else "",
-                float(r.total_net) if r.total_net is not None else "",
                 r.status,
                 r.sumber,
                 r.catatan or "",
                 r.void_reason or "",
             ])
 
-        money_cols = [5, 6, 7, 8, 9, 10, 11]
+        money_cols = [5, 6, 7]
         for row in ws.iter_rows(min_row=2):
             for idx in money_cols:
                 row[idx - 1].number_format = "#,##0.00"

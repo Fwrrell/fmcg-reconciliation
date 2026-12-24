@@ -471,45 +471,23 @@ export default function RealisasiDetailPage() {
       </div>
 
       {/* Financial Details Cards */}
-      <div className="grid grid-cols-2 gap-3 rounded-xl border border-neutral-200/80 bg-white p-4 shadow-xs sm:grid-cols-3 lg:grid-cols-5 dark:border-neutral-800 dark:bg-neutral-900">
+      <div className="grid grid-cols-1 gap-3 rounded-xl border border-neutral-200/80 bg-white p-4 sm:grid-cols-3 dark:border-neutral-800 dark:bg-neutral-900">
         <div>
-          <div className="text-[11px] font-medium text-neutral-500">Total Bruto</div>
+          <div className="text-[11px] font-medium text-neutral-500">Total Realisasi</div>
           <div className="mt-1 font-mono text-base font-bold text-neutral-900 dark:text-white">
             {formatRupiah(realisasi.total_bruto)}
           </div>
         </div>
         <div>
-          <div className="text-[11px] font-medium text-neutral-500">DPP</div>
+          <div className="text-[11px] font-medium text-neutral-500">Sudah Diklaim</div>
           <div className="mt-1 font-mono text-base font-semibold text-neutral-800 dark:text-neutral-200">
-            {realisasi.dpp !== null && realisasi.dpp !== undefined ? formatRupiah(realisasi.dpp) : "-"}
+            {formatRupiah(realisasi.total_claimed ?? 0)}
           </div>
         </div>
         <div>
-          <div className="text-[11px] font-medium text-neutral-500">
-            PPN ({realisasi.ppn_rate ?? 11}%)
-          </div>
-          <div className="mt-1 font-mono text-base font-semibold text-neutral-800 dark:text-neutral-200">
-            {realisasi.ppn_amount !== null && realisasi.ppn_amount !== undefined
-              ? formatRupiah(realisasi.ppn_amount)
-              : "-"}
-          </div>
-        </div>
-        <div>
-          <div className="text-[11px] font-medium text-neutral-500">
-            PPh (Manual)
-          </div>
-          <div className="mt-1 font-mono text-base font-semibold text-neutral-800 dark:text-neutral-200">
-            {realisasi.pph_amount !== null && realisasi.pph_amount !== undefined
-              ? formatRupiah(realisasi.pph_amount)
-              : "-"}
-          </div>
-        </div>
-        <div>
-          <div className="text-[11px] font-medium text-neutral-500">Total Net</div>
+          <div className="text-[11px] font-medium text-neutral-500">Sisa Dapat Diklaim</div>
           <div className="mt-1 font-mono text-base font-bold text-primary-600 dark:text-primary-400">
-            {realisasi.total_net !== null && realisasi.total_net !== undefined
-              ? formatRupiah(realisasi.total_net)
-              : "-"}
+            {formatRupiah(realisasi.claim_remaining ?? realisasi.total_bruto)}
           </div>
         </div>
       </div>

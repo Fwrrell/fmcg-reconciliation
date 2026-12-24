@@ -163,18 +163,12 @@ export default function RealisasiListPage() {
           const primary = r.programs?.find((p) => p.is_primary) || r.programs?.[0];
           const kode = primary?.kode_promo || r.kode_promo || "Tanpa Kode";
           const nama = primary?.nama_promo || r.nama_promo;
-          const extra = (r.programs?.length || 0) > 1 ? r.programs.length - 1 : 0;
           return (
             <div>
               <div className="flex items-center gap-1.5">
                 <span className="font-mono text-xs font-bold text-neutral-900 dark:text-neutral-100">
                   {kode}
                 </span>
-                {extra > 0 && (
-                  <span className="rounded-md bg-primary-50 px-1.5 py-0.5 text-[10px] font-medium text-primary-700 dark:bg-primary-950/50 dark:text-primary-300">
-                    +{extra} program
-                  </span>
-                )}
               </div>
               {nama && <div className="line-clamp-1 text-xs text-neutral-500">{nama}</div>}
             </div>

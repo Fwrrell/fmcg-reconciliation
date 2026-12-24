@@ -35,7 +35,6 @@ export interface GenerateKwitansiEntry {
   already_realized: number;
   direct_claimed: number;
   remaining_nominal: number;
-  pph_amount: number;
 }
 
 export interface GenerateRealisasiPayload {
@@ -99,9 +98,6 @@ export interface CreateManualRealisasiPayload {
   total_pembanding?: number | null;
   porsi_principal?: number;
   porsi_distributor?: number;
-  is_ppn_included?: boolean;
-  ppn_rate?: number;
-  pph_amount?: number;
   programs?: RealisasiProgramInput[];
   items?: {
     promo_entri_id?: string | null;
@@ -126,9 +122,6 @@ export interface UpdateRealisasiPayload {
   total_pembanding?: number | null;
   porsi_principal?: number;
   porsi_distributor?: number;
-  is_ppn_included?: boolean;
-  ppn_rate?: number;
-  pph_amount?: number;
   programs?: RealisasiProgramInput[];
 }
 
