@@ -12,19 +12,26 @@ import { Button } from "@/components/ui/button";
 import { FormLabel, Input, Textarea } from "@/components/ui/form";
 import { formatRupiah } from "@/lib/promo";
 import {
+  approveImportBatch,
   approvePromoEntry,
   getApiErrorMessage,
+  listImportBatches,
   listPromoEntries,
+  rejectImportBatch,
   rejectPromoEntry,
+  type ImportBatchItem,
   type PromoEntryList,
   type PromoEntryRow,
 } from "@/services/promo";
 import { useAuthStore } from "@/store/useAuthStore";
 
+type ApprovalTab = "ENTRI" | "FCID";
+
 export default function ApprovalPage() {
   const divisionId = useAuthStore((state) => state.activeDivisionId) ?? "";
   const user = useAuthStore((state) => state.user);
 
+  const [tab, setTab] = useState<ApprovalTab>("ENTRI");
   const [list, setList] = useState<PromoEntryList | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -35,6 +42,14 @@ export default function ApprovalPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [rejecting, setRejecting] = useState<PromoEntryRow | null>(null);
   const [reason, setReason] = useState("");
+  const [batches, setBatches] = useState<ImportBatchItem[]>([]);
+  const [batchLoading, setBatchLoading] = useState(false);
+  const [batchError, setBatchError] = useState<string | null>(null);
+  const [batchBusyId, setBatchBusyId] = useState<string | null>(null);
+  const [rejectingBatch, setRejectingBatch] =
+    useState<ImportBatchItem | null>(null);
+  const [batchReason, setBatchReason] = useState("");
+  const [batchReasonError, setBatchReasonError] = useState<string | null>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setKeyword(search.trim()), 350);
@@ -54,9 +69,31 @@ export default function ApprovalPage() {
     }
   }, [divisionId, keyword]);
 
+  const loadBatches = useCallback(async () => {
+    if (!divisionId) return;
+    setBatchLoading(true);
+    setBatchError(null);
+    try {
+      setBatches(
+        await listImportBatches(divisionId, {
+          status: "PENDING_APPROVAL",
+          q: keyword || undefined,
+        }),
+      );
+    } catch (err) {
+      setBatchError(getApiErrorMessage(err, "Gagal memuat antrean batch."));
+    } finally {
+      setBatchLoading(false);
+    }
+  }, [divisionId, keyword]);
+
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (tab === "ENTRI") {
+      void load();
+    } else {
+      void loadBatches();
+    }
+  }, [tab, load, loadBatches]);
 
   const handleApprove = async (row: PromoEntryRow) => {
     setBusyId(row.id);
@@ -88,6 +125,45 @@ export default function ApprovalPage() {
       setActionError(getApiErrorMessage(err, "Gagal menolak entri."));
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const handleApproveBatch = useCallback(
+    async (batch: ImportBatchItem) => {
+      setBatchBusyId(batch.id);
+      setActionError(null);
+      try {
+        await approveImportBatch(batch.id);
+        await loadBatches();
+      } catch (err) {
+        setActionError(
+          getApiErrorMessage(err, "Gagal menyetujui dan memposting batch."),
+        );
+      } finally {
+        setBatchBusyId(null);
+      }
+    },
+    [loadBatches],
+  );
+
+  const handleRejectBatch = async () => {
+    if (!rejectingBatch) return;
+    if (batchReason.trim().length < 10) {
+      setBatchReasonError("Alasan penolakan minimal 10 karakter.");
+      return;
+    }
+    setBatchBusyId(rejectingBatch.id);
+    setActionError(null);
+    try {
+      await rejectImportBatch(rejectingBatch.id, batchReason.trim());
+      setRejectingBatch(null);
+      setBatchReason("");
+      setBatchReasonError(null);
+      await loadBatches();
+    } catch (err) {
+      setActionError(getApiErrorMessage(err, "Gagal menolak batch."));
+    } finally {
+      setBatchBusyId(null);
     }
   };
 
@@ -203,25 +279,158 @@ export default function ApprovalPage() {
     [busyId, user?.username, user?.full_name, handleApprove]
   );
 
+  const batchColumns = useMemo<DataTableColumn<ImportBatchItem>[]>(
+    () => [
+      {
+        key: "filename",
+        header: "Nama File",
+        accessor: (r) => r.filename,
+        primary: true,
+        cell: (r) => (
+          <Link
+            to={`/import/${r.id}`}
+            className="font-medium text-neutral-900 underline-offset-4 hover:underline dark:text-neutral-100"
+          >
+            <span className="block max-w-[300px] truncate" title={r.filename}>
+              {r.filename}
+            </span>
+          </Link>
+        ),
+        width: "2fr",
+      },
+      {
+        key: "rows",
+        header: "Baris",
+        accessor: (r) => r.total_rows,
+        cell: (r) => (
+          <div className="space-y-0.5">
+            <div className="tabular font-medium text-neutral-900 dark:text-neutral-100">
+              {r.total_rows} baris
+            </div>
+            <div className="text-[11px] text-neutral-500">
+              {r.valid_rows ?? 0} valid · {r.warning_rows ?? 0} warning
+            </div>
+          </div>
+        ),
+        width: "150px",
+      },
+      {
+        key: "submitted_by_name",
+        header: "Diajukan Oleh",
+        accessor: (r) => r.submitted_by_name ?? r.created_by_name ?? "-",
+        cell: (r) => (
+          <span className="block max-w-[180px] truncate">
+            {r.submitted_by_name ?? r.created_by_name ?? "–"}
+          </span>
+        ),
+        width: "180px",
+      },
+      {
+        key: "submitted_at",
+        header: "Waktu Pengajuan",
+        accessor: (r) => r.submitted_at ?? "",
+        cell: (r) => (
+          <span className="tabular text-xs text-neutral-600 dark:text-neutral-300">
+            {r.submitted_at
+              ? new Date(r.submitted_at).toLocaleString("id-ID")
+              : "–"}
+          </span>
+        ),
+        width: "170px",
+      },
+      {
+        key: "status",
+        header: "Status",
+        accessor: (r) => r.status,
+        cell: (r) => <StatusBadge status={r.status} />,
+        width: "130px",
+      },
+      {
+        key: "actions",
+        header: "Aksi",
+        align: "right",
+        sortable: false,
+        cell: (r) => {
+          const isOwnSubmission =
+            Boolean(user?.id) &&
+            (r.submitted_by === user?.id || r.created_by === user?.id);
+          if (isOwnSubmission && !user?.is_admin) {
+            return (
+              <span className="text-xs text-neutral-400">Pengajuan sendiri</span>
+            );
+          }
+          return (
+            <div className="flex items-center justify-end gap-1.5">
+              <Link
+                to={`/import/${r.id}`}
+                className="inline-flex h-8 items-center rounded-lg border border-neutral-200 px-3 text-xs font-medium text-neutral-700 hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-800"
+              >
+                Tinjau
+              </Link>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={batchBusyId === r.id}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void handleApproveBatch(r);
+                }}
+                leftIcon={<Check className="size-3.5 text-emerald-600" />}
+              >
+                Setujui
+              </Button>
+              <Button
+                variant="destructive"
+                size="sm"
+                disabled={batchBusyId === r.id}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setRejectingBatch(r);
+                  setBatchReason("");
+                  setBatchReasonError(null);
+                  setActionError(null);
+                }}
+                leftIcon={<X className="size-3.5" />}
+              >
+                Tolak
+              </Button>
+            </div>
+          );
+        },
+        width: "290px",
+      },
+    ],
+    [batchBusyId, user?.id, user?.is_admin, handleApproveBatch]
+  );
+
   return (
     <div>
       <PageHeader
         title="Antrean Approval"
-        description="Daftar entri promo yang menunggu approval di divisi ini. Pembuat entri tidak dapat approve miliknya sendiri."
+        description={
+          tab === "ENTRI"
+            ? "Daftar entri promo yang menunggu approval di divisi ini. Pembuat entri tidak dapat approve miliknya sendiri."
+            : "Daftar batch Monitoring FCID yang menunggu approval di divisi ini. Persetujuan akan langsung memposting batch ke Master Promo."
+        }
         actions={
           <div className="flex items-center gap-2">
             <div className="w-64">
               <Input
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                placeholder="Cari kode / nama…"
+                placeholder={
+                  tab === "ENTRI" ? "Cari kode / nama…" : "Cari nama file…"
+                }
                 leftIcon={<Search className="size-4 text-neutral-400" />}
               />
             </div>
             <Button
               variant="outline"
               size="sm"
-              onClick={() => void load()}
+              onClick={() =>
+                void (tab === "ENTRI" ? load() : loadBatches())
+              }
+              disabled={tab === "ENTRI" ? loading : batchLoading}
               leftIcon={<RefreshCw className="size-4" />}
             >
               Muat Ulang
@@ -229,6 +438,37 @@ export default function ApprovalPage() {
           </div>
         }
       />
+
+      <div className="mb-4 flex w-fit items-center gap-1.5 rounded-lg border border-neutral-200 bg-neutral-100 p-1 dark:border-neutral-800 dark:bg-neutral-900">
+        <button
+          type="button"
+          onClick={() => {
+            setTab("ENTRI");
+            setActionError(null);
+          }}
+          className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+            tab === "ENTRI"
+              ? "bg-white text-neutral-900 dark:bg-neutral-800 dark:text-neutral-100"
+              : "text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100"
+          }`}
+        >
+          Entri Promo
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setTab("FCID");
+            setActionError(null);
+          }}
+          className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+            tab === "FCID"
+              ? "bg-white text-neutral-900 dark:bg-neutral-800 dark:text-neutral-100"
+              : "text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-100"
+          }`}
+        >
+          Batch Monitoring FCID
+        </button>
+      </div>
 
       {actionError && (
         <div
@@ -239,31 +479,63 @@ export default function ApprovalPage() {
         </div>
       )}
 
-      {error ? (
-        <ErrorState message={error} onRetry={() => void load()} />
-      ) : loading ? (
+      {tab === "ENTRI" ? (
+        error ? (
+          <ErrorState message={error} onRetry={() => void load()} />
+        ) : loading ? (
+          <div className="rounded-2xl border border-neutral-200/70 bg-white p-6 dark:border-neutral-800/70 dark:bg-neutral-900">
+            <Skeleton className="h-10 w-full mb-4" />
+            <Skeleton className="h-12 w-full mb-2" />
+            <Skeleton className="h-12 w-full mb-2" />
+            <Skeleton className="h-12 w-full" />
+          </div>
+        ) : rows.length === 0 ? (
+          <div className="rounded-2xl border border-neutral-200/70 bg-white p-12 text-center dark:border-neutral-800/70 dark:bg-neutral-900">
+            <EmptyState
+              title="Tidak ada entri menunggu"
+              description={
+                keyword
+                  ? `Tidak ada entri menunggu yang cocok dengan "${keyword}". Hapus kata kunci untuk melihat seluruh antrean.`
+                  : "Semua pengajuan entri promo di divisi ini sudah ditindaklanjuti."
+              }
+            />
+          </div>
+        ) : (
+          <div className="rounded-2xl border border-neutral-200/70 bg-white overflow-hidden dark:border-neutral-800/70 dark:bg-neutral-900">
+            <DataTable
+              rows={rows}
+              columns={columns}
+              selectable={false}
+              searchable={false}
+              pageSize={Infinity}
+            />
+          </div>
+        )
+      ) : batchError ? (
+        <ErrorState message={batchError} onRetry={() => void loadBatches()} />
+      ) : batchLoading ? (
         <div className="rounded-2xl border border-neutral-200/70 bg-white p-6 dark:border-neutral-800/70 dark:bg-neutral-900">
           <Skeleton className="h-10 w-full mb-4" />
           <Skeleton className="h-12 w-full mb-2" />
           <Skeleton className="h-12 w-full mb-2" />
           <Skeleton className="h-12 w-full" />
         </div>
-      ) : rows.length === 0 ? (
+      ) : batches.length === 0 ? (
         <div className="rounded-2xl border border-neutral-200/70 bg-white p-12 text-center dark:border-neutral-800/70 dark:bg-neutral-900">
           <EmptyState
-            title="Tidak ada entri menunggu"
+            title="Tidak ada batch menunggu"
             description={
               keyword
-                ? `Tidak ada entri menunggu yang cocok dengan "${keyword}". Hapus kata kunci untuk melihat seluruh antrean.`
-                : "Semua pengajuan entri promo di divisi ini sudah ditindaklanjuti."
+                ? `Tidak ada batch Monitoring FCID yang cocok dengan "${keyword}". Hapus kata kunci untuk melihat seluruh antrean.`
+                : "Semua pengajuan batch Monitoring FCID di divisi ini sudah ditindaklanjuti."
             }
           />
         </div>
       ) : (
         <div className="rounded-2xl border border-neutral-200/70 bg-white overflow-hidden dark:border-neutral-800/70 dark:bg-neutral-900">
           <DataTable
-            rows={rows}
-            columns={columns}
+            rows={batches}
+            columns={batchColumns}
             selectable={false}
             searchable={false}
             pageSize={Infinity}
@@ -313,6 +585,57 @@ export default function ApprovalPage() {
           />
           {reasonError && (
             <p className="text-xs text-rose-600 font-medium">{reasonError}</p>
+          )}
+        </div>
+      </SettleModal>
+
+      <SettleModal
+        open={Boolean(rejectingBatch)}
+        onClose={() => !batchBusyId && setRejectingBatch(null)}
+        title={
+          rejectingBatch
+            ? `Tolak batch ${rejectingBatch.filename}`
+            : "Tolak batch"
+        }
+        description="Alasan penolakan minimal 10 karakter dan akan tersimpan pada batch Monitoring FCID."
+        footer={
+          <div className="flex justify-end gap-2 w-full">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setRejectingBatch(null)}
+              disabled={batchBusyId === rejectingBatch?.id}
+            >
+              Batal
+            </Button>
+            <Button
+              size="sm"
+              variant="destructive"
+              isLoading={batchBusyId === rejectingBatch?.id}
+              loadingText="Menyimpan…"
+              onClick={() => void handleRejectBatch()}
+            >
+              Kirim Penolakan
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-2">
+          <FormLabel required>Alasan Penolakan</FormLabel>
+          <Textarea
+            value={batchReason}
+            onChange={(e) => {
+              setBatchReason(e.target.value);
+              if (batchReasonError) setBatchReasonError(null);
+            }}
+            rows={4}
+            placeholder="Contoh: Budget program belum sesuai dengan kesepakatan principal."
+            error={Boolean(batchReasonError)}
+          />
+          {batchReasonError && (
+            <p className="text-xs text-rose-600 font-medium">
+              {batchReasonError}
+            </p>
           )}
         </div>
       </SettleModal>

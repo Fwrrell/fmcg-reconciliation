@@ -46,6 +46,21 @@ class ImportBatch(db.Model):
     posted_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+
+    submitted_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("app_user.id"), nullable=True
+    )
+    submitted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    approved_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("app_user.id"), nullable=True
+    )
+    approved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    reject_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
     )
@@ -61,8 +76,8 @@ class ImportBatch(db.Model):
 
     __table_args__ = (
         CheckConstraint(
-            "status IN ('STAGED', 'VALIDATED', 'POSTED', 'CANCELLED', 'FAILED')",
-            name="import_batch_status_check",
+          "status IN ('STAGED', 'VALIDATED', 'PENDING_APPROVAL', 'POSTED', 'REJECTED', 'CANCELLED', 'FAILED')",
+          name="import_batch_status_check",
         ),
     )
 
@@ -85,7 +100,6 @@ class ImportRow(db.Model):
     resolved_promo_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("promo.id"), nullable=True
     )
-
     validation_status: Mapped[str] = mapped_column(
         String(20), default="VALID", nullable=False
     )  # 'VALID', 'WARNING', 'ERROR', 'IGNORED'

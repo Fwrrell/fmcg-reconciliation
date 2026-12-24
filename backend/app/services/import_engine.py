@@ -9,6 +9,7 @@ from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
 from app import db
+from app.core.errors import ApiError
 from app.models.audit import PromoAudit
 from app.models.cn import CnNoAlias, CreditNote
 from app.models.cn_usage import CnUsage
@@ -46,6 +47,8 @@ NORMALIZE_FILE_TYPE: Dict[str, str] = {
     "KWITANSI_FFI": "KWITANSI_BP",
     "PROMO_KWITANSI": "KWITANSI_BP",
 }
+
+FCID_FILE_TYPES = {"PROMO_FCID", "PROMO_BP", "FCID_MONITORING"}
 
 
 def normalize_file_type(raw_type: Optional[str]) -> str:
@@ -487,6 +490,8 @@ def post_staging_batch(
     user_id: uuid.UUID,
     allow_over_usage: bool = False,
     override_reason: Optional[str] = None,
+    _from_approval: bool = False,
+    _commit: bool = True,
 ) -> Dict[str, Any]:
     """Mengeksekusi posting baris staging ke tabel promo dan promo_entri secara atomik."""
     batch = db.session.get(ImportBatch, batch_id)
@@ -501,16 +506,26 @@ def post_staging_batch(
         summary = batch.summary or {}
         created_promos = summary.get("created_promos", 0)
         updated_promos = summary.get("updated_promos", 0)
+        skipped_promos = summary.get("skipped_promos", 0)
         created_entries = summary.get("created_entries", 0)
         created_usages = summary.get("created_usages", 0)
-        if created_promos == 0 and updated_promos == 0 and created_entries == 0 and created_usages == 0:
+        if (
+            created_promos == 0
+            and updated_promos == 0
+            and skipped_promos == 0
+            and created_entries == 0
+            and created_usages == 0
+        ):
             is_empty_posted = True
             logger.info(
                 "Batch %s berstatus POSTED namun belum menghasilkan master promo / entri (0 promo, 0 entri). Mengizinkan re-posting.",
                 batch.id,
             )
 
-    if batch.status not in ["STAGED", "VALIDATED"] and not is_empty_posted:
+    allowed_statuses = (
+        ["PENDING_APPROVAL"] if _from_approval else ["STAGED", "VALIDATED"]
+    )
+    if batch.status not in allowed_statuses and not is_empty_posted:
         raise ValueError(f"Batch berstatus {batch.status} tidak dapat diposting.")
 
     rows: List[ImportRow] = (
@@ -556,6 +571,16 @@ def post_staging_batch(
     # Perbarui file_type pada batch ke bentuk kanonikal
     if batch.file_type != target_file_type:
         batch.file_type = target_file_type
+
+    if target_file_type in ["PROMO_FCID", "PROMO_BP", "FCID_MONITORING"]:
+        if not _from_approval and (
+            not is_empty_posted
+            or getattr(batch, "approved_at", None) is not None
+            or (batch.summary or {}).get("skipped_promos", 0) > 0
+        ):
+            raise ValueError(
+                "Batch Monitoring FCID wajib diajukan ke Antrean Approval Admin terlebih dahulu."
+            )
 
     # 1. Kasus PROMO_FCID (Monitoring FCID) -> Membuat / update selektif Master Promo (non-PPN / DPP)
     if target_file_type in ["PROMO_FCID", "PROMO_BP", "FCID_MONITORING"]:
@@ -991,7 +1016,10 @@ def post_staging_batch(
         "posted_by": str(user_id),
     }
 
-    db.session.commit()
+    if _commit:
+        db.session.commit()
+    else:
+        db.session.flush()
 
     return {
         "batch_id": str(batch.id),
@@ -1011,6 +1039,11 @@ def update_staging_row_item(
     payload: Dict[str, Any],
 ) -> ImportRow:
     """Update staging row ignore flag, parsed_data, or linked Master Promo, and refresh counts."""
+
+    if batch.status != "STAGED":
+        raise ValueError(
+            f"Baris staging tidak dapat diubah saat batch berstatus {batch.status}"
+        )
     if "resolved_promo_id" in payload:
         raw_promo_id = payload.get("resolved_promo_id")
         if raw_promo_id:
@@ -1082,12 +1115,163 @@ def update_staging_row_item(
 def cancel_staging_batch(batch_id: uuid.UUID, user_id: uuid.UUID) -> Dict[str, Any]:
     """Membatalkan batch staging yang belum diposting."""
     batch = db.session.get(ImportBatch, batch_id)
+
     if not batch:
         raise ValueError("Batch impor tidak ditemukan.")
 
-    if batch.status == "POSTED":
-        raise ValueError("Batch yang sudah diposting tidak dapat dibatalkan.")
+    if batch.status not in ("STAGED", "VALIDATED", "PENDING_APPROVAL"):
+        raise ValueError(f"Batch berstatus {batch.status} tidak dapat dibatalkan.")
 
     batch.status = "CANCELLED"
     db.session.commit()
     return {"batch_id": str(batch.id), "status": "CANCELLED"}
+
+
+def submit_fcid_batch_for_approval(
+    batch_id: uuid.UUID, user_id: uuid.UUID
+) -> Dict[str, Any]:
+    batch = db.session.get(ImportBatch, batch_id)
+    if not batch:
+        raise ValueError("Batch impor tidak ditemukan.")
+    if normalize_file_type(batch.file_type) not in FCID_FILE_TYPES:
+        raise ValueError(
+            "Alur Approval per Batch hanya berlaku untuk profil Monitoring FCID."
+        )
+    if batch.status != "STAGED":
+        raise ValueError(
+            f"Hanya batch berstatus STAGED yang dapat diajukan (status saat ini: {batch.status})."
+        )
+
+    eligible_count = ImportRow.query.filter(
+        ImportRow.batch_id == batch.id,
+        ImportRow.is_ignored.is_(False),
+        ImportRow.validation_status.in_(("VALID", "WARNING")),
+    ).count()
+    if eligible_count == 0:
+        raise ValueError(
+            "Tidak ada baris VALID atau WARNING yang dapat diajukan untuk approval."
+        )
+
+    now = datetime.now(timezone.utc)
+    batch.status = "PENDING_APPROVAL"
+    batch.submitted_by = user_id
+    batch.submitted_at = now
+    db.session.add(
+        PromoAudit(
+            entity="import_batch",
+            entity_id=batch.id,
+            action="SUBMIT_FOR_APPROVAL",
+            actor_id=user_id,
+            division_id=batch.division_id,
+            old_value="STAGED",
+            new_value="PENDING_APPROVAL",
+            detail={"filename": batch.filename, "eligible_rows": eligible_count},
+        )
+    )
+    db.session.commit()
+    return {
+        "batch_id": str(batch.id),
+        "status": batch.status,
+        "eligible_rows": eligible_count,
+    }
+
+
+def _assert_batch_maker_checker(batch: ImportBatch, approver_user) -> bool:
+    maker_id = batch.submitted_by or batch.created_by
+    is_same_user = bool(maker_id and approver_user.id == maker_id)
+    if is_same_user and not getattr(approver_user, "is_admin", False):
+        raise ApiError(
+            "SELF_APPROVAL_FORBIDDEN",
+            "Anda tidak dapat menyetujui atau menolak batch yang Anda ajukan sendiri.",
+            403,
+        )
+    return is_same_user
+
+
+def approve_and_post_fcid_batch(batch_id: uuid.UUID, approver_user) -> Dict[str, Any]:
+    batch = db.session.get(ImportBatch, batch_id)
+    if not batch:
+        raise ValueError("Batch impor tidak ditemukan.")
+    if normalize_file_type(batch.file_type) not in FCID_FILE_TYPES:
+        raise ValueError(
+            "Hanya batch Monitoring FCID yang diproses lewat approval batch."
+        )
+    if batch.status != "PENDING_APPROVAL":
+        raise ValueError(
+            f"Batch berstatus {batch.status} tidak berada dalam antrean approval."
+        )
+
+    is_override = _assert_batch_maker_checker(batch, approver_user)
+    result = post_staging_batch(
+        batch.id, approver_user.id, _from_approval=True, _commit=False
+    )
+
+    now = datetime.now(timezone.utc)
+    batch.approved_by = approver_user.id
+    batch.approved_at = now
+    batch.reject_reason = None
+    db.session.add(
+        PromoAudit(
+            entity="import_batch",
+            entity_id=batch.id,
+            action="APPROVE_AND_POST",
+            actor_id=approver_user.id,
+            division_id=batch.division_id,
+            old_value="PENDING_APPROVAL",
+            new_value="POSTED",
+            detail={
+                "filename": batch.filename,
+                "self_approval_override": is_override,
+                "created_promos": result.get("created_promos", 0),
+                "updated_promos": result.get("updated_promos", 0),
+                "skipped_promos": result.get("skipped_promos", 0),
+            },
+        )
+    )
+    db.session.commit()
+    return result
+
+
+def reject_fcid_batch(
+    batch_id: uuid.UUID, approver_user, reason: str
+) -> Dict[str, Any]:
+    clean_reason = (reason or "").strip()
+    if len(clean_reason) < 10:
+        raise ApiError("VALIDATION_ERROR", "Alasan penolakan minimal 10 karakter.", 422)
+
+    batch = db.session.get(ImportBatch, batch_id)
+    if not batch:
+        raise ValueError("Batch impor tidak ditemukan.")
+    if normalize_file_type(batch.file_type) not in FCID_FILE_TYPES:
+        raise ValueError(
+            "Hanya batch Monitoring FCID yang diproses lewat approval batch."
+        )
+    if batch.status != "PENDING_APPROVAL":
+        raise ValueError(
+            f"Batch berstatus {batch.status} tidak berada dalam antrean approval."
+        )
+
+    is_override = _assert_batch_maker_checker(batch, approver_user)
+    batch.status = "REJECTED"
+    batch.approved_by = approver_user.id
+    batch.approved_at = datetime.now(timezone.utc)
+    batch.reject_reason = clean_reason
+
+    db.session.add(
+        PromoAudit(
+            entity="import_batch",
+            entity_id=batch.id,
+            action="REJECT_BATCH",
+            actor_id=approver_user.id,
+            division_id=batch.division_id,
+            old_value="PENDING_APPROVAL",
+            new_value=clean_reason,
+            detail={"filename": batch.filename, "self_approval_override": is_override},
+        )
+    )
+    db.session.commit()
+    return {
+        "batch_id": str(batch.id),
+        "status": batch.status,
+        "reject_reason": clean_reason,
+    }

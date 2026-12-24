@@ -7,11 +7,17 @@ from app import db
 from app.core.errors import ApiError
 from app.models.import_model import ImportBatch, ImportRow
 from app.models.promo import Promo, PromoEntri
+from app.models.user import AppUser
 from app.services.budget_service import ACTIVE_STATUSES
 from app.services.import_engine import (
+    FCID_FILE_TYPES,
+    approve_and_post_fcid_batch,
     cancel_staging_batch,
     create_staging_batch,
+    normalize_file_type,
     post_staging_batch,
+    reject_fcid_batch,
+    submit_fcid_batch_for_approval,
     update_staging_row_item,
 )
 from app.utils.money import normalize_promo_code
@@ -20,6 +26,39 @@ from app.utils.security import require_auth, require_permission, assert_division
 logger = logging.getLogger(__name__)
 
 import_bp = Blueprint("imports", __name__, url_prefix="/api/imports")
+
+
+def _build_user_map(batches: list[ImportBatch]) -> dict[uuid.UUID, AppUser]:
+    uids = {
+        uid
+        for b in batches
+        for uid in (b.created_by, b.submitted_by, b.approved_by)
+        if uid is not None
+    }
+    if not uids:
+        return {}
+    return {u.id: u for u in AppUser.query.filter(AppUser.id.in_(uids)).all()}
+
+
+def _approval_meta(b: ImportBatch, user_map: dict[uuid.UUID, AppUser]) -> dict:
+    creator = user_map.get(b.created_by)
+    submitter = user_map.get(b.submitted_by) if b.submitted_by else None
+    approver = user_map.get(b.approved_by) if b.approved_by else None
+    return {
+        "created_by": str(b.created_by) if b.created_by else None,
+        "created_by_name": (creator.full_name or creator.username) if creator else None,
+        "submitted_by": str(b.submitted_by) if b.submitted_by else None,
+        "submitted_by_name": (submitter.full_name or submitter.username)
+        if submitter
+        else None,
+        "submitted_at": b.submitted_at.isoformat() if b.submitted_at else None,
+        "approved_by": str(b.approved_by) if b.approved_by else None,
+        "approved_by_name": (approver.full_name or approver.username)
+        if approver
+        else None,
+        "approved_at": b.approved_at.isoformat() if b.approved_at else None,
+        "reject_reason": b.reject_reason,
+    }
 
 
 @import_bp.route("", methods=["POST"])
@@ -121,12 +160,26 @@ def list_batches():
 
     assert_division_access(g.user, division_id)
 
-    batches = (
-        ImportBatch.query.filter_by(division_id=division_id)
-        .order_by(ImportBatch.created_at.desc())
-        .limit(50)
-        .all()
-    )
+    query = ImportBatch.query.filter_by(division_id=division_id)
+
+    status_filter = (request.args.get("status") or "").strip().upper()
+    if status_filter:
+        query = query.filter(ImportBatch.status == status_filter)
+
+    file_type_filter = (request.args.get("file_type") or "").strip()
+    if file_type_filter:
+        normalized_type = normalize_file_type(file_type_filter)
+        if normalized_type in FCID_FILE_TYPES:
+            query = query.filter(ImportBatch.file_type.in_(FCID_FILE_TYPES))
+        else:
+            query = query.filter(ImportBatch.file_type == normalized_type)
+
+    keyword = (request.args.get("q") or "").strip()
+    if keyword:
+        query = query.filter(ImportBatch.filename.ilike(f"%{keyword}%"))
+
+    batches = query.order_by(ImportBatch.created_at.desc()).limit(50).all()
+    user_map = _build_user_map(batches)
 
     data = [
         {
@@ -141,6 +194,7 @@ def list_batches():
             "created_at": b.created_at.isoformat() if b.created_at else None,
             "posted_at": b.posted_at.isoformat() if b.posted_at else None,
             "summary": b.summary,
+            **_approval_meta(b, user_map),
         }
         for b in batches
     ]
@@ -194,6 +248,8 @@ def get_batch(batch_id):
                     "max_entri": getattr(existing, "max_entri", 1),
                 }
 
+    user_map = _build_user_map([batch])
+
     return jsonify({
         "data": {
             "id": str(batch.id),
@@ -210,6 +266,7 @@ def get_batch(batch_id):
             "existing_promo_warning": existing_promo_warning,
             "created_at": batch.created_at.isoformat() if batch.created_at else None,
             "posted_at": batch.posted_at.isoformat() if batch.posted_at else None,
+            **_approval_meta(batch, user_map),
         }
     }), 200
 
@@ -346,6 +403,84 @@ def post_batch(batch_id):
     except Exception as e:
         logger.exception("Gagal memposting batch impor: %s", str(e))
         raise BadRequest(f"Gagal memposting: {str(e)}")
+
+
+@import_bp.route("/<uuid:batch_id>/submit", methods=["POST"])
+@require_auth
+@require_permission("promo.create")
+def submit_batch_for_approval(batch_id):
+    """Mengajukan batch Monitoring FCID ke antrean approval admin."""
+    batch = db.session.get(ImportBatch, batch_id)
+    if not batch:
+        raise NotFound("Batch impor tidak ditemukan.")
+    assert_division_access(g.user, batch.division_id)
+
+    try:
+        result = submit_fcid_batch_for_approval(batch_id, g.user.id)
+        return jsonify(
+            {
+                "message": "Batch Monitoring FCID berhasil diajukan ke antrean approval.",
+                "data": result,
+            }
+        ), 200
+    except ApiError:
+        raise
+    except ValueError as e:
+        raise BadRequest(str(e))
+
+
+@import_bp.route("/<uuid:batch_id>/approve", methods=["POST"])
+@require_auth
+@require_permission("promo.approve")
+def approve_batch(batch_id):
+    """Menyetujui dan memposting batch Monitoring FCID."""
+    batch = db.session.get(ImportBatch, batch_id)
+    if not batch:
+        raise NotFound("Batch impor tidak ditemukan.")
+    assert_division_access(g.user, batch.division_id)
+
+    try:
+        result = approve_and_post_fcid_batch(batch_id, g.user)
+        return jsonify(
+            {
+                "message": "Batch Monitoring FCID berhasil disetujui dan diposting.",
+                "data": result,
+            }
+        ), 200
+    except ApiError:
+        raise
+    except ValueError as e:
+        raise BadRequest(str(e))
+    except Exception as e:
+        logger.exception("Gagal menyetujui batch impor: %s", str(e))
+        raise BadRequest(f"Gagal menyetujui batch: {str(e)}")
+
+
+@import_bp.route("/<uuid:batch_id>/reject", methods=["POST"])
+@require_auth
+@require_permission("promo.approve")
+def reject_batch(batch_id):
+    """Menolak batch Monitoring FCID dengan alasan."""
+    batch = db.session.get(ImportBatch, batch_id)
+    if not batch:
+        raise NotFound("Batch impor tidak ditemukan.")
+    assert_division_access(g.user, batch.division_id)
+
+    payload = request.get_json(silent=True) or {}
+    reason = str(payload.get("reason") or "")
+
+    try:
+        result = reject_fcid_batch(batch_id, g.user, reason)
+        return jsonify(
+            {
+                "message": "Batch Monitoring FCID berhasil ditolak.",
+                "data": result,
+            }
+        ), 200
+    except ApiError:
+        raise
+    except ValueError as e:
+        raise BadRequest(str(e))
 
 
 @import_bp.route("/<uuid:batch_id>/cancel", methods=["POST"])

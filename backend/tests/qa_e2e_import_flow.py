@@ -247,11 +247,19 @@ def run_qa_suite():
     print(f"  ✓ Request dengan Page Size 200: Berhasil memuat seluruh {len(all_rows)} baris sekaligus tanpa terpotong")
 
     # -------------------------------------------------------------
-    # TC-04: Eksekusi Posting Batch ke Master Promo
+    # TC-04: Ajukan Approval lalu Posting Batch ke Master Promo
     # -------------------------------------------------------------
-    print("\n[TC-04] Eksekusi Posting Batch ke Sistem Master Promo (/api/imports/<batch_id>/post)...")
-    status, post_resp = http_request(f"/api/imports/{batch_id}/post", method="POST", headers=headers)
-    assert status == 200, f"Gagal posting batch ({status}): {post_resp}"
+    print("\n[TC-04] Ajukan Batch ke Antrean Approval (/api/imports/<batch_id>/submit)...")
+    status, submit_resp = http_request(
+        f"/api/imports/{batch_id}/submit", method="POST", headers=headers
+    )
+    assert status == 200, f"Gagal mengajukan approval batch ({status}): {submit_resp}"
+    assert submit_resp.get("data", {}).get("status") == "PENDING_APPROVAL"
+    print("  ✓ Batch berhasil masuk antrean approval admin")
+
+    print("\n[TC-04b] Setujui dan Posting Batch ke Sistem Master Promo (/api/imports/<batch_id>/approve)...")
+    status, post_resp = http_request(f"/api/imports/{batch_id}/approve", method="POST", headers=headers)
+    assert status == 200, f"Gagal approve/posting batch ({status}): {post_resp}"
     post_result = post_resp.get("data", {})
 
     created_promos = post_result.get("created_promos", 0)

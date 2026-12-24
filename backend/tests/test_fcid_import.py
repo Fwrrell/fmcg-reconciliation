@@ -7,16 +7,19 @@ from unittest.mock import MagicMock, patch
 import openpyxl
 import pytest
 
-from app import create_app
+from app import create_app, db
 from app.models.audit import PromoAudit
 from app.models.import_model import ImportBatch, ImportRow
 from app.models.promo import Promo
+from app.models.user import AppUser, Division, UserDivision
+from app.services.auth_service import create_access_token
 from app.services.import_engine import (
     create_staging_batch,
     post_staging_batch,
     update_staging_row_item,
 )
 from app.services.importers.fcid_importer import parse_fcid_excel
+from app.services.password_service import hash_password
 from app.services.promo_service import PromoService
 
 
@@ -346,7 +349,11 @@ def test_fcid_selective_reimport_create_update_and_skip_locked():
             mock_rq.filter_by.return_value.order_by.return_value.all.return_value = all_rows
             mock_rq.filter_by.return_value.all.return_value = all_rows
 
-            res = post_staging_batch(batch_id, user_id)
+            with pytest.raises(ValueError, match="wajib diajukan"):
+                post_staging_batch(batch_id, user_id)
+
+            batch_obj.status = "PENDING_APPROVAL"
+            res = post_staging_batch(batch_id, user_id, _from_approval=True)
 
             assert res["created_promos"] == 2
             assert res["updated_promos"] == 1
@@ -431,3 +438,216 @@ def test_master_promo_default_non_ppn_and_plus_ppn_consistency():
             assert p_plus.is_ppn_included is True
             assert float(p_plus.budget_dpp) == 50000000.0
             assert float(p_plus.budget_gross) == 55500000.0
+
+
+@pytest.fixture
+def fcid_approval_env():
+    app = create_app()
+    with app.app_context():
+        suffix = uuid.uuid4().hex[:8]
+        div = Division(
+            code=f"FCA{suffix[:5]}",
+            label=f"FCID Approval {suffix}",
+            principal="FFI",
+            sort_order=96,
+            is_active=True,
+        )
+        db.session.add(div)
+        db.session.flush()
+
+        def _user(prefix: str) -> AppUser:
+            user = AppUser(
+                username=f"{prefix}_{suffix}",
+                email=f"{prefix}_{suffix}@demo.local",
+                full_name=f"{prefix.title()} FCID {suffix}",
+                status="ACTIVE",
+                is_admin=False,
+                password_hash=hash_password("DemoPass#2026!"),
+                must_change_password=False,
+                last_division_id=div.id,
+            )
+            db.session.add(user)
+            db.session.flush()
+            return user
+
+        maker = _user("maker")
+        checker = _user("checker")
+        self_approver = _user("self")
+        db.session.add_all(
+            [
+                UserDivision(user_id=maker.id, division_id=div.id, role="STAFF"),
+                UserDivision(user_id=checker.id, division_id=div.id, role="ADMIN"),
+                UserDivision(
+                    user_id=self_approver.id, division_id=div.id, role="ADMIN"
+                ),
+            ]
+        )
+        db.session.commit()
+
+        def _headers(user: AppUser) -> dict[str, str]:
+            token = create_access_token(user, div.id)
+            return {
+                "Authorization": f"Bearer {token}",
+                "X-Division-Id": str(div.id),
+            }
+
+        yield {
+            "app": app,
+            "client": app.test_client(),
+            "div": div,
+            "maker": maker,
+            "checker": checker,
+            "self_approver": self_approver,
+            "maker_headers": _headers(maker),
+            "checker_headers": _headers(checker),
+            "self_headers": _headers(self_approver),
+        }
+
+        PromoAudit.query.filter_by(division_id=div.id).delete(synchronize_session=False)
+        batches = ImportBatch.query.filter_by(division_id=div.id).all()
+        for batch in batches:
+            ImportRow.query.filter_by(batch_id=batch.id).delete(
+                synchronize_session=False
+            )
+            db.session.delete(batch)
+        Promo.query.filter_by(division_id=div.id).delete(synchronize_session=False)
+        UserDivision.query.filter_by(division_id=div.id).delete(
+            synchronize_session=False
+        )
+        AppUser.query.filter(
+            AppUser.id.in_([maker.id, checker.id, self_approver.id])
+        ).delete(synchronize_session=False)
+        db.session.delete(div)
+        db.session.commit()
+
+
+def test_fcid_approval_routes_submit_approve_reject_and_maker_checker(
+    fcid_approval_env,
+):
+    env = fcid_approval_env
+    client = env["client"]
+    div = env["div"]
+    maker_headers = env["maker_headers"]
+    checker_headers = env["checker_headers"]
+    self_headers = env["self_headers"]
+
+    xlsx = _build_fcid_xlsx(
+        ["promotion_code", "promotion_desc", "promo_claim_amount"],
+        [["APR-001", "Program Approval", 1000000]],
+    )
+    upload = client.post(
+        "/api/imports",
+        headers=maker_headers,
+        data={
+            "division_id": str(div.id),
+            "file_type": "FCID_MONITORING",
+            "jenis_promo": "ON_INVOICE",
+            "file": (io.BytesIO(xlsx), "fcid approval.xlsx"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert upload.status_code == 201, upload.get_json()
+    batch_id = upload.get_json()["data"]["batch_id"]
+
+    direct_post = client.post(
+        f"/api/imports/{batch_id}/post", headers=maker_headers, json={}
+    )
+    assert direct_post.status_code == 400
+    assert "wajib diajukan" in direct_post.get_json()["error"]["message"]
+
+    submit = client.post(f"/api/imports/{batch_id}/submit", headers=maker_headers)
+    assert submit.status_code == 200, submit.get_json()
+    assert submit.get_json()["data"]["status"] == "PENDING_APPROVAL"
+
+    detail = client.get(f"/api/imports/{batch_id}", headers=maker_headers).get_json()[
+        "data"
+    ]
+    assert detail["status"] == "PENDING_APPROVAL"
+    assert detail["submitted_by_name"] == env["maker"].full_name
+    assert detail["created_by_name"] == env["maker"].full_name
+    assert detail["submitted_at"] is not None
+
+    pending_list = client.get(
+        f"/api/imports?division_id={div.id}&status=PENDING_APPROVAL&file_type=FCID_MONITORING&q=approval",
+        headers=checker_headers,
+    )
+    assert pending_list.status_code == 200
+    pending_data = pending_list.get_json()["data"]
+    assert len(pending_data) == 1
+    assert pending_data[0]["id"] == batch_id
+    assert pending_data[0]["submitted_by_name"] == env["maker"].full_name
+
+    staff_approve = client.post(
+        f"/api/imports/{batch_id}/approve", headers=maker_headers
+    )
+    assert staff_approve.status_code == 403
+
+    approve = client.post(f"/api/imports/{batch_id}/approve", headers=checker_headers)
+    assert approve.status_code == 200, approve.get_json()
+    assert approve.get_json()["data"]["status"] == "POSTED"
+    assert approve.get_json()["data"]["created_promos"] == 1
+
+    posted_detail = client.get(
+        f"/api/imports/{batch_id}", headers=checker_headers
+    ).get_json()["data"]
+    assert posted_detail["status"] == "POSTED"
+    assert posted_detail["approved_by_name"] == env["checker"].full_name
+    assert posted_detail["approved_at"] is not None
+    promo = Promo.query.filter_by(
+        division_id=div.id, kode_promo_norm="apr001"
+    ).first()
+    assert promo is not None
+    assert float(promo.budget_dpp) == 1000000.0
+
+    xlsx_self = _build_fcid_xlsx(
+        ["promotion_code", "promotion_desc", "promo_claim_amount"],
+        [["APR-002", "Program Self Approval", 2000000]],
+    )
+    upload_self = client.post(
+        "/api/imports",
+        headers=self_headers,
+        data={
+            "division_id": str(div.id),
+            "file_type": "FCID_MONITORING",
+            "jenis_promo": "ON_INVOICE",
+            "file": (io.BytesIO(xlsx_self), "fcid self approval.xlsx"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert upload_self.status_code == 201, upload_self.get_json()
+    self_batch_id = upload_self.get_json()["data"]["batch_id"]
+    assert client.post(
+        f"/api/imports/{self_batch_id}/submit", headers=self_headers
+    ).status_code == 200
+
+    self_approve = client.post(
+        f"/api/imports/{self_batch_id}/approve", headers=self_headers
+    )
+    assert self_approve.status_code == 403
+    assert self_approve.get_json()["error"]["code"] == "SELF_APPROVAL_FORBIDDEN"
+
+    short_reject = client.post(
+        f"/api/imports/{self_batch_id}/reject",
+        headers=checker_headers,
+        json={"reason": "pendek"},
+    )
+    assert short_reject.status_code == 422
+    assert short_reject.get_json()["error"]["code"] == "VALIDATION_ERROR"
+
+    reject = client.post(
+        f"/api/imports/{self_batch_id}/reject",
+        headers=checker_headers,
+        json={"reason": "Budget program belum sesuai kesepakatan principal."},
+    )
+    assert reject.status_code == 200, reject.get_json()
+    assert reject.get_json()["data"]["status"] == "REJECTED"
+    rejected_detail = client.get(
+        f"/api/imports/{self_batch_id}", headers=checker_headers
+    ).get_json()["data"]
+    assert rejected_detail["reject_reason"] == "Budget program belum sesuai kesepakatan principal."
+    assert rejected_detail["approved_by_name"] == env["checker"].full_name
+
+    resubmit = client.post(
+        f"/api/imports/{self_batch_id}/submit", headers=self_headers
+    )
+    assert resubmit.status_code == 400

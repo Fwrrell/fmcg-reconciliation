@@ -315,6 +315,10 @@ export default function ImportUploadPage() {
                 {batches.map((b) => {
                   const validCount = (b as any).valid_rows ?? (b.summary as any)?.valid ?? 0;
                   const errorCount = (b as any).error_rows ?? (b.summary as any)?.error ?? 0;
+                  const isFcidFile =
+                    b.file_type === "PROMO_FCID" ||
+                    b.file_type === "PROMO_BP" ||
+                    b.file_type === "FCID_MONITORING";
                   return (
                     <tr key={b.id} className="hover:bg-ink-2/30">
                       <td className="px-4 py-3 font-mono text-ink-11">
@@ -348,7 +352,13 @@ export default function ImportUploadPage() {
                         onClick={() => navigate(`/import/${b.id}`)}
                         className="h-7 text-xs text-primary hover:text-primary font-medium"
                       >
-                        {b.status === "STAGED" ? "Tinjau & Posting" : "Detail"}
+                        {b.status === "STAGED"
+                          ? isFcidFile
+                            ? "Tinjau & Ajukan"
+                            : "Tinjau & Posting"
+                          : b.status === "PENDING_APPROVAL"
+                            ? "Tinjau Approval"
+                            : "Detail"}
                       </Button>
                     </td>
                   </tr>

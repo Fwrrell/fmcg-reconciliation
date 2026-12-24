@@ -478,6 +478,15 @@ export interface ImportBatchItem {
   created_at: string;
   posted_at: string | null;
   summary: Record<string, unknown> | null;
+  created_by?: string | null;
+  created_by_name?: string | null;
+  submitted_by?: string | null;
+  submitted_by_name?: string | null;
+  submitted_at?: string | null;
+  approved_by?: string | null;
+  approved_by_name?: string | null;
+  approved_at?: string | null;
+  reject_reason?: string | null;
 }
 
 export type ImportBatchRow = ImportBatchItem;
@@ -541,9 +550,10 @@ export async function uploadImportFile(
 
 export async function listImportBatches(
   divisionId: string,
+  filters?: { status?: string; file_type?: string; q?: string },
 ): Promise<ImportBatchItem[]> {
   const response = await api.get("/imports", {
-    params: { division_id: divisionId },
+    params: { division_id: divisionId, ...(filters ?? {}) },
   });
   return response.data.data as ImportBatchItem[];
 }
@@ -610,6 +620,35 @@ export async function cancelImportBatch(
   batchId: string,
 ): Promise<{ batch_id: string; status: string }> {
   const response = await api.post(`/imports/${batchId}/cancel`);
+  return response.data.data;
+}
+
+export async function submitImportBatch(
+  batchId: string,
+): Promise<{ batch_id: string; status: string; eligible_rows: number }> {
+  const response = await api.post(`/imports/${batchId}/submit`);
+  return response.data.data;
+}
+
+export async function approveImportBatch(
+  batchId: string,
+): Promise<{
+  batch_id: string;
+  status: string;
+  created_promos: number;
+  updated_promos?: number;
+  skipped_promos?: number;
+  created_entries: number;
+}> {
+  const response = await api.post(`/imports/${batchId}/approve`);
+  return response.data.data;
+}
+
+export async function rejectImportBatch(
+  batchId: string,
+  reason: string,
+): Promise<{ batch_id: string; status: string; reject_reason: string }> {
+  const response = await api.post(`/imports/${batchId}/reject`, { reason });
   return response.data.data;
 }
 

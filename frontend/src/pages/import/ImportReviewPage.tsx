@@ -4,30 +4,37 @@ import { useQuery } from "@tanstack/react-query";
 import {
   AlertCircle,
   ArrowLeft,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Clock,
   ExternalLink,
   FileCheck2,
   Loader2,
   Send,
+  X,
 } from "lucide-react";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Button } from "@/components/ui/button";
+import { FormLabel, Textarea } from "@/components/ui/form";
 import {
   SearchableSelect,
   type SearchableSelectOption,
 } from "@/components/ui/searchable-select";
 import { SettleModal } from "@/components/easyui/settle-modal";
 import { useAuthStore } from "@/store/useAuthStore";
-import { roleFor } from "@/lib/permissions";
+import { can, roleFor } from "@/lib/permissions";
 import {
+  approveImportBatch,
+  cancelImportBatch,
   getImportBatch,
   listImportBatchRows,
-  searchMasterPromos,
-  updateImportRow,
   postImportBatch,
-  cancelImportBatch,
+  rejectImportBatch,
+  searchMasterPromos,
+  submitImportBatch,
+  updateImportRow,
   type ImportBatchDetail,
   type ImportRowItem,
 } from "@/services/promo";
@@ -41,6 +48,7 @@ export default function ImportReviewPage() {
   const role = roleFor(divisions, activeDivisionId);
   const isAdminUser =
     Boolean(user?.is_admin) || role === "ADMIN" || role === "SUPERADMIN";
+  const canApproveBatch = can(role, "approval.write");
 
   const [activeTab, setActiveTab] = useState<
     "ALL" | "VALID" | "WARNING" | "ERROR" | "IGNORED"
@@ -51,6 +59,12 @@ export default function ImportReviewPage() {
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [posting, setPosting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [approving, setApproving] = useState(false);
+  const [rejecting, setRejecting] = useState(false);
+  const [rejectOpen, setRejectOpen] = useState(false);
+  const [rejectReason, setRejectReason] = useState("");
+  const [rejectError, setRejectError] = useState<string | null>(null);
   const [confirmPostOpen, setConfirmPostOpen] = useState(false);
   const [rowUpdatingId, setRowUpdatingId] = useState<string | null>(null);
   const [br4ShortageMsg, setBr4ShortageMsg] = useState<string | null>(null);
@@ -58,7 +72,6 @@ export default function ImportReviewPage() {
     { no_cn: string; remaining: number; requested: number; shortage: number }[]
   >([]);
   const [overrideReason, setOverrideReason] = useState("");
-
   const {
     data: batch,
     isLoading: loadingBatch,
@@ -206,26 +219,96 @@ export default function ImportReviewPage() {
     }
   };
 
+  const getErrorMessage = (err: any, fallback: string) =>
+    err?.response?.data?.error?.message ||
+    err?.response?.data?.message ||
+    fallback;
+
   const handleCancelBatch = async () => {
     if (!batchId) return;
+    const isPending = batch?.status === "PENDING_APPROVAL";
     if (
       !window.confirm(
-        "Batalkan batch impor ini? Seluruh data staging akan dibatalkan.",
+        isPending
+          ? "Batalkan pengajuan batch ini? Batch akan dikeluarkan dari antrean approval."
+          : "Batalkan batch impor ini? Seluruh data staging akan dibatalkan.",
       )
     ) {
       return;
     }
     setCancelling(true);
     setActionError(null);
+    setActionSuccess(null);
     try {
       await cancelImportBatch(batchId);
       await Promise.all([refetchBatch(), refetchRows()]);
     } catch (err: any) {
-      setActionError(
-        err?.response?.data?.message || "Gagal membatalkan batch impor.",
-      );
+      setActionError(getErrorMessage(err, "Gagal membatalkan batch impor."));
     } finally {
       setCancelling(false);
+    }
+  };
+
+  const handleSubmitBatch = async () => {
+    if (!batchId) return;
+    setSubmitting(true);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      await submitImportBatch(batchId);
+      setActionSuccess(
+        "Batch Monitoring FCID berhasil diajukan ke antrean approval admin.",
+      );
+      await Promise.all([refetchBatch(), refetchRows()]);
+    } catch (err: any) {
+      setActionError(
+        getErrorMessage(err, "Gagal mengajukan batch ke antrean approval."),
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleApproveBatch = async () => {
+    if (!batchId) return;
+    setApproving(true);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      const res = await approveImportBatch(batchId);
+      setActionSuccess(
+        `Batch disetujui dan berhasil diposting (${res.created_promos} master promo baru, ${res.updated_promos ?? 0} diperbarui, ${res.skipped_promos ?? 0} dilewati).`,
+      );
+      await Promise.all([refetchBatch(), refetchRows()]);
+    } catch (err: any) {
+      setActionError(
+        getErrorMessage(err, "Gagal menyetujui dan memposting batch."),
+      );
+    } finally {
+      setApproving(false);
+    }
+  };
+
+  const handleRejectBatch = async () => {
+    if (!batchId) return;
+    if (rejectReason.trim().length < 10) {
+      setRejectError("Alasan penolakan minimal 10 karakter.");
+      return;
+    }
+    setRejecting(true);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      await rejectImportBatch(batchId, rejectReason.trim());
+      setRejectOpen(false);
+      setRejectReason("");
+      setRejectError(null);
+      setActionSuccess("Batch Monitoring FCID berhasil ditolak.");
+      await Promise.all([refetchBatch(), refetchRows()]);
+    } catch (err: any) {
+      setActionError(getErrorMessage(err, "Gagal menolak batch."));
+    } finally {
+      setRejecting(false);
     }
   };
 
@@ -260,7 +343,14 @@ export default function ImportReviewPage() {
     batch.file_type === "PROMO_BP" ||
     batch.file_type === "FCID_MONITORING";
   const isStaged = batch.status === "STAGED";
+  const isPendingApproval = batch.status === "PENDING_APPROVAL";
+  const isRejected = batch.status === "REJECTED";
   const isPosted = batch.status === "POSTED";
+  const ownSubmission =
+    Boolean(user?.id) &&
+    (batch.submitted_by === user?.id || batch.created_by === user?.id);
+  const canActOnBatch =
+    canApproveBatch && (!ownSubmission || Boolean(user?.is_admin));
   const createdPromos = (batch.summary as any)?.created_promos ?? 0;
   const updatedPromos = (batch.summary as any)?.updated_promos ?? 0;
   const skippedPromos = (batch.summary as any)?.skipped_promos ?? 0;
@@ -320,34 +410,97 @@ export default function ImportReviewPage() {
               <ArrowLeft className="size-4" />
               Ke Daftar Impor
             </Link>
-            {isStaged && (
+            {(isStaged || isPendingApproval) && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleCancelBatch}
+                disabled={
+                  cancelling ||
+                  posting ||
+                  submitting ||
+                  approving ||
+                  rejecting
+                }
+                className="whitespace-nowrap text-xs text-[var(--status-rejected-text)]"
+              >
+                {cancelling
+                  ? "Membatalkan..."
+                  : isPendingApproval
+                    ? "Batalkan Pengajuan"
+                    : "Batalkan Batch"}
+              </Button>
+            )}
+            {isStaged && isFcid && (
+              <Button
+                type="button"
+                variant="default"
+                onClick={() => void handleSubmitBatch()}
+                disabled={
+                  countValid + countWarning === 0 || submitting || cancelling
+                }
+                className="whitespace-nowrap"
+              >
+                {submitting ? (
+                  <Loader2 className="mr-1.5 size-4 animate-spin" />
+                ) : (
+                  <Send className="mr-1.5 size-4" />
+                )}
+                {submitting ? "Mengajukan..." : "Ajukan Approval"} (
+                {countValid + countWarning} Baris)
+              </Button>
+            )}
+            {isStaged && !isFcid && (
+              <Button
+                type="button"
+                variant="default"
+                onClick={() => setConfirmPostOpen(true)}
+                disabled={
+                  (isBr4 || isKwitansiBp
+                    ? countValid + countWarning === 0
+                    : countValid === 0) ||
+                  posting ||
+                  cancelling
+                }
+                className="whitespace-nowrap"
+              >
+                <FileCheck2 className="mr-1.5 size-4" />
+                Posting ke Sistem (
+                {isBr4 || isKwitansiBp
+                  ? countValid + countWarning
+                  : countValid}{" "}
+                Baris)
+              </Button>
+            )}
+            {isPendingApproval && canApproveBatch && canActOnBatch && (
               <>
                 <Button
                   type="button"
                   variant="outline"
-                  onClick={handleCancelBatch}
-                  disabled={cancelling || posting}
-                  className="text-xs text-[var(--status-rejected-text)]"
+                  onClick={() => {
+                    setRejectReason("");
+                    setRejectError(null);
+                    setRejectOpen(true);
+                  }}
+                  disabled={approving || rejecting || cancelling}
+                  className="whitespace-nowrap text-[var(--status-rejected-text)]"
                 >
-                  {cancelling ? "Membatalkan..." : "Batalkan Batch"}
+                  <X className="mr-1.5 size-4" />
+                  Tolak
                 </Button>
                 <Button
                   type="button"
                   variant="default"
-                  onClick={() => setConfirmPostOpen(true)}
-                  disabled={
-                    (isBr4 || isKwitansiBp || isFcid
-                      ? countValid + countWarning === 0
-                      : countValid === 0) || posting
-                  }
+                  onClick={() => void handleApproveBatch()}
+                  disabled={approving || rejecting || cancelling}
                   className="whitespace-nowrap"
                 >
-                  <FileCheck2 className="mr-1.5 size-4" />
-                  Posting ke Sistem (
-                  {isBr4 || isKwitansiBp || isFcid
-                    ? countValid + countWarning
-                    : countValid}{" "}
-                  Baris)
+                  {approving ? (
+                    <Loader2 className="mr-1.5 size-4 animate-spin" />
+                  ) : (
+                    <Check className="mr-1.5 size-4" />
+                  )}
+                  {approving ? "Menyetujui..." : "Setujui & Posting"}
                 </Button>
               </>
             )}
@@ -425,6 +578,59 @@ export default function ImportReviewPage() {
                 </Link>
               </>
             )}
+          </div>
+        </div>
+      )}
+
+      {isPendingApproval && (
+        <div className="rounded-xl border border-amber-300/60 bg-amber-500/10 p-4 text-xs text-amber-700 dark:text-amber-400">
+          <div className="flex items-start gap-2">
+            <Clock className="mt-0.5 size-4 shrink-0" />
+            <div className="space-y-1">
+              <div className="font-semibold">Menunggu Persetujuan Admin</div>
+              <p>
+                Batch ini diajukan oleh{" "}
+                <strong>
+                  {batch.submitted_by_name ||
+                    batch.created_by_name ||
+                    "pengguna"}
+                </strong>
+                {batch.submitted_at
+                  ? ` pada ${new Date(batch.submitted_at).toLocaleString("id-ID")}`
+                  : ""}
+                . Data staging dikunci sampai admin menyetujui atau menolak.
+              </p>
+              {canApproveBatch && !canActOnBatch && (
+                <p className="font-medium">
+                  Anda pengaju batch ini. Persetujuan perlu dilakukan oleh
+                  approver lain.
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {isRejected && (
+        <div className="rounded-xl border border-[var(--status-rejected-border)] bg-[var(--status-rejected-tint)] p-4 text-xs text-[var(--status-rejected-text)]">
+          <div className="flex items-start gap-2">
+            <AlertCircle className="mt-0.5 size-4 shrink-0" />
+            <div className="space-y-1">
+              <div className="font-semibold">Batch Ditolak</div>
+              <p>
+                Alasan: <strong>{batch.reject_reason || "-"}</strong>
+              </p>
+              {(batch.approved_by_name || batch.approved_at) && (
+                <p>
+                  Ditolak oleh{" "}
+                  <strong>{batch.approved_by_name || "Admin"}</strong>
+                  {batch.approved_at
+                    ? ` pada ${new Date(batch.approved_at).toLocaleString("id-ID")}`
+                    : ""}
+                  .
+                </p>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -1051,6 +1257,65 @@ export default function ImportReviewPage() {
             </strong>
             .
           </p>
+        </div>
+      </SettleModal>
+
+      <SettleModal
+        open={rejectOpen}
+        onClose={() => {
+          if (!rejecting) {
+            setRejectOpen(false);
+            setRejectError(null);
+          }
+        }}
+        title="Tolak Batch Monitoring FCID"
+        description="Alasan penolakan minimal 10 karakter dan akan tersimpan pada batch."
+        size="md"
+        footer={
+          <div className="flex w-full items-center justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={rejecting}
+              onClick={() => {
+                setRejectOpen(false);
+                setRejectError(null);
+              }}
+            >
+              Batal
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={rejecting}
+              onClick={() => void handleRejectBatch()}
+              className="whitespace-nowrap"
+            >
+              {rejecting ? (
+                <Loader2 className="mr-1.5 size-4 animate-spin" />
+              ) : (
+                <X className="mr-1.5 size-4" />
+              )}
+              {rejecting ? "Menolak..." : "Kirim Penolakan"}
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-2">
+          <FormLabel required>Alasan Penolakan</FormLabel>
+          <Textarea
+            value={rejectReason}
+            onChange={(e) => {
+              setRejectReason(e.target.value);
+              if (rejectError) setRejectError(null);
+            }}
+            rows={4}
+            placeholder="Contoh: Budget program belum sesuai dengan kesepakatan principal."
+            error={Boolean(rejectError)}
+          />
+          {rejectError && (
+            <p className="text-xs font-medium text-rose-600">{rejectError}</p>
+          )}
         </div>
       </SettleModal>
     </div>
