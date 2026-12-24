@@ -1,14 +1,17 @@
-import { PROMO_TYPES } from "@/types/promo";
+import { PPN_TYPE_LABEL, PPN_TYPE_OPTIONS, PROMO_TYPES } from "@/types/promo";
 import type {
   DraftStatus,
   FieldMeta,
   IntakeDraftPayload,
+  PpnType,
   PromoDraft,
   PromoFormField,
   PromoFormValues,
   PromoSource,
   Provenance,
 } from "@/types/promo";
+
+export { PPN_TYPE_LABEL, PPN_TYPE_OPTIONS };
 
 export const MAX_FILE_SIZE = 20 * 1024 * 1024;
 export const MAX_BULK_FILES = 200;
@@ -30,9 +33,8 @@ export const EMPTY_PROMO_VALUES: PromoFormValues = {
   outletName: "",
   noDokumen: "",
   grossAmount: "",
-  useTax: false,
-  taxRate: "11",
-  pphAmount: "",
+  ppnType: "PPN_KELUARAN",
+  pphRateId: "",
   notes: "",
 };
 
@@ -86,6 +88,77 @@ export function parseTaxRate(value: string) {
   return Number.isFinite(rate) ? rate : 0;
 }
 
+export function roundMoney2(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+export interface TaxBreakdownPreview {
+  dpp: number;
+  ppnIncludedInfo: number;
+  ppnClaim: number;
+  pphAmount: number;
+  claimTotal: number;
+}
+
+export function computeTaxBreakdown(
+  amount: number,
+  ppnType: PpnType | "" | null | undefined,
+  ppnRate: number,
+  pphRate: number,
+): TaxBreakdownPreview {
+  const amt = Number.isFinite(amount) && amount > 0 ? roundMoney2(amount) : 0;
+  const rPpn = Number.isFinite(ppnRate) && ppnRate >= 0 ? ppnRate : 0;
+  const rPph = Number.isFinite(pphRate) && pphRate >= 0 ? pphRate : 0;
+
+  if (!ppnType || amt <= 0) {
+    const pph = roundMoney2((amt * rPph) / 100);
+    return {
+      dpp: amt,
+      ppnIncludedInfo: 0,
+      ppnClaim: 0,
+      pphAmount: pph,
+      claimTotal: roundMoney2(amt - pph),
+    };
+  }
+
+  if (ppnType === "PPN_KELUARAN") {
+    const dpp = amt;
+    const ppn = roundMoney2((dpp * rPpn) / 100);
+    const pph = roundMoney2((dpp * rPph) / 100);
+    return {
+      dpp,
+      ppnIncludedInfo: ppn,
+      ppnClaim: ppn,
+      pphAmount: pph,
+      claimTotal: roundMoney2(dpp + ppn - pph),
+    };
+  }
+
+  const divisor = 1 + (rPpn - rPph) / 100;
+  const dpp = divisor > 0 ? roundMoney2(amt / divisor) : amt;
+  const ppnInfo = roundMoney2((dpp * rPpn) / 100);
+  const pph = roundMoney2((dpp * rPph) / 100);
+
+  if (ppnType === "PPN_DIRECT") {
+    return {
+      dpp,
+      ppnIncludedInfo: ppnInfo,
+      ppnClaim: 0,
+      pphAmount: pph,
+      claimTotal: amt,
+    };
+  }
+
+  return {
+    dpp,
+    ppnIncludedInfo: ppnInfo,
+    ppnClaim: ppnInfo,
+    pphAmount: pph,
+    claimTotal: roundMoney2(dpp + ppnInfo - pph),
+  };
+}
+
 export function computeTax(
   grossAmount: number,
   useTax: boolean,
@@ -115,14 +188,6 @@ export function getMissingFields(values: PromoFormValues) {
   if (!values.promoType) missing.push("Jenis Promo");
   if (!values.namaPromo.trim()) missing.push("Nama Promo");
   if (parseNumericInput(values.grossAmount) <= 0) missing.push("Nominal");
-  if (values.pphAmount.trim() === "" || parseNumericInput(values.pphAmount) < 0) {
-    missing.push("Nominal PPh");
-  }
-
-  if (values.useTax) {
-    const taxRate = parseTaxRate(values.taxRate);
-    if (taxRate <= 0 || taxRate > 100) missing.push("Tarif PPN");
-  }
 
   return missing;
 }
@@ -239,21 +304,21 @@ export function formValuesFromDraft(draft: IntakeDraftPayload): PromoFormValues 
   const periodeMonth =
     draft.periode_month ||
     (draft.periode_start ? String(draft.periode_start).slice(0, 7) : "");
+  const promoType = isValidPromoType(stringValue(draft.jenis_promo))
+    ? (draft.jenis_promo as PromoFormValues["promoType"])
+    : "OFF_INVOICE";
 
   return {
     promoCode: stringValue(draft.kode_promo),
     criteria: stringValue(draft.kriteria),
-    promoType: isValidPromoType(stringValue(draft.jenis_promo))
-      ? (draft.jenis_promo as PromoFormValues["promoType"])
-      : "OFF_INVOICE",
+    promoType,
     namaPromo: stringValue(draft.nama_promo),
     periodeMonth,
     outletName: stringValue(draft.outlet_name),
     noDokumen: stringValue(draft.no_dokumen),
     grossAmount: draft.nominal ? String(draft.nominal) : "",
-    useTax: draft.is_ppn_included !== false,
-    taxRate: "11",
-    pphAmount: draft.pph_amount != null ? String(draft.pph_amount) : "",
+    ppnType: promoType === "OFF_INVOICE" ? "" : (draft.ppn_type || "PPN_KELUARAN"),
+    pphRateId: draft.pph_rate_id ? String(draft.pph_rate_id) : "",
     notes: "",
   };
 }
@@ -268,8 +333,7 @@ export function draftFieldsPatch(draft: PromoDraft) {
     outlet_name: draft.outletName.trim() || null,
     no_dokumen: draft.noDokumen.trim() || null,
     nominal: parseNumericInput(draft.grossAmount),
-    is_ppn_included: draft.useTax,
-    pph_rate: null,
-    pph_amount: draft.pphAmount.trim() !== "" ? parseNumericInput(draft.pphAmount) : null,
+    ppn_type: draft.promoType === "OFF_INVOICE" ? null : (draft.ppnType || "PPN_KELUARAN"),
+    pph_rate_id: draft.pphRateId || null,
   };
 }

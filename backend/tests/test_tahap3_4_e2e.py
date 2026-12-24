@@ -110,7 +110,12 @@ def run_tests():
         entri_id = e_resp["data"].get("entri_id") or e_resp["data"].get("id")
 
         # Approve kwitansi (admin approve)
-        status, app_resp = http_request(f"/api/promo/entri/{entri_id}/approve", method="POST", headers=headers)
+        status, app_resp = http_request(
+            f"/api/promo/entri/{entri_id}/approve",
+            method="POST",
+            data={"ppn_type": "PPN_KELUARAN"},
+            headers=headers,
+        )
         assert status == 200, f"Gagal approve kwitansi {i}: {app_resp}"
         print(f"  ✓ Kwitansi {i} ({entri_payload['no_dokumen']}) dibuat & APPROVED (Rp {nominal_kw:,.2f})")
 

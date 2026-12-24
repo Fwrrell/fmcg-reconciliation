@@ -2,6 +2,10 @@ import { useState, useEffect } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
 import { SettleModal } from "@/components/easyui/settle-modal";
 import { updatePromoEntry, type PromoEntryDetail } from "@/services/promo";
+import { getTaxOptions, type PphRateItem } from "@/services/admin";
+import { PPN_TYPE_OPTIONS, computeTaxBreakdown, formatRupiah } from "@/lib/promo";
+import type { PpnType } from "@/types/promo";
+import { useAuthStore } from "@/store/useAuthStore";
 import { Button } from "@/components/ui/button";
 
 export interface EditPromoEntryModalProps {
@@ -17,10 +21,14 @@ export function EditPromoEntryModal({
   entry,
   onSuccess,
 }: EditPromoEntryModalProps) {
+  const divisionId = useAuthStore((state) => state.activeDivisionId) ?? "";
+  const isOffInvoice = entry.jenis_promo === "OFF_INVOICE";
+
   const [nominal, setNominal] = useState<number>(entry.nominal);
-  const [isPpnIncluded, setIsPpnIncluded] = useState<boolean>(
-    entry.is_ppn_included !== false,
-  );
+  const [ppnType, setPpnType] = useState<PpnType | "">(entry.ppn_type || "PPN_KELUARAN");
+  const [pphRateId, setPphRateId] = useState<string>(entry.pph_rate_id || "");
+  const [effectivePpnRate, setEffectivePpnRate] = useState<number>(entry.ppn_rate ?? 11);
+  const [pphRates, setPphRates] = useState<PphRateItem[]>([]);
   const [outletName, setOutletName] = useState(entry.outlet_name || "");
   const [noDokumen, setNoDokumen] = useState(entry.no_dokumen || "");
   const [tglDokumen, setTglDokumen] = useState(entry.tgl_dokumen ? entry.tgl_dokumen.slice(0, 10) : "");
@@ -28,18 +36,36 @@ export function EditPromoEntryModal({
     entry.periode && entry.periode.length === 7 ? entry.periode : "",
   );
   const [kriteria, setKriteria] = useState(entry.kriteria || "UMUM");
-  const [pphAmount, setPphAmount] = useState<string>(
-    entry.pph_amount != null ? String(entry.pph_amount) : "",
-  );
 
   const [saving, setSaving] = useState(false);
   const [submittingNow, setSubmittingNow] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!open || !divisionId) return;
+    let cancelled = false;
+    void getTaxOptions(divisionId)
+      .then((opts) => {
+        if (cancelled) return;
+        setEffectivePpnRate(entry.ppn_rate ?? opts.effective_ppn_rate);
+        setPphRates(opts.pph_rates);
+        if (!entry.pph_rate_id) {
+          const def = opts.pph_rates.find((r) => r.is_default) ?? opts.pph_rates[0];
+          if (def) setPphRateId((prev) => prev || def.id);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [open, divisionId, entry.ppn_rate, entry.pph_rate_id]);
+
+  useEffect(() => {
     if (open) {
       setNominal(entry.nominal);
-      setIsPpnIncluded(entry.is_ppn_included !== false);
+      setPpnType(isOffInvoice ? "" : (entry.ppn_type || "PPN_KELUARAN"));
+      setPphRateId(entry.pph_rate_id || "");
+      setEffectivePpnRate(entry.ppn_rate ?? 11);
       setOutletName(entry.outlet_name || "");
       setNoDokumen(entry.no_dokumen || "");
       setTglDokumen(entry.tgl_dokumen ? entry.tgl_dokumen.slice(0, 10) : "");
@@ -47,25 +73,22 @@ export function EditPromoEntryModal({
         entry.periode && entry.periode.length === 7 ? entry.periode : "",
       );
       setKriteria(entry.kriteria || "UMUM");
-      setPphAmount(entry.pph_amount != null ? String(entry.pph_amount) : "");
       setError(null);
     }
-  }, [open, entry]);
+  }, [open, entry, isOffInvoice]);
+
+  const selectedPphRate =
+    pphRates.find((r) => r.id === pphRateId)?.rate ?? entry.pph_rate ?? 0;
+  const preview = computeTaxBreakdown(
+    nominal,
+    isOffInvoice ? "" : (ppnType || "PPN_KELUARAN"),
+    effectivePpnRate,
+    selectedPphRate,
+  );
 
   const handleSubmit = async (submitNow: boolean) => {
     if (nominal <= 0) {
       setError("Nominal harus lebih dari 0.");
-      return;
-    }
-    const trimmedPph = pphAmount.trim();
-    const parsedPphAmount = trimmedPph !== "" ? parseFloat(trimmedPph) : null;
-    if (submitNow) {
-      if (parsedPphAmount === null || Number.isNaN(parsedPphAmount) || parsedPphAmount < 0) {
-        setError("Nominal PPh wajib diisi (isi 0 jika tidak ada PPh).");
-        return;
-      }
-    } else if (parsedPphAmount !== null && (Number.isNaN(parsedPphAmount) || parsedPphAmount < 0)) {
-      setError("Nominal PPh tidak boleh negatif.");
       return;
     }
 
@@ -79,13 +102,13 @@ export function EditPromoEntryModal({
     try {
       await updatePromoEntry(entry.id, {
         nominal,
-        is_ppn_included: isPpnIncluded,
+        ppn_type: isOffInvoice ? null : (ppnType || "PPN_KELUARAN"),
+        pph_rate_id: pphRateId || null,
         outlet_name: outletName.trim() || null,
         no_dokumen: noDokumen.trim() || null,
         tgl_dokumen: tglDokumen || null,
         periode_month: periodeMonth.trim() || null,
         kriteria: kriteria.trim() || "UMUM",
-        pph_amount: parsedPphAmount != null && !Number.isNaN(parsedPphAmount) ? parsedPphAmount : null,
         submit_now: submitNow,
       });
       onSuccess();
@@ -187,23 +210,25 @@ export function EditPromoEntryModal({
 
           <div>
             <label className="text-xs font-medium text-ink-11">
-              Perlakuan PPN
+              Jenis PPN (Tarif {effectivePpnRate}%)
             </label>
-            <div className="mt-2.5 flex items-center gap-2">
-              <input
-                id="edit-is-ppn"
-                type="checkbox"
-                checked={isPpnIncluded}
-                onChange={(e) => setIsPpnIncluded(e.target.checked)}
-                className="size-4 rounded border-line text-primary focus:ring-primary"
-              />
-              <label
-                htmlFor="edit-is-ppn"
-                className="cursor-pointer text-xs text-ink-12"
+            {isOffInvoice ? (
+              <div className="mt-1 rounded-lg border border-amber-300/60 bg-amber-500/10 p-2 text-xs text-amber-700 dark:text-amber-300">
+                Kategori Off Invoice: dipilih Admin saat Approval.
+              </div>
+            ) : (
+              <select
+                value={ppnType || "PPN_KELUARAN"}
+                onChange={(e) => setPpnType(e.target.value as PpnType)}
+                className="mt-1 w-full rounded-lg border border-line bg-panel p-2 text-sm text-ink-12 outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
               >
-                Nominal sudah termasuk PPN (Include PPN)
-              </label>
-            </div>
+                {PPN_TYPE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
 
           <div>
@@ -258,20 +283,23 @@ export function EditPromoEntryModal({
 
           <div>
             <label className="text-xs font-medium text-ink-11">
-              Nominal PPh (Rp) * <span className="font-normal text-ink-9">(isi 0 jika tidak ada)</span>
+              Tarif PPh
             </label>
-            <input
-              type="number"
-              min="0"
-              step="any"
-              value={pphAmount}
-              onChange={(e) => setPphAmount(e.target.value)}
-              placeholder="0"
+            <select
+              value={pphRateId}
+              onChange={(e) => setPphRateId(e.target.value)}
               className="mt-1 w-full rounded-lg border border-line bg-panel p-2 text-sm text-ink-12 outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
-            />
+            >
+              {pphRates.length === 0 && <option value="">Tanpa PPh (0%)</option>}
+              {pphRates.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name}
+                </option>
+              ))}
+            </select>
           </div>
 
-          <div className="sm:col-span-2">
+          <div>
             <label className="text-xs font-medium text-ink-11">
               Kriteria Klaim
             </label>
@@ -283,6 +311,21 @@ export function EditPromoEntryModal({
               <option value="UMUM">UMUM (Standar)</option>
               <option value="EXCLUSIVE">EXCLUSIVE (Khusus Key Account)</option>
             </select>
+          </div>
+
+          <div className="sm:col-span-2 grid grid-cols-3 gap-2 rounded-lg border border-line bg-ink-2/50 p-3 text-xs">
+            <div>
+              <span className="text-[11px] text-ink-10">DPP</span>
+              <p className="font-mono font-semibold text-ink-12">{formatRupiah(preview.dpp)}</p>
+            </div>
+            <div>
+              <span className="text-[11px] text-ink-10">PPN ({effectivePpnRate}%)</span>
+              <p className="font-mono font-semibold text-ink-12">{formatRupiah(preview.ppnIncludedInfo)}</p>
+            </div>
+            <div>
+              <span className="text-[11px] text-ink-10">PPh ({selectedPphRate}%)</span>
+              <p className="font-mono font-semibold text-ink-12">{formatRupiah(preview.pphAmount)}</p>
+            </div>
           </div>
         </div>
       </div>

@@ -7,7 +7,9 @@ import {
   updateMasterPromo,
   type MasterPromoPayload,
 } from "@/services/promo";
-import { type MasterPromo } from "@/types/promo";
+import { getTaxOptions, type PphRateItem } from "@/services/admin";
+import { PPN_TYPE_OPTIONS, computeTaxBreakdown, formatRupiah } from "@/lib/promo";
+import { type MasterPromo, type PpnType } from "@/types/promo";
 
 export interface MasterPromoModalProps {
   open: boolean;
@@ -86,8 +88,10 @@ export function MasterPromoModal({
   const [periodeMonth, setPeriodeMonth] = useState("");
   const [periodeStart, setPeriodeStart] = useState("");
   const [periodeEnd, setPeriodeEnd] = useState("");
-  const [isPpnIncluded, setIsPpnIncluded] = useState(false);
+  const [ppnType, setPpnType] = useState<PpnType>("PPN_KELUARAN");
   const [ppnRate, setPpnRate] = useState<number>(11);
+  const [pphRateId, setPphRateId] = useState<string>("");
+  const [pphRates, setPphRates] = useState<PphRateItem[]>([]);
   const [budgetGross, setBudgetGross] = useState<number | "">("");
   const [budgetDpp, setBudgetDpp] = useState<number | "">("");
   const [focusedBudget, setFocusedBudget] = useState<"gross" | "dpp" | null>(
@@ -104,6 +108,25 @@ export function MasterPromoModal({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!open || !divisionId) return;
+    let cancelled = false;
+    void getTaxOptions(divisionId)
+      .then((opts) => {
+        if (cancelled) return;
+        setPphRates(opts.pph_rates);
+        if (!promo) {
+          setPpnRate(opts.effective_ppn_rate);
+          const def = opts.pph_rates.find((r) => r.is_default) ?? opts.pph_rates[0];
+          if (def) setPphRateId(def.id);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [open, divisionId, promo]);
+
+  useEffect(() => {
     if (open) {
       if (promo) {
         setKodePromo(promo.kode_promo || "");
@@ -113,8 +136,12 @@ export function MasterPromoModal({
         setPeriodeMonth(promo.periode_month || "");
         setPeriodeStart(promo.periode_start ? promo.periode_start.slice(0, 10) : "");
         setPeriodeEnd(promo.periode_end ? promo.periode_end.slice(0, 10) : "");
-        setIsPpnIncluded(promo.is_ppn_included ?? false);
+        setPpnType(
+          promo.ppn_type ||
+            (promo.is_ppn_included ? "PPN_MASUKAN" : "PPN_KELUARAN"),
+        );
         setPpnRate(promo.ppn_rate ?? 11);
+        setPphRateId(promo.pph_rate_id || "");
         setBudgetGross(promo.budget_gross != null ? promo.budget_gross : "");
         setBudgetDpp(promo.budget_dpp != null ? promo.budget_dpp : "");
         setBudgetGrossText(
@@ -142,8 +169,8 @@ export function MasterPromoModal({
         setPeriodeMonth("");
         setPeriodeStart("");
         setPeriodeEnd("");
-        setIsPpnIncluded(false);
-        setPpnRate(11);
+        setPpnType("PPN_KELUARAN");
+        setPphRateId("");
         setBudgetGross("");
         setBudgetDpp("");
         setBudgetGrossText("");
@@ -158,6 +185,19 @@ export function MasterPromoModal({
     }
   }, [open, promo]);
 
+  const selectedPphRate =
+    pphRates.find((r) => r.id === pphRateId)?.rate ?? promo?.pph_rate ?? 0;
+
+  const recalcFromGross = (
+    val: number,
+    nextType: PpnType = ppnType,
+    nextPph: number = selectedPphRate,
+  ) => {
+    const bd = computeTaxBreakdown(val, nextType, ppnRate, nextPph);
+    setBudgetDpp(bd.dpp);
+    setBudgetDppText(String(bd.dpp));
+  };
+
   const handleGrossChange = (raw: string) => {
     setBudgetGrossText(raw);
     const val = parseBudgetInput(raw);
@@ -169,10 +209,7 @@ export function MasterPromoModal({
     }
     setBudgetGross(val);
     setIsBudgetLocked(val > 0);
-    const dpp = isPpnIncluded
-      ? Math.round((val / (1 + ppnRate / 100)) * 100) / 100
-      : val;
-    setBudgetDpp(dpp);
+    recalcFromGross(val);
   };
 
   const handleDppChange = (raw: string) => {
@@ -186,10 +223,12 @@ export function MasterPromoModal({
     }
     setBudgetDpp(val);
     setIsBudgetLocked(val > 0);
-    const gross = isPpnIncluded
-      ? Math.round(val * (1 + ppnRate / 100) * 100) / 100
-      : val;
+    const gross =
+      ppnType === "PPN_KELUARAN"
+        ? val
+        : Math.round(val * (1 + (ppnRate - selectedPphRate) / 100) * 100) / 100;
     setBudgetGross(gross);
+    setBudgetGrossText(String(gross));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -236,7 +275,8 @@ export function MasterPromoModal({
       periode_month: periodeType === "MONTH" ? periodeMonth || null : null,
       periode_start: periodeType === "RANGE" ? periodeStart || null : null,
       periode_end: periodeType === "RANGE" ? periodeEnd || null : null,
-      is_ppn_included: isPpnIncluded,
+      ppn_type: ppnType,
+      pph_rate_id: pphRateId || null,
       allow_multi_entri: allowMultiEntri,
       max_entri: allowMultiEntri
         ? unlimitedEntri
@@ -490,37 +530,96 @@ export function MasterPromoModal({
             </div>
           </div>
 
-          <div className="sm:col-span-2 flex items-center gap-2">
-            <input
-              id="master-ppn-inc"
-              type="checkbox"
-              checked={isPpnIncluded}
-              onChange={(e) => {
-                const checked = e.target.checked;
-                setIsPpnIncluded(checked);
-                const dppBase =
-                  budgetDpp !== ""
-                    ? Number(budgetDpp)
-                    : budgetGross !== ""
-                      ? Number(budgetGross)
-                      : null;
-                if (dppBase !== null && !Number.isNaN(dppBase)) {
-                  if (budgetDpp === "") {
-                    setBudgetDpp(dppBase);
-                    setBudgetDppText(String(dppBase));
+          <div className="sm:col-span-2 grid grid-cols-1 gap-3 sm:grid-cols-3 rounded-xl border border-line bg-ink-2/30 p-3.5">
+            <div>
+              <label className="text-xs font-medium text-ink-11">
+                Jenis PPN
+              </label>
+              <select
+                value={ppnType}
+                onChange={(e) => {
+                  const nextType = e.target.value as PpnType;
+                  setPpnType(nextType);
+                  if (budgetGross !== "") {
+                    recalcFromGross(Number(budgetGross), nextType, selectedPphRate);
                   }
-                  const gross = checked
-                    ? Math.round(dppBase * (1 + ppnRate / 100) * 100) / 100
-                    : dppBase;
-                  setBudgetGross(gross);
-                  setBudgetGrossText(String(gross));
-                }
-              }}
-              className="h-4 w-4 rounded border-line"
-            />
-            <label htmlFor="master-ppn-inc" className="text-xs text-ink-10">
-              Tambah PPN ({ppnRate}%) ke Budget Gross (Budget plus PPN). Kosongkan jika program tanpa batas budget.
-            </label>
+                }}
+                className="mt-1 w-full rounded-lg border border-line bg-panel p-2 text-xs text-ink-12 outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
+              >
+                {PPN_TYPE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="text-xs font-medium text-ink-11">
+                Tarif PPN (Read-Only)
+              </label>
+              <input
+                type="text"
+                readOnly
+                disabled
+                value={`${ppnRate}%${isEdit ? " (Snapshot)" : " (Setting Divisi)"}`}
+                className="mt-1 w-full rounded-lg border border-line bg-ink-3 p-2 text-xs font-mono text-ink-11 cursor-not-allowed"
+              />
+            </div>
+
+            <div>
+              <label className="text-xs font-medium text-ink-11">
+                Tarif PPh
+              </label>
+              <select
+                value={pphRateId}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  setPphRateId(nextId);
+                  const nextRate = pphRates.find((r) => r.id === nextId)?.rate ?? 0;
+                  if (budgetGross !== "") {
+                    recalcFromGross(Number(budgetGross), ppnType, nextRate);
+                  }
+                }}
+                className="mt-1 w-full rounded-lg border border-line bg-panel p-2 text-xs text-ink-12 outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
+              >
+                {pphRates.length === 0 && (
+                  <option value="">Tanpa PPh (0%)</option>
+                )}
+                {pphRates.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {budgetGross !== "" && Number(budgetGross) > 0 && (() => {
+              const bd = computeTaxBreakdown(
+                Number(budgetGross),
+                ppnType,
+                ppnRate,
+                selectedPphRate,
+              );
+              return (
+                <div className="sm:col-span-3 grid grid-cols-3 gap-2 rounded-lg border border-line bg-panel p-2.5 text-xs">
+                  <div>
+                    <span className="text-[11px] text-ink-10">DPP (Plafon)</span>
+                    <p className="font-mono font-semibold text-ink-12">{formatRupiah(bd.dpp)}</p>
+                  </div>
+                  <div>
+                    <span className="text-[11px] text-ink-10">
+                      {ppnType === "PPN_DIRECT" ? "PPN Info (Claim Rp 0)" : `PPN (${ppnRate}%)`}
+                    </span>
+                    <p className="font-mono font-semibold text-ink-12">{formatRupiah(bd.ppnIncludedInfo)}</p>
+                  </div>
+                  <div>
+                    <span className="text-[11px] text-ink-10">PPh ({selectedPphRate}%)</span>
+                    <p className="font-mono font-semibold text-ink-12">{formatRupiah(bd.pphAmount)}</p>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
           <div className="sm:col-span-2 rounded-xl border border-line bg-ink-2/30 p-3.5 space-y-3">

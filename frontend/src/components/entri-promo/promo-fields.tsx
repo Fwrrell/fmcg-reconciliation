@@ -1,30 +1,30 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Info, PenLine, ReceiptText } from "lucide-react";
 import { checkMasterPromoCode } from "@/services/promo";
+import { getTaxOptions, type PphRateItem } from "@/services/admin";
 import {
   FormItem,
   FormLabel,
   FormMessage,
   Input,
   Select,
-  Switch,
   Textarea,
 } from "@/components/ui/form";
 import {
   LOW_CONFIDENCE_THRESHOLD,
+  PPN_TYPE_OPTIONS,
   PROMO_TYPE_OPTIONS,
-  computeTax,
+  computeTaxBreakdown,
   formatRupiah,
   parseNumericInput,
-  parseTaxRate,
   sanitizeNumericInput,
-  sanitizeTaxRate,
 } from "@/lib/promo";
 import { SourceChip } from "./draft-badges";
 import { PromoCodeCombobox } from "./promo-code-combobox";
 import type {
   CheckMasterPromoCodeResult,
   MasterPromo,
+  PpnType,
   PromoDraft,
   PromoFieldErrors,
   PromoFormField,
@@ -57,6 +57,27 @@ export function PromoFields({
   onCheckResolved,
 }: PromoFieldsProps) {
   const [checkResult, setCheckResult] = useState<CheckMasterPromoCodeResult | null>(null);
+  const [effectivePpnRate, setEffectivePpnRate] = useState<number>(11);
+  const [pphRates, setPphRates] = useState<PphRateItem[]>([]);
+
+  useEffect(() => {
+    if (!divisionId) return;
+    let cancelled = false;
+    void getTaxOptions(divisionId)
+      .then((opts) => {
+        if (cancelled) return;
+        setEffectivePpnRate(opts.effective_ppn_rate);
+        setPphRates(opts.pph_rates);
+        if (!values.pphRateId) {
+          const def = opts.pph_rates.find((r) => r.is_default) ?? opts.pph_rates[0];
+          if (def) onChange({ pphRateId: def.id }, "master");
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [divisionId]);
 
   useEffect(() => {
     const code = values.promoCode.trim();
@@ -99,17 +120,18 @@ export function PromoFields({
       ? checkResult.promo
       : null;
   const grossAmount = parseNumericInput(values.grossAmount);
-  const taxRate = parseTaxRate(values.taxRate);
-  const tax = computeTax(grossAmount, values.useTax, taxRate);
-
-  const pphAmountNum =
-    values.pphAmount.trim() !== "" ? parseNumericInput(values.pphAmount) : 0;
-  const ppnAmount = values.useTax ? tax.taxAmount : 0;
-  const netto = tax.dpp + ppnAmount - pphAmountNum;
-
-  const handlePphAmountChange = (raw: string) => {
-    onChange({ pphAmount: sanitizeNumericInput(raw) }, "manual");
-  };
+  const isOffInvoice = values.promoType === "OFF_INVOICE";
+  const selectedPphItem = pphRates.find((r) => r.id === values.pphRateId);
+  const pphRate = selectedPphItem?.rate ?? 0;
+  const effectivePpnType = isOffInvoice
+    ? ""
+    : (values.ppnType || "PPN_KELUARAN");
+  const breakdown = computeTaxBreakdown(
+    grossAmount,
+    effectivePpnType,
+    effectivePpnRate,
+    pphRate,
+  );
   // Low confidence is a ring, not a fill: the field keeps reading as a well.
   const warningClassName =
     "ring-1 ring-[var(--status-review-edge)] focus:ring-[var(--status-review-edge)]";
@@ -384,61 +406,60 @@ export function PromoFields({
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <div className="rounded-xl bg-ink-2 p-4">
-          <Switch
-            checked={values.useTax}
-            disabled={disabled}
-            label="Nominal sudah termasuk PPN"
-            onChange={(checked) => onChange({ useTax: checked }, "manual")}
-          />
+        <div className="rounded-xl bg-ink-2 p-4 space-y-2">
+          <div className="flex items-center justify-between text-xs font-medium text-ink-12">
+            <span>Perlakuan PPN</span>
+            <span className="font-mono text-[11px] text-ink-10">
+              Tarif Divisi: {effectivePpnRate}% (Otomatis)
+            </span>
+          </div>
 
-          {values.useTax && (
-            <FormItem className="mt-3">
-              <FormLabel htmlFor="promo-tax-rate" required>
-                Tarif PPN
-              </FormLabel>
-              <Input
-                id="promo-tax-rate"
-                inputMode="decimal"
-                value={values.taxRate}
+          {isOffInvoice ? (
+            <div className="rounded-lg border border-amber-300/60 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+              Kategori <strong>Off Invoice</strong>: jenis PPN akan ditentukan oleh Admin saat Approval.
+            </div>
+          ) : (
+            <FormItem>
+              <FormLabel htmlFor="promo-ppn-type">Jenis PPN</FormLabel>
+              <Select
+                id="promo-ppn-type"
+                value={values.ppnType || "PPN_KELUARAN"}
+                options={PPN_TYPE_OPTIONS}
                 disabled={disabled}
-                error={Boolean(errors?.taxRate)}
-                placeholder="11"
-                rightIcon={
-                  <span className="text-xs font-medium text-ink-11">%</span>
-                }
+                error={Boolean(errors?.ppnType)}
                 onChange={(event) =>
                   onChange(
-                    { taxRate: sanitizeTaxRate(event.target.value) },
+                    { ppnType: event.target.value as PpnType },
                     "manual",
                   )
                 }
               />
-              <FormMessage error={errors?.taxRate} />
+              <FormMessage error={errors?.ppnType} />
             </FormItem>
           )}
         </div>
 
-        <div className="rounded-xl bg-ink-2 p-4 space-y-3">
+        <div className="rounded-xl bg-ink-2 p-4 space-y-2">
           <span className="text-xs font-medium text-ink-12">
             Pajak Penghasilan (PPh)
           </span>
           <FormItem>
-            <FormLabel htmlFor="promo-pph-amount" required>
-              Nominal PPh (Rp) — isi 0 jika tidak ada
-            </FormLabel>
-            <Input
-              id="promo-pph-amount"
-              inputMode="numeric"
-              value={values.pphAmount}
-              disabled={disabled}
-              placeholder="0"
-              leftIcon={
-                <span className="text-xs font-medium text-ink-11">Rp</span>
+            <FormLabel htmlFor="promo-pph-rate">Tarif PPh</FormLabel>
+            <Select
+              id="promo-pph-rate"
+              value={values.pphRateId}
+              options={
+                pphRates.length > 0
+                  ? pphRates.map((r) => ({ value: r.id, label: r.name }))
+                  : [{ value: "", label: "Tanpa PPh (0%)" }]
               }
-              onChange={(event) => handlePphAmountChange(event.target.value)}
+              disabled={disabled}
+              error={Boolean(errors?.pphRateId)}
+              onChange={(event) =>
+                onChange({ pphRateId: event.target.value }, "manual")
+              }
             />
-            <FormMessage error={errors?.pphAmount} />
+            <FormMessage error={errors?.pphRateId} />
           </FormItem>
         </div>
       </div>
@@ -452,33 +473,37 @@ export function PromoFields({
           <div>
             <dt className="text-[11px] text-ink-10">DPP</dt>
             <dd className="tabular mt-0.5 text-sm font-medium text-ink-12">
-              {formatRupiah(tax.dpp)}
+              {formatRupiah(breakdown.dpp)}
             </dd>
           </div>
-          {values.useTax && (
-            <div>
-              <dt className="text-[11px] text-ink-10">PPN ({tax.rate}%)</dt>
-              <dd className="tabular mt-0.5 text-sm font-medium text-ink-12">
-                {formatRupiah(tax.taxAmount)}
-              </dd>
-            </div>
-          )}
           <div>
-            <dt className="text-[11px] text-ink-10">PPh (Manual)</dt>
+            <dt className="text-[11px] text-ink-10">
+              {isOffInvoice
+                ? "PPN (Menunggu Approval)"
+                : effectivePpnType === "PPN_DIRECT"
+                  ? "PPN Info (Claim Rp 0)"
+                  : `PPN (${effectivePpnRate}%)`}
+            </dt>
             <dd className="tabular mt-0.5 text-sm font-medium text-ink-12">
-              {formatRupiah(pphAmountNum)}
+              {formatRupiah(breakdown.ppnIncludedInfo)}
             </dd>
           </div>
           <div>
-            <dt className="text-[11px] text-ink-10">Bruto</dt>
+            <dt className="text-[11px] text-ink-10">PPh ({pphRate}%)</dt>
+            <dd className="tabular mt-0.5 text-sm font-medium text-ink-12">
+              {formatRupiah(breakdown.pphAmount)}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-[11px] text-ink-10">Nilai Input</dt>
             <dd className="tabular mt-0.5 text-sm font-medium text-ink-12">
               {formatRupiah(grossAmount)}
             </dd>
           </div>
           <div className="col-span-2 sm:col-span-1">
-            <dt className="text-[11px] text-ink-10">Netto (DPP + PPN - PPh)</dt>
+            <dt className="text-[11px] text-ink-10">Estimasi Claim</dt>
             <dd className="tabular mt-0.5 text-sm font-semibold text-ink-12">
-              {formatRupiah(netto)}
+              {formatRupiah(breakdown.claimTotal)}
             </dd>
           </div>
         </dl>

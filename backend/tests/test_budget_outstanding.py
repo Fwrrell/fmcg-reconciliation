@@ -445,7 +445,11 @@ def test_entri_realisasi_claim_separate_quotas_hidden_and_detail(budget_env):
     assert r_over.get_json()["error"]["code"] == "BUDGET_EXCEEDED"
 
     # 3. Approve E1 and roll it up to Realisasi -> no double counting; entri hidden; Realisasi 6M + Manual Realisasi 4M = 10M
-    assert client.post(f"/api/promo/entri/{e1_id}/approve", headers=checker_hdr).status_code == 200
+    assert client.post(
+        f"/api/promo/entri/{e1_id}/approve",
+        json={"ppn_type": "PPN_KELUARAN"},
+        headers=checker_hdr,
+    ).status_code == 200
     gen_res = RealisasiService.generate_from_kwitansi(div.id, "2026-09", maker.id, [promo.id])
     assert gen_res["created_count"] == 1
     assert get_budget_usage([promo.id])[promo.id] == Decimal("6000000.00")
@@ -1002,19 +1006,19 @@ def test_manual_pph_required_accepts_zero_and_rejects_empty(budget_env):
     tok = create_access_token(maker, div.id)
     headers = {"Authorization": f"Bearer {tok}", "X-Division-Id": str(div.id)}
 
-    # Submit with empty pph_amount fails 422
-    bad_empty = client.post(
+    # Invalid pph_rate_id fails 422
+    bad_pph_id = client.post(
         "/api/promo/entri/manual",
         headers=headers,
         json={
             "division_id": str(div.id),
             "promo_id": str(promo.id),
             "nominal": 200000,
-            "pph_amount": "",
+            "pph_rate_id": "not-a-uuid",
             "submit_now": True,
         },
     )
-    assert bad_empty.status_code == 422
+    assert bad_pph_id.status_code == 422
 
     # Submit with negative pph_amount fails 422
     bad_neg = client.post(
@@ -1030,7 +1034,7 @@ def test_manual_pph_required_accepts_zero_and_rejects_empty(budget_env):
     )
     assert bad_neg.status_code == 422
 
-    # Submit with 0 PPh succeeds and pph_rate stays None
+    # Submit without pph_rate_id defaults to 0% PPh
     ok_zero = client.post(
         "/api/promo/entri/manual",
         headers=headers,
@@ -1038,7 +1042,6 @@ def test_manual_pph_required_accepts_zero_and_rejects_empty(budget_env):
             "division_id": str(div.id),
             "promo_id": str(promo.id),
             "nominal": 200000,
-            "pph_amount": 0,
             "submit_now": True,
         },
     )
@@ -1046,4 +1049,4 @@ def test_manual_pph_required_accepts_zero_and_rejects_empty(budget_env):
     entri_id = uuid.UUID(ok_zero.get_json()["data"]["entri_id"])
     saved = db.session.get(PromoEntri, entri_id)
     assert float(saved.pph_amount) == 0.0
-    assert saved.pph_rate is None
+    assert float(saved.pph_rate) == 0.0

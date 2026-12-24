@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Edit3, FileText, History, Info, Loader2 } from "lucide-react";
@@ -14,6 +14,9 @@ import {
   type PromoEntryRow,
   type PromoEntryDetail,
 } from "@/services/promo";
+import { getTaxOptions, type PphRateItem } from "@/services/admin";
+import { PPN_TYPE_LABEL, PPN_TYPE_OPTIONS, computeTaxBreakdown, formatRupiah } from "@/lib/promo";
+import type { PpnType } from "@/types/promo";
 import { useAuthStore } from "@/store/useAuthStore";
 import { can, roleFor } from "@/lib/permissions";
 import { Button } from "@/components/ui/button";
@@ -38,6 +41,10 @@ export default function EntriDetailPage() {
   const [rejectOpen, setRejectOpen] = useState(false);
   const [reason, setReason] = useState("");
   const [editModalOpen, setEditModalOpen] = useState(false);
+  const [curatePpnType, setCuratePpnType] = useState<PpnType | "">("");
+  const [curatePphRateId, setCuratePphRateId] = useState<string>("");
+  const [pphRates, setPphRates] = useState<PphRateItem[]>([]);
+  const [effectivePpnRate, setEffectivePpnRate] = useState<number>(11);
 
   const {
     data: entry,
@@ -65,12 +72,47 @@ export default function EntriDetailPage() {
       : undefined,
   });
 
+  useEffect(() => {
+    if (!activeDivisionId) return;
+    let cancelled = false;
+    void getTaxOptions(activeDivisionId)
+      .then((opts) => {
+        if (cancelled) return;
+        setPphRates(opts.pph_rates);
+        setEffectivePpnRate(opts.effective_ppn_rate);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [activeDivisionId]);
+
+  useEffect(() => {
+    if (!entry) return;
+    setCuratePpnType(entry.ppn_type ?? "");
+    const defPph = pphRates.find((r) => r.is_default)?.id ?? pphRates[0]?.id ?? "";
+    setCuratePphRateId(entry.pph_rate_id ?? defPph);
+  }, [entry?.id, entry?.ppn_type, entry?.pph_rate_id, pphRates]);
+
   const handleApprove = async () => {
-    if (!id) return;
+    if (!id || !entry) return;
+    const isOffInv = entry.jenis_promo === "OFF_INVOICE";
+    if (isOffInv && !curatePpnType) {
+      setActionError("Pilih Jenis PPN terlebih dahulu sebelum menyetujui entri OFF_INVOICE.");
+      return;
+    }
     setBusy(true);
     setActionError(null);
     try {
-      await approvePromoEntry(id);
+      await approvePromoEntry(
+        id,
+        isOffInv
+          ? {
+              ppn_type: curatePpnType as PpnType,
+              pph_rate_id: curatePphRateId || null,
+            }
+          : undefined,
+      );
       await queryClient.invalidateQueries({ queryKey: ["promo-entry", id] });
       await refetch();
     } catch (err) {
@@ -157,8 +199,18 @@ export default function EntriDetailPage() {
     },
     { label: "Sumber Entri", value: entry.source || "–" },
     {
-      label: "Perlakuan PPN",
-      value: entry.is_ppn_included !== false ? "Include PPN" : "Exclude PPN",
+      label: "Jenis PPN",
+      value: entry.ppn_type
+        ? `${PPN_TYPE_LABEL[entry.ppn_type] ?? entry.ppn_type} (${entry.ppn_rate ?? effectivePpnRate}%)`
+        : "Belum ditentukan (Menunggu Approval)",
+    },
+    {
+      label: "DPP",
+      value: entry.dpp_amount != null ? formatRupiah(entry.dpp_amount) : "–",
+    },
+    {
+      label: "PPN Terurai",
+      value: entry.ppn_amount != null ? formatRupiah(entry.ppn_amount) : "–",
     },
     { label: "Kriteria", value: entry.kriteria || "UMUM" },
     { label: "Dibuat Oleh", value: entry.created_by || "–" },
@@ -166,9 +218,13 @@ export default function EntriDetailPage() {
       label: "Tanggal Input",
       value: entry.created_at ? new Date(entry.created_at).toLocaleString("id-ID") : "–",
     },
-    ...(entry.pph_amount != null
-      ? [{ label: "PPH", value: `Rp ${entry.pph_amount.toLocaleString("id-ID")}` }]
-      : []),
+    {
+      label: "PPh",
+      value:
+        entry.pph_amount != null
+          ? `${entry.pph_name ? `${entry.pph_name} · ` : ""}${formatRupiah(entry.pph_amount)}`
+          : "–",
+    },
   ];
 
   return (
@@ -373,24 +429,94 @@ export default function EntriDetailPage() {
 
         {/* Decision Actions */}
         {canDecide && (
-          <div className="mt-6 flex flex-wrap gap-2 border-t border-line pt-4">
-            <Button
-              type="button"
-              variant="default"
-              onClick={() => void handleApprove()}
-              disabled={busy}
-            >
-              Setujui Entri
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              className="border-[var(--status-rejected-border)] text-[var(--status-rejected-text)] hover:bg-[var(--status-rejected-tint)]"
-              onClick={() => setRejectOpen(true)}
-              disabled={busy}
-            >
-              Tolak Entri
-            </Button>
+          <div className="mt-6 space-y-4 border-t border-line pt-4">
+            {entry.jenis_promo === "OFF_INVOICE" && (() => {
+              const chosenPphRate =
+                pphRates.find((r) => r.id === curatePphRateId)?.rate ?? entry.pph_rate ?? 0;
+              const ppnRateUsed = entry.ppn_rate ?? effectivePpnRate;
+              const preview = computeTaxBreakdown(
+                entry.nominal,
+                curatePpnType,
+                ppnRateUsed,
+                chosenPphRate,
+              );
+              return (
+                <div className="rounded-xl border border-amber-300/60 bg-amber-500/5 p-4 space-y-3">
+                  <div className="text-xs font-semibold text-ink-12">
+                    Kurasi Pajak Wajib (Off Invoice)
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="block text-[11px] font-medium text-ink-10 mb-1">
+                        Jenis PPN ({ppnRateUsed}%) *
+                      </label>
+                      <select
+                        value={curatePpnType}
+                        onChange={(e) => setCuratePpnType(e.target.value as PpnType | "")}
+                        className="h-9 w-full rounded-lg border border-line bg-panel px-2.5 text-xs text-ink-12"
+                      >
+                        <option value="">-- Pilih Jenis PPN --</option>
+                        {PPN_TYPE_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-ink-10 mb-1">
+                        Tarif PPh
+                      </label>
+                      <select
+                        value={curatePphRateId}
+                        onChange={(e) => setCuratePphRateId(e.target.value)}
+                        className="h-9 w-full rounded-lg border border-line bg-panel px-2.5 text-xs text-ink-12"
+                      >
+                        {pphRates.length === 0 && <option value="">Tanpa PPh (0%)</option>}
+                        {pphRates.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 rounded-lg border border-line bg-panel p-2.5 text-xs">
+                    <div>
+                      <span className="text-[11px] text-ink-10">DPP</span>
+                      <p className="font-mono font-semibold text-ink-12">{formatRupiah(preview.dpp)}</p>
+                    </div>
+                    <div>
+                      <span className="text-[11px] text-ink-10">PPN</span>
+                      <p className="font-mono font-semibold text-ink-12">{formatRupiah(preview.ppnIncludedInfo)}</p>
+                    </div>
+                    <div>
+                      <span className="text-[11px] text-ink-10">PPh</span>
+                      <p className="font-mono font-semibold text-ink-12">{formatRupiah(preview.pphAmount)}</p>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                variant="default"
+                onClick={() => void handleApprove()}
+                disabled={busy || (entry.jenis_promo === "OFF_INVOICE" && !curatePpnType)}
+              >
+                Setujui Entri
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                className="border-[var(--status-rejected-border)] text-[var(--status-rejected-text)] hover:bg-[var(--status-rejected-tint)]"
+                onClick={() => setRejectOpen(true)}
+                disabled={busy}
+              >
+                Tolak Entri
+              </Button>
+            </div>
           </div>
         )}
 

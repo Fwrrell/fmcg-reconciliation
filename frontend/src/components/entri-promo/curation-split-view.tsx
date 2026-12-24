@@ -10,7 +10,6 @@ import {
   getMimeLabel,
   getMissingFields,
   parseNumericInput,
-  parseTaxRate,
 } from "@/lib/promo";
 import { DraftStatusBadge } from "./draft-badges";
 import { PromoFields } from "./promo-fields";
@@ -66,15 +65,6 @@ export function CurationSplitView({
     }
     if (parseNumericInput(draft.grossAmount) <= 0) {
       fieldErrors.grossAmount = "Nominal harus lebih dari 0.";
-    }
-    if (draft.pphAmount.trim() === "" || parseNumericInput(draft.pphAmount) < 0) {
-      fieldErrors.pphAmount = "Nominal PPh wajib diisi (isi 0 jika tidak ada PPh).";
-    }
-    if (draft.useTax) {
-      const rate = parseTaxRate(draft.taxRate);
-      if (rate <= 0 || rate > 100) {
-        fieldErrors.taxRate = "Tarif PPN harus antara 1 dan 100.";
-      }
     }
   }
 

@@ -10,7 +10,9 @@ import { SettleModal } from "@/components/easyui/settle-modal";
 import { Skeleton } from "@/components/easyui/skeleton";
 import { Button } from "@/components/ui/button";
 import { FormLabel, Input, Textarea } from "@/components/ui/form";
-import { formatRupiah } from "@/lib/promo";
+import { PPN_TYPE_LABEL, PPN_TYPE_OPTIONS, computeTaxBreakdown, formatRupiah } from "@/lib/promo";
+import { getTaxOptions, type PphRateItem } from "@/services/admin";
+import type { PpnType } from "@/types/promo";
 import {
   approveImportBatch,
   approvePromoEntry,
@@ -50,6 +52,26 @@ export default function ApprovalPage() {
     useState<ImportBatchItem | null>(null);
   const [batchReason, setBatchReason] = useState("");
   const [batchReasonError, setBatchReasonError] = useState<string | null>(null);
+  const [pphRates, setPphRates] = useState<PphRateItem[]>([]);
+  const [effectivePpnRate, setEffectivePpnRate] = useState<number>(11);
+  const [taxDrafts, setTaxDrafts] = useState<
+    Record<string, { ppnType: PpnType | ""; pphRateId: string }>
+  >({});
+
+  useEffect(() => {
+    if (!divisionId) return;
+    let cancelled = false;
+    void getTaxOptions(divisionId)
+      .then((opts) => {
+        if (cancelled) return;
+        setPphRates(opts.pph_rates);
+        setEffectivePpnRate(opts.effective_ppn_rate);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [divisionId]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setKeyword(search.trim()), 350);
@@ -95,18 +117,49 @@ export default function ApprovalPage() {
     }
   }, [tab, load, loadBatches]);
 
-  const handleApprove = async (row: PromoEntryRow) => {
-    setBusyId(row.id);
-    setActionError(null);
-    try {
-      await approvePromoEntry(row.id);
-      await load();
-    } catch (err) {
-      setActionError(getApiErrorMessage(err, "Gagal menyetujui entri."));
-    } finally {
-      setBusyId(null);
-    }
-  };
+  const defaultPphId =
+    pphRates.find((r) => r.is_default)?.id ?? pphRates[0]?.id ?? "";
+
+  const getRowTax = useCallback(
+    (row: PromoEntryRow) => {
+      const override = taxDrafts[row.id];
+      return {
+        ppnType: (override ? override.ppnType : (row.ppn_type ?? "")) as PpnType | "",
+        pphRateId: override ? override.pphRateId : (row.pph_rate_id ?? defaultPphId),
+      };
+    },
+    [taxDrafts, defaultPphId],
+  );
+
+  const handleApprove = useCallback(
+    async (row: PromoEntryRow) => {
+      const isOffInv = row.jenis_promo === "OFF_INVOICE";
+      const tax = getRowTax(row);
+      if (isOffInv && !tax.ppnType) {
+        setActionError("Pilih Jenis PPN untuk entri OFF_INVOICE sebelum menyetujui.");
+        return;
+      }
+      setBusyId(row.id);
+      setActionError(null);
+      try {
+        await approvePromoEntry(
+          row.id,
+          isOffInv
+            ? {
+                ppn_type: tax.ppnType as PpnType,
+                pph_rate_id: tax.pphRateId || null,
+              }
+            : undefined,
+        );
+        await load();
+      } catch (err) {
+        setActionError(getApiErrorMessage(err, "Gagal menyetujui entri."));
+      } finally {
+        setBusyId(null);
+      }
+    },
+    [getRowTax, load],
+  );
 
   const handleReject = async () => {
     if (!rejecting) return;
@@ -214,22 +267,111 @@ export default function ApprovalPage() {
       },
       {
         key: "nominal",
-        header: "Nominal",
+        header: "Nominal & Pajak",
         align: "right",
         accessor: (r) => r.nominal,
-        cell: (r) => (
-          <span className="tabular font-medium text-neutral-900 dark:text-neutral-100">
-            {formatRupiah(r.nominal)}
-          </span>
-        ),
-        width: "140px",
+        cell: (r) => {
+          const isOffInv = r.jenis_promo === "OFF_INVOICE";
+          const tax = getRowTax(r);
+          const pphRateVal =
+            pphRates.find((p) => p.id === tax.pphRateId)?.rate ?? r.pph_rate ?? 0;
+          const ppnRateVal = r.ppn_rate ?? effectivePpnRate;
+          const bd = computeTaxBreakdown(
+            r.nominal,
+            tax.ppnType || (isOffInv ? "" : "PPN_KELUARAN"),
+            ppnRateVal,
+            pphRateVal,
+          );
+          return (
+            <div className="space-y-0.5 text-right">
+              <div className="tabular font-medium text-neutral-900 dark:text-neutral-100">
+                {formatRupiah(r.nominal)}
+              </div>
+              <div className="text-[10px] text-neutral-500 tabular">
+                DPP {formatRupiah(bd.dpp)} · PPN {formatRupiah(bd.ppnIncludedInfo)} · PPh {formatRupiah(bd.pphAmount)}
+              </div>
+            </div>
+          );
+        },
+        width: "210px",
+      },
+      {
+        key: "tax_curation",
+        header: "Kurasi Pajak (PPN & PPh)",
+        sortable: false,
+        accessor: (r) => r.ppn_type ?? "",
+        cell: (r) => {
+          const isOffInv = r.jenis_promo === "OFF_INVOICE";
+          const isOwn = ownEntry(r);
+          const tax = getRowTax(r);
+          if (!isOffInv) {
+            return (
+              <div className="text-[11px] text-neutral-600 dark:text-neutral-300">
+                <div>{PPN_TYPE_LABEL[r.ppn_type ?? "PPN_KELUARAN"] ?? "PPN Keluaran"}</div>
+                <div className="text-[10px] text-neutral-400">
+                  {r.pph_name || `PPh ${r.pph_rate ?? 0}%`}
+                </div>
+              </div>
+            );
+          }
+          return (
+            <div
+              className="flex flex-col gap-1"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <select
+                value={tax.ppnType}
+                disabled={isOwn || busyId === r.id}
+                onChange={(e) =>
+                  setTaxDrafts((prev) => ({
+                    ...prev,
+                    [r.id]: {
+                      ppnType: e.target.value as PpnType | "",
+                      pphRateId: tax.pphRateId,
+                    },
+                  }))
+                }
+                className="h-7 rounded border border-neutral-200 bg-white px-2 text-[11px] text-neutral-800 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+              >
+                <option value="">-- Pilih PPN (Wajib) --</option>
+                {PPN_TYPE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={tax.pphRateId}
+                disabled={isOwn || busyId === r.id}
+                onChange={(e) =>
+                  setTaxDrafts((prev) => ({
+                    ...prev,
+                    [r.id]: {
+                      ppnType: tax.ppnType,
+                      pphRateId: e.target.value,
+                    },
+                  }))
+                }
+                className="h-7 rounded border border-neutral-200 bg-white px-2 text-[11px] text-neutral-800 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+              >
+                {pphRates.length === 0 && <option value="">Tanpa PPh (0%)</option>}
+                {pphRates.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          );
+        },
+        width: "220px",
       },
       {
         key: "status",
         header: "Status",
         accessor: (r) => r.status,
         cell: (r) => <StatusBadge status={r.status} />,
-        width: "120px",
+        width: "110px",
       },
       {
         key: "actions",
@@ -241,17 +383,26 @@ export default function ApprovalPage() {
           if (isOwn) {
             return <span className="text-xs text-neutral-400">Entri sendiri</span>;
           }
+          const isOffInv = r.jenis_promo === "OFF_INVOICE";
+          const tax = getRowTax(r);
+          const missingPpnType = isOffInv && !tax.ppnType;
           return (
             <div className="flex items-center justify-end gap-1.5">
               <Button
                 variant="outline"
                 size="sm"
-                disabled={busyId === r.id}
+                disabled={busyId === r.id || missingPpnType}
+                title={
+                  missingPpnType
+                    ? "Pilih Jenis PPN terlebih dahulu untuk OFF_INVOICE"
+                    : "Setujui entri"
+                }
                 onClick={(e) => {
                   e.stopPropagation();
                   void handleApprove(r);
                 }}
                 leftIcon={<Check className="size-3.5 text-emerald-600" />}
+                className="whitespace-nowrap"
               >
                 Setujui
               </Button>
@@ -267,6 +418,7 @@ export default function ApprovalPage() {
                   setActionError(null);
                 }}
                 leftIcon={<X className="size-3.5" />}
+                className="whitespace-nowrap"
               >
                 Tolak
               </Button>
@@ -276,7 +428,7 @@ export default function ApprovalPage() {
         width: "180px",
       },
     ],
-    [busyId, user?.username, user?.full_name, handleApprove]
+    [busyId, user?.username, user?.full_name, handleApprove, getRowTax, pphRates, effectivePpnRate]
   );
 
   const batchColumns = useMemo<DataTableColumn<ImportBatchItem>[]>(

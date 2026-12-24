@@ -173,6 +173,7 @@ def run_e2e_test():
         print("[8] Supervisor approving promo entry...")
         res = client.post(
             f"/api/promo/entri/{entri_id}/approve",
+            json={"ppn_type": "PPN_MASUKAN"},
             headers={"Authorization": f"Bearer {spv_token}"},
         )
         assert res.status_code == 200, f"Supervisor approve failed: {res.data}"

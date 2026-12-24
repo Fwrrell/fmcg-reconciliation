@@ -14,6 +14,20 @@ export const PROMO_TYPE_LABEL: Record<string, string> = {
   REMOVAL: "Removal",
 };
 
+export type PpnType = "PPN_KELUARAN" | "PPN_MASUKAN" | "PPN_DIRECT";
+
+export const PPN_TYPE_OPTIONS: { value: PpnType; label: string }[] = [
+  { value: "PPN_KELUARAN", label: "PPN Keluaran (Exclude PPN / DPP)" },
+  { value: "PPN_MASUKAN", label: "PPN Masukan (Include PPN & PPh)" },
+  { value: "PPN_DIRECT", label: "PPN Direct (Include PPN, Tanpa PPN di Claim)" },
+];
+
+export const PPN_TYPE_LABEL: Record<string, string> = {
+  PPN_KELUARAN: "PPN Keluaran",
+  PPN_MASUKAN: "PPN Masukan",
+  PPN_DIRECT: "PPN Direct",
+};
+
 export type PromoType = (typeof PROMO_TYPES)[number]["value"];
 
 export type PromoSource = "file_name" | "ai" | "manual" | "master";
@@ -32,9 +46,8 @@ export interface PromoFormValues {
   outletName: string;
   noDokumen: string;
   grossAmount: string;
-  useTax: boolean;
-  taxRate: string;
-  pphAmount: string;
+  ppnType: PpnType | "";
+  pphRateId: string;
   notes: string;
 }
 
@@ -49,7 +62,7 @@ export type PromoFormField =
   | "grossAmount";
 
 export type PromoFieldErrors = Partial<
-  Record<PromoFormField | "taxRate" | "pphAmount", string>
+  Record<PromoFormField | "ppnType" | "pphRateId", string>
 >;
 
 export interface Provenance {
@@ -70,6 +83,8 @@ export interface IntakeDraftPayload {
   no_dokumen?: string | null;
   nominal?: number | null;
   is_ppn_included?: boolean | null;
+  ppn_type?: PpnType | null;
+  pph_rate_id?: string | null;
   pph_rate?: number | null;
   pph_amount?: number | null;
 }
@@ -122,7 +137,13 @@ export interface MasterPromo {
   periode_start?: string | null;
   periode_end?: string | null;
   is_ppn_included?: boolean;
+  ppn_type?: PpnType;
   ppn_rate?: number;
+  ppn_amount?: number | null;
+  pph_rate_id?: string | null;
+  pph_rate?: number;
+  pph_amount?: number | null;
+  pph_name?: string | null;
   budget_dpp: number | null;
   budget_gross?: number | null;
   budget_soft?: number | null;

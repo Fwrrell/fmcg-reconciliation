@@ -7,6 +7,7 @@ import type {
   IntakeJob,
   MasterPromo,
   MasterPromoDetail,
+  PpnType,
 } from "@/types/promo";
 
 export function getApiErrorMessage(
@@ -205,6 +206,8 @@ export interface ManualEntryPayload {
   no_dokumen?: string | null;
   kriteria?: string | null;
   is_ppn_included?: boolean;
+  ppn_type?: PpnType | null;
+  pph_rate_id?: string | null;
   tgl_dokumen?: string | null;
   pph_rate?: number | null;
   pph_amount?: number | null;
@@ -254,7 +257,14 @@ export interface PromoEntryRow {
   created_at: string;
   created_by: string | null;
   reject_reason: string | null;
+  ppn_type?: PpnType | null;
+  ppn_rate?: number;
+  dpp_amount?: number | null;
+  ppn_amount?: number | null;
+  pph_rate_id?: string | null;
+  pph_rate?: number | null;
   pph_amount?: number | null;
+  pph_name?: string | null;
 }
 
 export interface PromoEntryList {
@@ -284,8 +294,11 @@ export async function listPromoEntries(
   return response.data as PromoEntryList;
 }
 
-export async function approvePromoEntry(entriId: string): Promise<void> {
-  await api.post(`/promo/entri/${entriId}/approve`);
+export async function approvePromoEntry(
+  entriId: string,
+  payload?: { ppn_type?: PpnType; pph_rate_id?: string | null },
+): Promise<void> {
+  await api.post(`/promo/entri/${entriId}/approve`, payload ?? {});
 }
 
 export async function rejectPromoEntry(
@@ -390,6 +403,8 @@ export async function updatePromoEntry(
     tgl_dokumen?: string | null;
     periode_month?: string | null;
     is_ppn_included?: boolean;
+    ppn_type?: PpnType | null;
+    pph_rate_id?: string | null;
     kriteria?: string | null;
     pph_amount?: number | null;
     submit_now?: boolean;
@@ -412,6 +427,8 @@ export interface MasterPromoPayload {
   budget_dpp?: number | null;
   budget_soft?: number | null;
   is_ppn_included?: boolean;
+  ppn_type?: PpnType;
+  pph_rate_id?: string | null;
   allow_multi_entri?: boolean;
   max_entri?: number | null;
   is_budget_locked?: boolean;

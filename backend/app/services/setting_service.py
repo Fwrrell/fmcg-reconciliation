@@ -42,9 +42,12 @@ def _amount_from_value(raw, default: Decimal) -> Decimal:
         return default
     if isinstance(raw, dict):
         raw = raw.get("amount")
-    if raw is None:
+    if raw is None or not isinstance(raw, (int, float, Decimal, str)):
         return default
-    return Decimal(str(raw))
+    try:
+        return Decimal(str(raw))
+    except Exception:
+        return default
 
 
 def _validate_rate(raw_rate: Any, field_label: str = "Tarif") -> Decimal:
@@ -165,13 +168,14 @@ def get_default_pph_rate() -> Optional[PphRate]:
         .order_by(PphRate.sort_order.asc())
         .first()
     )
-    if row is not None:
+    if isinstance(row, PphRate):
         return row
-    return (
+    fallback = (
         PphRate.query.filter_by(is_active=True)
         .order_by(PphRate.sort_order.asc(), PphRate.rate.asc())
         .first()
     )
+    return fallback if isinstance(fallback, PphRate) else None
 
 
 def create_pph_rate(data: Dict[str, Any], user_id: Optional[uuid.UUID] = None) -> PphRate:

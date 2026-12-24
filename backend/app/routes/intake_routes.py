@@ -8,7 +8,7 @@ from werkzeug.exceptions import BadRequest
 from app import db
 from app.models.document import Document
 from app.models.intake import IntakeItem, IntakeJob
-from app.models.promo import PromoEntri
+from app.models.promo import Promo, PromoEntri
 from app.parsers.values import parse_amount
 from app.services.budget_service import (
     sync_auto_promo_budget,
@@ -17,7 +17,12 @@ from app.services.budget_service import (
 )
 from app.services.intake_queue import process_batch, refresh_job
 from app.services.intake_service import evaluate_status
-from app.services.promo_service import PromoService, _compute_pph, _to_date
+from app.services.promo_service import (
+    PromoService,
+    _compute_pph,
+    _to_date,
+    compute_entri_tax_fields,
+)
 from app.core.errors import ApiError
 from app.utils.money import quantize_money
 from app.utils.security import require_auth, require_permission
@@ -42,7 +47,9 @@ EDITABLE_DRAFT_FIELDS = {
     "pembayar",
     "nominal",
     "is_ppn_included",
+    "ppn_type",
     "jenis_promo",
+    "pph_rate_id",
     "pph_rate",
     "pph_amount",
 }
@@ -69,21 +76,23 @@ def _apply_draft_to_entri(entri, draft):
     if "tgl_dokumen" in draft:
         entri.tgl_dokumen = _to_date(draft["tgl_dokumen"]) if draft["tgl_dokumen"] else None
 
-    if draft.get("is_ppn_included") is not None:
-        entri.is_ppn_included = bool(draft["is_ppn_included"])
-
-    if "pph_amount" in draft:
-        raw_pph = draft.get("pph_amount")
-        if raw_pph in (None, ""):
-            entri.pph_amount = None
-        else:
-            try:
-                pph_val = float(raw_pph)
-                if pph_val >= 0:
-                    entri.pph_amount = pph_val
-            except (ValueError, TypeError):
-                pass
-    entri.pph_rate = None
+    promo_obj = db.session.get(Promo, entri.promo_id)
+    jenis_promo = promo_obj.jenis_promo if promo_obj else (draft.get("jenis_promo") or "OFF_INVOICE")
+    tax_fields = compute_entri_tax_fields(
+        division_id=entri.division_id,
+        jenis_promo=jenis_promo,
+        nominal_dec=quantize_money(entri.nominal),
+        raw_ppn_type=None if jenis_promo == "OFF_INVOICE" else (draft.get("ppn_type") or entri.ppn_type),
+        raw_pph_rate_id=draft.get("pph_rate_id") if "pph_rate_id" in draft else entri.pph_rate_id,
+    )
+    entri.ppn_type = tax_fields["ppn_type"]
+    entri.is_ppn_included = tax_fields["is_ppn_included"]
+    entri.ppn_rate = tax_fields["ppn_rate"]
+    entri.dpp_amount = tax_fields["dpp_amount"]
+    entri.ppn_amount = tax_fields["ppn_amount"]
+    entri.pph_rate_id = tax_fields["pph_rate_id"]
+    entri.pph_rate = tax_fields["pph_rate"]
+    entri.pph_amount = tax_fields["pph_amount"]
 
 
 @intake_bp.route("/uploads", methods=["POST"])
@@ -228,10 +237,6 @@ def submit_all_job(job_id):
                     existing = db.session.get(PromoEntri, item.promo_entri_id)
                     if existing and existing.status == "DRAFT":
                         _apply_draft_to_entri(existing, item.draft or {})
-                        if existing.pph_amount is None or float(existing.pph_amount) < 0:
-                            raise ValueError(
-                                "Nominal PPh wajib diisi (isi 0 jika tidak ada PPh)."
-                            )
                         validate_entri_budget(
                             existing.promo_id,
                             quantize_money(existing.nominal),

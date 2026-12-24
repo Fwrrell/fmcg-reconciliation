@@ -6,7 +6,6 @@ import {
   EMPTY_PROMO_VALUES,
   formatRupiah,
   parseNumericInput,
-  parseTaxRate,
 } from "@/lib/promo";
 import {
   checkMasterPromoCode,
@@ -42,7 +41,7 @@ export function ManualEntryPanel({ divisionId, onSaved }: ManualEntryPanelProps)
   const errors = useMemo(() => {
     const next: Partial<
       Record<
-        "promoCode" | "promoType" | "namaPromo" | "grossAmount" | "taxRate" | "pphAmount",
+        "promoCode" | "promoType" | "namaPromo" | "grossAmount",
         string
       >
     > = {};
@@ -52,15 +51,6 @@ export function ManualEntryPanel({ divisionId, onSaved }: ManualEntryPanelProps)
     if (!values.namaPromo.trim()) next.namaPromo = "Nama promo wajib diisi.";
     if (parseNumericInput(values.grossAmount) <= 0) {
       next.grossAmount = "Nominal harus lebih dari 0.";
-    }
-    if (values.pphAmount.trim() === "" || parseNumericInput(values.pphAmount) < 0) {
-      next.pphAmount = "Nominal PPh wajib diisi (isi 0 jika tidak ada PPh).";
-    }
-    if (values.useTax) {
-      const rate = parseTaxRate(values.taxRate);
-      if (rate <= 0 || rate > 100) {
-        next.taxRate = "Tarif PPN harus antara 1 dan 100.";
-      }
     }
 
     return next;
@@ -89,8 +79,11 @@ export function ManualEntryPanel({ divisionId, onSaved }: ManualEntryPanelProps)
         outlet_name: values.outletName.trim() || null,
         no_dokumen: values.noDokumen.trim() || null,
         kriteria: values.criteria.trim() || null,
-        is_ppn_included: values.useTax,
-        pph_amount: values.pphAmount.trim() !== "" ? parseNumericInput(values.pphAmount) : 0,
+        ppn_type:
+          values.promoType === "OFF_INVOICE"
+            ? null
+            : (values.ppnType || "PPN_KELUARAN"),
+        pph_rate_id: values.pphRateId || null,
         submit_now: submitNow,
         confirm_existing_promo: confirmExistingPromo,
       });
