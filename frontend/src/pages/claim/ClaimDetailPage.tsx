@@ -36,7 +36,7 @@ import type {
   ClaimAlokasi,
   PrincipalStatus,
 } from "@/types/finance";
-import { formatRupiah } from "@/lib/promo";
+import { PPN_TYPE_LABEL, formatRupiah } from "@/lib/promo";
 import { useAuthStore } from "@/store/useAuthStore";
 import { getApiErrorMessage } from "@/lib/errors";
 import { useRole } from "@/app/guards";
@@ -184,11 +184,68 @@ export default function ClaimDetailPage() {
         cell: (r) => <span className="text-xs text-neutral-700 dark:text-neutral-300">{r.nama_promo || "-"}</span>,
       },
       {
+        key: "ppn_type",
+        header: "Pajak Program",
+        accessor: (r) => r.ppn_type || "-",
+        width: "160px",
+        cell: (r) => (
+          <div className="text-xs">
+            <div className="font-medium text-neutral-800 dark:text-neutral-200">
+              {r.ppn_type ? PPN_TYPE_LABEL[r.ppn_type] || r.ppn_type : "-"}
+            </div>
+            <div className="text-[11px] text-neutral-500">
+              PPN {r.ppn_rate ?? 0}% | PPh {r.pph_rate ?? 0}%
+            </div>
+          </div>
+        ),
+      },
+      {
+        key: "dpp",
+        header: "DPP",
+        accessor: (r) => r.dpp ?? r.nominal,
+        align: "right",
+        width: "145px",
+        cell: (r) => (
+          <span className="font-mono text-xs text-neutral-800 dark:text-neutral-200">
+            {formatRupiah(r.dpp ?? r.nominal)}
+          </span>
+        ),
+      },
+      {
+        key: "ppn_amount",
+        header: "PPN Claim",
+        accessor: (r) => r.ppn_amount ?? 0,
+        align: "right",
+        width: "130px",
+        cell: (r) => (
+          <div className="text-right font-mono text-xs text-neutral-700 dark:text-neutral-300">
+            <div>{formatRupiah(r.ppn_amount ?? 0)}</div>
+            {r.ppn_type === "PPN_DIRECT" && (
+              <div className="text-[10px] text-amber-600 dark:text-amber-400">
+                PPN Direct (Rp 0)
+              </div>
+            )}
+          </div>
+        ),
+      },
+      {
+        key: "pph_amount",
+        header: "PPh",
+        accessor: (r) => r.pph_amount ?? 0,
+        align: "right",
+        width: "125px",
+        cell: (r) => (
+          <span className="font-mono text-xs text-danger-600">
+            -{formatRupiah(r.pph_amount ?? 0)}
+          </span>
+        ),
+      },
+      {
         key: "nominal",
-        header: "Nominal",
+        header: "Subtotal Claim",
         accessor: (r) => r.nominal,
         align: "right",
-        width: "180px",
+        width: "160px",
         cell: (r) => (
           <span className="font-mono text-xs font-bold text-neutral-900 dark:text-neutral-100">
             {formatRupiah(r.nominal)}
@@ -509,7 +566,11 @@ export default function ClaimDetailPage() {
             {formatRupiah(claim.total_claim)}
           </div>
           <div className="mt-1 text-xs text-primary-700/80 dark:text-primary-400/80">
-            DPP + PPN - PPh
+            {claim.ppn_type === "MIXED"
+              ? "Agregasi Multi-Program (MIXED)"
+              : claim.ppn_type === "PPN_DIRECT"
+                ? "PPN Direct (PPN Claim = Rp 0)"
+                : "DPP + PPN - PPh (Read-Only)"}
           </div>
         </div>
 

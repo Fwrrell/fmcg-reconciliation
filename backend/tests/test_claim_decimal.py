@@ -55,8 +55,10 @@ def decimal_claim_env():
             periode_type="MONTHLY",
             periode_month="2026-09",
             budget_gross=Decimal("50000000.00"),
-            is_ppn_included=True,
+            ppn_type="PPN_KELUARAN",
+            is_ppn_included=False,
             ppn_rate=Decimal("11.00"),
+            pph_rate=Decimal("0.00"),
             is_claimable=True,
             status="APPROVED",
             created_by=staff.id,
@@ -184,21 +186,24 @@ def test_claim_decimal_creation_principal_and_allocation(decimal_claim_env):
             "no_claim": f"CLM-DEC-A-{suffix}",
             "tgl_claim": "2026-09-15",
             "dpp": 786636,
-            "ppn": 86529.96,
-            "ppn_amount": 86529.96,
-            "pph": 0,
-            "pph_amount": 0,
-            "total_claim": 873165.96,
+            # Attempted client-side tax tampering must be ignored
+            "ppn": 999999,
+            "ppn_amount": 999999,
+            "pph": 500000,
+            "pph_amount": 500000,
+            "total_claim": 1000,
             "programs": [
-                {"promo_id": str(promo.id), "nominal": 873165.96, "is_primary": True}
+                {"promo_id": str(promo.id), "nominal": 786636, "is_primary": True}
             ],
         },
         headers=headers,
     )
     assert create_a.status_code == 201, create_a.get_json()
     claim_a = create_a.get_json()["data"]
+    assert claim_a["ppn_type"] == "PPN_KELUARAN"
     assert claim_a["dpp"] == pytest.approx(786636.0)
     assert claim_a["ppn_amount"] == pytest.approx(86529.96)
+    assert claim_a["pph_amount"] == pytest.approx(0.0)
     assert claim_a["total_claim"] == pytest.approx(873165.96)
     assert claim_a["programs"][0]["nominal"] == pytest.approx(873165.96)
 
@@ -207,14 +212,8 @@ def test_claim_decimal_creation_principal_and_allocation(decimal_claim_env):
         json={
             "no_claim": f"CLM-DEC-B-{suffix}",
             "tgl_claim": "2026-09-16",
-            "dpp": 786636.45,
-            "ppn": 86530.01,
-            "ppn_amount": 86530.01,
-            "pph": 0,
-            "pph_amount": 0,
-            "total_claim": 873166.46,
             "programs": [
-                {"promo_id": str(promo.id), "nominal": 873166.46, "is_primary": True}
+                {"promo_id": str(promo.id), "nominal": 786636.45, "is_primary": True}
             ],
         },
         headers=headers,
@@ -286,3 +285,108 @@ def test_claim_decimal_creation_principal_and_allocation(decimal_claim_env):
     detail_b_data = detail_b.get_json()["data"]
     assert detail_b_data["total_alokasi"] == pytest.approx(786636.45)
     assert detail_b_data["sisa_alokasi"] == pytest.approx(86530.01)
+
+
+def test_claim_multi_program_mixed_tax_types_readonly(decimal_claim_env):
+    from app.models.setting import PphRate
+
+    client = decimal_claim_env["client"]
+    headers = decimal_claim_env["headers"]
+    div = decimal_claim_env["div"]
+    staff = decimal_claim_env["staff"]
+    suffix = decimal_claim_env["suffix"]
+
+    pph23 = PphRate.query.filter_by(name="PPh 23 (2%)").first()
+    pph0 = PphRate.query.filter_by(is_default=True).first()
+    assert pph23 is not None
+
+    p_keluaran = Promo(
+        division_id=div.id,
+        jenis_promo="ON_INVOICE",
+        kode_promo=f"CLM-KEL-{suffix}",
+        kode_promo_norm=normalize_promo_code(f"CLM-KEL-{suffix}"),
+        nama_promo="Promo PPN Keluaran",
+        periode_type="MONTH",
+        periode_month="2026-09",
+        budget_dpp=Decimal("10000000.00"),
+        budget_gross=Decimal("10000000.00"),
+        ppn_type="PPN_KELUARAN",
+        is_ppn_included=False,
+        ppn_rate=Decimal("11.00"),
+        pph_rate_id=pph23.id,
+        pph_rate=Decimal("2.00"),
+        is_claimable=True,
+        status="APPROVED",
+        created_by=staff.id,
+    )
+    p_masukan = Promo(
+        division_id=div.id,
+        jenis_promo="OFF_INVOICE",
+        kode_promo=f"CLM-MAS-{suffix}",
+        kode_promo_norm=normalize_promo_code(f"CLM-MAS-{suffix}"),
+        nama_promo="Promo PPN Masukan",
+        periode_type="MONTH",
+        periode_month="2026-09",
+        budget_dpp=Decimal("10000000.00"),
+        budget_gross=Decimal("10000000.00"),
+        ppn_type="PPN_MASUKAN",
+        is_ppn_included=True,
+        ppn_rate=Decimal("11.00"),
+        pph_rate_id=pph23.id,
+        pph_rate=Decimal("2.00"),
+        is_claimable=True,
+        status="APPROVED",
+        created_by=staff.id,
+    )
+    p_direct = Promo(
+        division_id=div.id,
+        jenis_promo="OFF_INVOICE",
+        kode_promo=f"CLM-DIR-{suffix}",
+        kode_promo_norm=normalize_promo_code(f"CLM-DIR-{suffix}"),
+        nama_promo="Promo PPN Direct",
+        periode_type="MONTH",
+        periode_month="2026-09",
+        budget_dpp=Decimal("10000000.00"),
+        budget_gross=Decimal("10000000.00"),
+        ppn_type="PPN_DIRECT",
+        is_ppn_included=True,
+        ppn_rate=Decimal("11.00"),
+        pph_rate_id=pph0.id if pph0 else None,
+        pph_rate=Decimal("0.00"),
+        is_claimable=True,
+        status="APPROVED",
+        created_by=staff.id,
+    )
+    db.session.add_all([p_keluaran, p_masukan, p_direct])
+    db.session.commit()
+
+    resp = client.post(
+        "/api/claim",
+        headers=headers,
+        json={
+            "no_claim": f"CLM-MIX-{suffix}",
+            "tgl_claim": "2026-09-18",
+            "ppn_amount": 12345,
+            "pph_amount": 67890,
+            "programs": [
+                {"promo_id": str(p_keluaran.id), "nominal": 1000000, "is_primary": True},
+                {"promo_id": str(p_masukan.id), "nominal": 1090000},
+                {"promo_id": str(p_direct.id), "nominal": 1110000},
+            ],
+        },
+    )
+    assert resp.status_code == 201, resp.get_json()
+    c = resp.get_json()["data"]
+    assert c["ppn_type"] == "MIXED"
+    # DPP: 1,000,000 + 1,000,000 + 1,000,000 = 3,000,000
+    assert c["dpp"] == pytest.approx(3000000.0)
+    # PPN claim: 110,000 + 110,000 + 0 (PPN_DIRECT) = 220,000
+    assert c["ppn_amount"] == pytest.approx(220000.0)
+    # PPh: 20,000 + 20,000 + 0 = 40,000
+    assert c["pph_amount"] == pytest.approx(40000.0)
+    # Total Claim: 1,090,000 + 1,090,000 + 1,110,000 = 3,290,000
+    assert c["total_claim"] == pytest.approx(3290000.0)
+    by_code = {p["kode_promo"]: p for p in c["programs"]}
+    assert by_code[p_direct.kode_promo]["ppn_amount"] == pytest.approx(0.0)
+    assert by_code[p_direct.kode_promo]["dpp"] == pytest.approx(1000000.0)
+    assert by_code[p_direct.kode_promo]["nominal"] == pytest.approx(1110000.0)

@@ -633,7 +633,7 @@ def test_cn_fr66_warning_hidden_claim_and_rekap_preservation(budget_env):
 
     # Rekap & Aging must still include Claim even though Claim.is_hidden == True
     rekap_rows, _, _ = RekapService.get_rekap_program(div.id)
-    assert any(row["promo_id"] == str(promo.id) and row["total_claim"] == 1000000.0 for row in rekap_rows)
+    assert any(row["promo_id"] == str(promo.id) and row["total_claim"] == 1110000.0 for row in rekap_rows)
     aging_rows, _, _ = AgingService.get_aging(div.id)
     assert any(row["promo_id"] == str(promo.id) for row in aging_rows)
 

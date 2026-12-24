@@ -111,6 +111,13 @@ export interface ClaimProgram {
   kode_promo: string | null;
   nama_promo: string | null;
   nominal: number;
+  ppn_type?: string | null;
+  ppn_rate?: number | null;
+  dpp?: number | null;
+  ppn_amount?: number | null;
+  pph_rate_id?: string | null;
+  pph_rate?: number | null;
+  pph_amount?: number | null;
   is_primary?: boolean;
 }
 
@@ -161,6 +168,9 @@ export interface Claim {
   dpp: number;
   ppn: number;
   pph: number;
+  ppn_type?: string | null;
+  ppn_rate?: number | null;
+  pph_rate?: number | null;
   total_claim: number;
   cn_ceiling?: number;
   cn_allocated?: number;

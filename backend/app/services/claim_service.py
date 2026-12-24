@@ -24,7 +24,8 @@ from app.services.budget_service import (
     visibility_status_for,
 )
 from app.services.promo_service import normalize_promo_code
-from app.utils.money import quantize_money
+from app.services.setting_service import get_effective_ppn_rate
+from app.utils.money import calculate_tax_breakdown, quantize_money
 
 
 class ClaimService:
@@ -124,6 +125,13 @@ class ClaimService:
                     "kode_promo": cp.promo.kode_promo if cp.promo else None,
                     "nama_promo": cp.promo.nama_promo if cp.promo else None,
                     "nominal": float(cp.nominal),
+                    "ppn_type": getattr(cp, "ppn_type", None),
+                    "ppn_rate": float(cp.ppn_rate) if getattr(cp, "ppn_rate", None) is not None else None,
+                    "dpp": float(cp.dpp) if getattr(cp, "dpp", None) is not None else None,
+                    "ppn_amount": float(cp.ppn_amount) if getattr(cp, "ppn_amount", None) is not None else None,
+                    "pph_rate_id": str(cp.pph_rate_id) if getattr(cp, "pph_rate_id", None) else None,
+                    "pph_rate": float(cp.pph_rate) if getattr(cp, "pph_rate", None) is not None else None,
+                    "pph_amount": float(cp.pph_amount) if getattr(cp, "pph_amount", None) is not None else None,
                     "is_primary": cp.is_primary,
                 }
                 for cp in c.programs
@@ -139,6 +147,9 @@ class ClaimService:
                 "no_claim": c.no_claim,
                 "tgl_claim": c.tgl_claim.isoformat() if c.tgl_claim else None,
                 "total_claim": float(c.total_claim),
+                "ppn_type": getattr(c, "ppn_type", None),
+                "ppn_rate": float(c.ppn_rate) if getattr(c, "ppn_rate", None) is not None else None,
+                "pph_rate": float(c.pph_rate) if getattr(c, "pph_rate", None) is not None else None,
                 "cn_ceiling": float(cn_ceiling),
                 "cn_allocated": float(cn_allocated),
                 "cn_remaining": float(cn_remaining),
@@ -187,6 +198,13 @@ class ClaimService:
                 "kode_promo": cp.promo.kode_promo if cp.promo else None,
                 "nama_promo": cp.promo.nama_promo if cp.promo else None,
                 "nominal": float(cp.nominal),
+                "ppn_type": getattr(cp, "ppn_type", None),
+                "ppn_rate": float(cp.ppn_rate) if getattr(cp, "ppn_rate", None) is not None else None,
+                "dpp": float(cp.dpp) if getattr(cp, "dpp", None) is not None else None,
+                "ppn_amount": float(cp.ppn_amount) if getattr(cp, "ppn_amount", None) is not None else None,
+                "pph_rate_id": str(cp.pph_rate_id) if getattr(cp, "pph_rate_id", None) else None,
+                "pph_rate": float(cp.pph_rate) if getattr(cp, "pph_rate", None) is not None else None,
+                "pph_amount": float(cp.pph_amount) if getattr(cp, "pph_amount", None) is not None else None,
                 "is_primary": cp.is_primary,
             }
             for cp in c.programs
@@ -271,6 +289,7 @@ class ClaimService:
             "no_claim": c.no_claim,
             "tgl_claim": c.tgl_claim.isoformat() if c.tgl_claim else None,
             "total_claim": float(c.total_claim),
+            "ppn_type": getattr(c, "ppn_type", None),
             "is_ppn_included": c.is_ppn_included,
             "ppn_rate": float(c.ppn_rate) if c.ppn_rate is not None else None,
             "dpp": float(c.dpp) if c.dpp is not None else None,
@@ -331,67 +350,101 @@ class ClaimService:
 
         tgl_claim = datetime.strptime(data["tgl_claim"], "%Y-%m-%d").date() if "tgl_claim" in data else date.today()
 
-        # Formula Resmi D7: Total Claim = DPP + PPN - PPh (PPh wajib manual, boleh 0)
-        dpp = quantize_money(data.get("dpp", 0))
-        raw_ppn = data.get("ppn_amount") if data.get("ppn_amount") is not None else data.get("ppn", 0)
-        raw_pph = data.get("pph_amount") if data.get("pph_amount") is not None else data.get("pph")
-        if raw_pph is None or (isinstance(raw_pph, str) and raw_pph.strip() == ""):
-            pph_amount = Decimal("0.00")
-        else:
-            pph_amount = quantize_money(raw_pph)
-            if pph_amount < Decimal("0.00"):
-                raise ValueError("Nominal PPh tidak boleh negatif.")
-        ppn_amount = quantize_money(raw_ppn)
-
-        # Jika total_claim diisi langsung (mis. input manual tanpa komponen DPP/PPN)
-        if "total_claim" in data and dpp == 0 and ppn_amount == 0:
-            total_claim = quantize_money(data["total_claim"])
-            ppn_rate = Decimal(str(data.get("ppn_rate", "11.00")))
-            gross_before_pph = total_claim + pph_amount
-            dpp = quantize_money(gross_before_pph / (Decimal("1") + ppn_rate / Decimal("100")))
-            ppn_amount = quantize_money(gross_before_pph - dpp)
-            total_claim = quantize_money(dpp + ppn_amount - pph_amount)
-        else:
-            total_claim = quantize_money(dpp + ppn_amount - pph_amount)
-
-        if total_claim <= Decimal("0.00"):
-            raise ValueError("Total claim harus lebih besar dari 0.")
-
-        amount_approved = quantize_money(data["amount_approved"]) if "amount_approved" in data and data["amount_approved"] is not None else None
-        selisih = quantize_money(amount_approved - total_claim) if amount_approved is not None else None
-
-        # Program association (multi-promo D5) validated before creating records
+        # Centralized read-only Claim tax calculation: ignore client ppn/pph overrides,
+        # compute per-program via Promo tax snapshot and aggregate onto Claim header.
+        fallback_base = data.get("dpp") if data.get("dpp") not in (None, "") else data.get("total_claim")
         programs_input = list(data.get("programs", []))
         if not programs_input and "promo_id" in data:
-            programs_input = [{"promo_id": data["promo_id"], "nominal": total_claim, "is_primary": True}]
+            programs_input = [
+                {
+                    "promo_id": data["promo_id"],
+                    "nominal": data.get("nominal") if data.get("nominal") is not None else fallback_base,
+                    "is_primary": True,
+                }
+            ]
 
         if not programs_input:
             raise ValueError("Klaim harus memiliki minimal 1 program terkait.")
 
         if len(programs_input) == 1:
             p_nom_raw = programs_input[0].get("nominal") if programs_input[0].get("nominal") is not None else programs_input[0].get("nominal_diajukan")
-            if p_nom_raw is None or quantize_money(p_nom_raw) == 0:
-                programs_input[0]["nominal"] = total_claim
-            else:
-                programs_input[0]["nominal"] = quantize_money(p_nom_raw)
+            if p_nom_raw is None or quantize_money(p_nom_raw) <= Decimal("0.00"):
+                programs_input[0]["nominal"] = fallback_base
 
+        default_div_ppn: Optional[Decimal] = None
         parsed_programs = []
+        seen_promo_ids = set()
         for idx, p_item in enumerate(programs_input):
             p_uuid = uuid.UUID(str(p_item["promo_id"]))
+            if p_uuid in seen_promo_ids:
+                raise ValueError("Program promo yang sama tidak dapat dipilih dua kali dalam satu klaim.")
+            seen_promo_ids.add(p_uuid)
+
             promo = db.session.get(Promo, p_uuid)
             if not promo or promo.division_id != division_id:
                 raise ValueError(f"Promo {p_uuid} tidak ditemukan atau bukan milik divisi ini.")
-            p_nom_raw = p_item.get("nominal") if p_item.get("nominal") is not None else p_item.get("nominal_diajukan", total_claim)
+
+            p_nom_raw = (
+                p_item.get("nominal")
+                if p_item.get("nominal") is not None
+                else p_item.get("nominal_diajukan", fallback_base)
+            )
             p_nom = quantize_money(p_nom_raw)
             if p_nom <= Decimal("0.00"):
                 raise ValueError("Nominal program claim harus lebih besar dari 0.")
+
+            p_ppn_type = getattr(promo, "ppn_type", None) or (
+                "PPN_MASUKAN" if bool(getattr(promo, "is_ppn_included", False)) else "PPN_KELUARAN"
+            )
+            if getattr(promo, "ppn_rate", None) is not None:
+                p_ppn_rate = quantize_money(promo.ppn_rate)
+            else:
+                if default_div_ppn is None:
+                    default_div_ppn = get_effective_ppn_rate(division_id)
+                p_ppn_rate = default_div_ppn
+            p_pph_rate = (
+                quantize_money(promo.pph_rate)
+                if getattr(promo, "pph_rate", None) is not None
+                else Decimal("0.00")
+            )
+            p_pph_rate_id = getattr(promo, "pph_rate_id", None)
+
+            bd = calculate_tax_breakdown(p_nom, p_ppn_type, p_ppn_rate, p_pph_rate)
             parsed_programs.append({
                 "promo_id": p_uuid,
-                "nominal": p_nom,
+                "ppn_type": bd.ppn_type,
+                "ppn_rate": bd.ppn_rate,
+                "dpp": bd.dpp,
+                "ppn_amount": bd.ppn_claim,
+                "pph_rate_id": p_pph_rate_id,
+                "pph_rate": bd.pph_rate,
+                "pph_amount": bd.pph_amount,
+                "nominal": bd.claim_total,
                 "is_primary": p_item.get("is_primary", (idx == 0)),
             })
 
-        validate_claim_promo_budget(parsed_programs)
+        dpp = quantize_money(sum(p["dpp"] for p in parsed_programs))
+        ppn_amount = quantize_money(sum(p["ppn_amount"] for p in parsed_programs))
+        pph_amount = quantize_money(sum(p["pph_amount"] for p in parsed_programs))
+        total_claim = quantize_money(sum(p["nominal"] for p in parsed_programs))
+
+        if total_claim <= Decimal("0.00"):
+            raise ValueError("Total claim harus lebih besar dari 0.")
+
+        distinct_types = {p["ppn_type"] for p in parsed_programs}
+        header_ppn_type = next(iter(distinct_types)) if len(distinct_types) == 1 else "MIXED"
+        distinct_ppn_rates = {p["ppn_rate"] for p in parsed_programs}
+        header_ppn_rate = next(iter(distinct_ppn_rates)) if len(distinct_ppn_rates) == 1 else None
+        distinct_pph_rates = {p["pph_rate"] for p in parsed_programs}
+        header_pph_rate = next(iter(distinct_pph_rates)) if len(distinct_pph_rates) == 1 else None
+
+        amount_approved = quantize_money(data["amount_approved"]) if "amount_approved" in data and data["amount_approved"] is not None else None
+        selisih = quantize_money(amount_approved - total_claim) if amount_approved is not None else None
+
+        validate_claim_promo_budget([
+            {"promo_id": p["promo_id"], "nominal": p["dpp"]}
+            for p in parsed_programs
+        ])
 
         claim = Claim(
             division_id=division_id,
@@ -399,9 +452,12 @@ class ClaimService:
             no_claim_norm=no_claim_norm,
             tgl_claim=tgl_claim,
             total_claim=total_claim,
+            is_ppn_included=(header_ppn_type != "PPN_KELUARAN"),
+            ppn_type=header_ppn_type,
+            ppn_rate=header_ppn_rate,
             dpp=dpp,
             ppn_amount=ppn_amount,
-            pph_rate=None,
+            pph_rate=header_pph_rate,
             pph_amount=pph_amount,
             amount_approved=amount_approved,
             selisih=selisih,
@@ -420,6 +476,13 @@ class ClaimService:
                 division_id=division_id,
                 promo_id=p_item["promo_id"],
                 nominal=p_item["nominal"],
+                ppn_type=p_item["ppn_type"],
+                ppn_rate=p_item["ppn_rate"],
+                dpp=p_item["dpp"],
+                ppn_amount=p_item["ppn_amount"],
+                pph_rate_id=p_item["pph_rate_id"],
+                pph_rate=p_item["pph_rate"],
+                pph_amount=p_item["pph_amount"],
                 is_primary=p_item["is_primary"],
             )
             db.session.add(cp)
@@ -467,7 +530,10 @@ class ClaimService:
                 raise ValueError(f"Total nominal program (Rp {total_prog:,.2f}) tidak sama dengan Total Claim (Rp {c.total_claim:,.2f}).")
 
         programs_for_budget = [
-            {"promo_id": cp.promo_id, "nominal": cp.nominal}
+            {
+                "promo_id": cp.promo_id,
+                "nominal": cp.dpp if getattr(cp, "dpp", None) is not None else cp.nominal,
+            }
             for cp in c.programs
         ]
         validate_claim_promo_budget(programs_for_budget, exclude_claim_id=c.id)

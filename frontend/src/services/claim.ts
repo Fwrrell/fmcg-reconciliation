@@ -35,13 +35,13 @@ export interface CreateClaimPayload {
   no_claim: string;
   tgl_claim: string;
   periode_claim: string;
-  dpp: number;
+  dpp?: number;
   ppn?: number;
   pph?: number;
   ppn_amount?: number;
   pph_amount?: number;
   total_claim?: number;
-  programs?: {
+  programs: {
     promo_id: string;
     nominal: number;
     is_primary?: boolean;
@@ -130,24 +130,18 @@ export async function getClaimDetail(id: string): Promise<Claim> {
 }
 
 export async function createClaim(payload: CreateClaimPayload): Promise<Claim> {
-  const dpp = payload.dpp || 0;
-  const ppn = payload.ppn ?? payload.ppn_amount ?? 0;
-  const pph = payload.pph ?? payload.pph_amount ?? 0;
-  const total = payload.total_claim ?? (dpp + ppn - pph);
-
   const mappedPayload = {
-    ...payload,
-    dpp,
-    ppn,
-    pph,
-    ppn_amount: ppn,
-    pph_amount: pph,
-    total_claim: total,
+    division_id: payload.division_id,
+    no_claim: payload.no_claim,
+    tgl_claim: payload.tgl_claim,
+    periode_claim: payload.periode_claim,
     programs: (payload.programs || []).map((p, idx) => ({
       promo_id: p.promo_id,
       nominal: p.nominal,
       is_primary: p.is_primary !== undefined ? p.is_primary : (idx === 0),
     })),
+    ...(payload.baris ? { baris: payload.baris } : {}),
+    ...(payload.aliases ? { aliases: payload.aliases } : {}),
   };
 
   const resp = await api.post<{ data: any }>("/claim", mappedPayload);

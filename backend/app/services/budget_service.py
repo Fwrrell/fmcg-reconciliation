@@ -299,7 +299,7 @@ def get_claim_usage_for_promos(
     query = (
         db.session.query(
             ClaimProgram.promo_id,
-            func.coalesce(func.sum(ClaimProgram.nominal), 0).label("used"),
+            func.coalesce(func.sum(func.coalesce(ClaimProgram.dpp, ClaimProgram.nominal)), 0).label("used"),
         )
         .join(Claim, ClaimProgram.claim_id == Claim.id)
         .filter(
