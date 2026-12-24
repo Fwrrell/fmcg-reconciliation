@@ -1,5 +1,6 @@
 import logging
 import uuid
+
 from flask import Blueprint, g, jsonify, request
 from werkzeug.exceptions import BadRequest, Forbidden, NotFound
 
@@ -21,7 +22,7 @@ from app.services.import_engine import (
     update_staging_row_item,
 )
 from app.utils.money import normalize_promo_code
-from app.utils.security import require_auth, require_permission, assert_division_access
+from app.utils.security import assert_division_access, require_auth, require_permission
 
 logger = logging.getLogger(__name__)
 
@@ -93,17 +94,32 @@ def upload_and_stage():
         )
 
     forced_type = request.form.get("file_type")
-    # Accept FCID_MONITORING, PROMO_FCID, or KWITANSI_BP; default to FCID_MONITORING
-    allowed_types = {"FCID_MONITORING", "PROMO_FCID", "KWITANSI_BP"}
+    # Accept FCID_MONITORING, PROMO_FCID, KWITANSI_BP, or PEMBAYARAN_DCV; default to FCID_MONITORING
+    allowed_types = {
+        "FCID_MONITORING",
+        "PROMO_FCID",
+        "KWITANSI_BP",
+        "PEMBAYARAN_DCV",
+        "DCV_PAYMENT",
+        "ND_PEMBAYARAN_DCV",
+    }
     if forced_type and forced_type not in allowed_types:
         raise BadRequest(
             f"Tipe file '{forced_type}' tidak diizinkan. "
-            "Gunakan FCID_MONITORING, PROMO_FCID, atau KWITANSI_BP."
+            "Gunakan FCID_MONITORING, PROMO_FCID, KWITANSI_BP, atau PEMBAYARAN_DCV."
         )
     if not forced_type:
         forced_type = "FCID_MONITORING"
 
     forced_jenis_promo = request.form.get("jenis_promo")
+    forced_jenis_pembayaran = request.form.get("jenis_pembayaran") or request.form.get(
+        "jenis"
+    )
+
+    if normalize_file_type(forced_type) == "PEMBAYARAN_DCV":
+        forced_jenis_pembayaran = (forced_jenis_pembayaran or "").strip().upper()
+        if forced_jenis_pembayaran not in ("CN", "TF"):
+            raise BadRequest("Jenis pembayaran wajib dipilih ('CN' atau 'TF').")
 
     file_bytes = file.read()
     if len(file_bytes) == 0:
@@ -126,22 +142,25 @@ def upload_and_stage():
             file_bytes=file_bytes,
             forced_file_type=forced_type,
             forced_jenis_promo=forced_jenis_promo,
+            forced_jenis_pembayaran=forced_jenis_pembayaran,
         )
     except Exception as e:
         logger.exception("Gagal mem-parse file impor: %s", str(e))
         raise BadRequest(f"Gagal memproses file: {str(e)}")
 
-    return jsonify({
-        "message": "Dokumen berhasil diparse ke antrean staging.",
-        "data": {
-            "batch_id": str(batch.id),
-            "file_type": batch.file_type,
-            "filename": batch.filename,
-            "total_rows": batch.total_rows,
-            "status": batch.status,
-            "summary": batch.summary,
+    return jsonify(
+        {
+            "message": "Dokumen berhasil diparse ke antrean staging.",
+            "data": {
+                "batch_id": str(batch.id),
+                "file_type": batch.file_type,
+                "filename": batch.filename,
+                "total_rows": batch.total_rows,
+                "status": batch.status,
+                "summary": batch.summary,
+            },
         }
-    }), 201
+    ), 201
 
 
 @import_bp.route("", methods=["GET"])
@@ -244,31 +263,37 @@ def get_batch(batch_id):
                     "kode_promo": existing.kode_promo,
                     "nama_promo": existing.nama_promo,
                     "entri_count": active_cnt,
-                    "allow_multi_entri": bool(getattr(existing, "allow_multi_entri", False)),
+                    "allow_multi_entri": bool(
+                        getattr(existing, "allow_multi_entri", False)
+                    ),
                     "max_entri": getattr(existing, "max_entri", 1),
                 }
 
     user_map = _build_user_map([batch])
 
-    return jsonify({
-        "data": {
-            "id": str(batch.id),
-            "division_id": str(batch.division_id),
-            "file_type": batch.file_type,
-            "filename": batch.filename,
-            "file_hash": batch.file_hash,
-            "status": batch.status,
-            "total_rows": batch.total_rows,
-            "valid_rows": batch.valid_rows,
-            "warning_rows": batch.warning_rows,
-            "error_rows": batch.error_rows,
-            "summary": batch.summary,
-            "existing_promo_warning": existing_promo_warning,
-            "created_at": batch.created_at.isoformat() if batch.created_at else None,
-            "posted_at": batch.posted_at.isoformat() if batch.posted_at else None,
-            **_approval_meta(batch, user_map),
+    return jsonify(
+        {
+            "data": {
+                "id": str(batch.id),
+                "division_id": str(batch.division_id),
+                "file_type": batch.file_type,
+                "filename": batch.filename,
+                "file_hash": batch.file_hash,
+                "status": batch.status,
+                "total_rows": batch.total_rows,
+                "valid_rows": batch.valid_rows,
+                "warning_rows": batch.warning_rows,
+                "error_rows": batch.error_rows,
+                "summary": batch.summary,
+                "existing_promo_warning": existing_promo_warning,
+                "created_at": batch.created_at.isoformat()
+                if batch.created_at
+                else None,
+                "posted_at": batch.posted_at.isoformat() if batch.posted_at else None,
+                **_approval_meta(batch, user_map),
+            }
         }
-    }), 200
+    ), 200
 
 
 @import_bp.route("/<uuid:batch_id>/rows", methods=["GET"])
@@ -303,26 +328,33 @@ def list_batch_rows(batch_id):
             "validation_status": r.validation_status,
             "validation_message": r.validation_message,
             "is_ignored": r.is_ignored,
-            "resolved_promo_id": str(r.resolved_promo_id) if r.resolved_promo_id else None,
+            "resolved_promo_id": str(r.resolved_promo_id)
+            if r.resolved_promo_id
+            else None,
+            "resolved_claim_id": str(r.resolved_claim_id)
+            if r.resolved_claim_id
+            else None,
         }
         for r in rows
     ]
 
-    return jsonify({
-        "data": data,
-        "meta": {
-            "total": total,
-            "page": page,
-            "size": size,
-            "total_pages": (total + size - 1) // size if total > 0 else 1,
-        },
-        "counts": {
-            "total": batch.total_rows,
-            "valid": batch.valid_rows,
-            "warning": batch.warning_rows,
-            "error": batch.error_rows,
-        },
-    }), 200
+    return jsonify(
+        {
+            "data": data,
+            "meta": {
+                "total": total,
+                "page": page,
+                "size": size,
+                "total_pages": (total + size - 1) // size if total > 0 else 1,
+            },
+            "counts": {
+                "total": batch.total_rows,
+                "valid": batch.valid_rows,
+                "warning": batch.warning_rows,
+                "error": batch.error_rows,
+            },
+        }
+    ), 200
 
 
 @import_bp.route("/<uuid:batch_id>/rows/<uuid:row_id>", methods=["PATCH"])
@@ -345,16 +377,23 @@ def update_staging_row(batch_id, row_id):
     except ValueError as e:
         raise BadRequest(str(e))
 
-    return jsonify({
-        "message": "Baris staging berhasil diperbarui.",
-        "data": {
-            "id": str(row.id),
-            "is_ignored": row.is_ignored,
-            "validation_status": row.validation_status,
-            "validation_message": row.validation_message,
-            "resolved_promo_id": str(row.resolved_promo_id) if row.resolved_promo_id else None,
+    return jsonify(
+        {
+            "message": "Baris staging berhasil diperbarui.",
+            "data": {
+                "id": str(row.id),
+                "is_ignored": row.is_ignored,
+                "validation_status": row.validation_status,
+                "validation_message": row.validation_message,
+                "resolved_promo_id": str(row.resolved_promo_id)
+                if row.resolved_promo_id
+                else None,
+                "resolved_claim_id": str(row.resolved_claim_id)
+                if row.resolved_claim_id
+                else None,
+            },
         }
-    }), 200
+    ), 200
 
 
 @import_bp.route("/<uuid:batch_id>/post", methods=["POST"])
@@ -370,6 +409,8 @@ def post_batch(batch_id):
     payload = request.get_json(silent=True) or {}
     allow_over_usage = bool(payload.get("allow_over_usage", False))
     override_reason = str(payload.get("override_reason") or "").strip()
+    use_sum_alokasi = bool(payload.get("use_sum_alokasi", False))
+    confirm_over_claim = bool(payload.get("confirm_over_claim", False))
 
     if allow_over_usage:
         if not g.user.is_admin:
@@ -391,11 +432,15 @@ def post_batch(batch_id):
             g.user.id,
             allow_over_usage=allow_over_usage,
             override_reason=override_reason or None,
+            use_sum_alokasi=use_sum_alokasi,
+            confirm_over_claim=confirm_over_claim,
         )
-        return jsonify({
-            "message": "Seluruh baris staging berhasil diposting ke database.",
-            "data": result,
-        }), 200
+        return jsonify(
+            {
+                "message": "Seluruh baris staging berhasil diposting ke database.",
+                "data": result,
+            }
+        ), 200
     except ApiError:
         raise
     except ValueError as e:
@@ -495,9 +540,11 @@ def cancel_batch(batch_id):
 
     try:
         result = cancel_staging_batch(batch_id, g.user.id)
-        return jsonify({
-            "message": "Batch impor berhasil dibatalkan.",
-            "data": result,
-        }), 200
+        return jsonify(
+            {
+                "message": "Batch impor berhasil dibatalkan.",
+                "data": result,
+            }
+        ), 200
     except ValueError as e:
         raise BadRequest(str(e))

@@ -24,22 +24,43 @@ const PROFILE_LABELS: Record<string, string> = {
   KWITANSI_BP: "Import Kwitansi (No. BP)",
   FCID_MONITORING: "Monitoring FCID (Master Promo)",
   PROMO_FCID: "Monitoring FCID (Master Promo)",
+  PEMBAYARAN_DCV: "Pembayaran Klaim DCV (CN / Transfer)",
   CN_BR4: "Mutasi GL BR4 (Arsip)",
 };
+
+type ImportProfile = "KWITANSI_BP" | "FCID_MONITORING" | "PEMBAYARAN_DCV";
+
+function normalizeProfileParam(raw: string | null): ImportProfile {
+  const upper = (raw ?? "").trim().toUpperCase();
+  if (upper === "FCID_MONITORING" || upper === "PROMO_FCID") {
+    return "FCID_MONITORING";
+  }
+  if (
+    upper === "PEMBAYARAN_DCV" ||
+    upper === "DCV_PAYMENT" ||
+    upper === "ND_PEMBAYARAN_DCV"
+  ) {
+    return "PEMBAYARAN_DCV";
+  }
+  return "KWITANSI_BP";
+}
+
+function normalizeJenisParam(raw: string | null): "" | "CN" | "TF" {
+  const upper = (raw ?? "").trim().toUpperCase();
+  if (upper === "CN" || upper === "TF") return upper;
+  return "";
+}
 
 export default function ImportUploadPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const divisionId = useAuthStore((state) => state.activeDivisionId) ?? "";
 
-  const initialProfile =
-    searchParams.get("file_type") === "FCID_MONITORING"
-      ? "FCID_MONITORING"
-      : "KWITANSI_BP";
-  const [fileProfile, setFileProfile] = useState<
-    "KWITANSI_BP" | "FCID_MONITORING"
-  >(initialProfile);
+  const initialProfile = normalizeProfileParam(searchParams.get("file_type"));
+  const initialJenis = normalizeJenisParam(searchParams.get("jenis"));
+  const [fileProfile, setFileProfile] = useState<ImportProfile>(initialProfile);
   const [category, setCategory] = useState("");
+  const [jenisPembayaran, setJenisPembayaran] = useState(initialJenis);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -90,6 +111,9 @@ export default function ImportUploadPage() {
       setUploadError("Pilih divisi aktif terlebih dahulu.");
       return;
     }
+    if (fileProfile === "PEMBAYARAN_DCV" && jenisPembayaran !== "CN" && jenisPembayaran !== "TF") {
+      setUploadError("Jenis pembayaran (CN atau Transfer) wajib dipilih.")
+    }
 
     setUploading(true);
     setUploadError(null);
@@ -98,8 +122,11 @@ export default function ImportUploadPage() {
       const res = await uploadExcelImport(
         selectedFile,
         divisionId,
-        category || undefined,
+        fileProfile === "PEMBAYARAN_DCV" ? undefined : category || undefined,
         fileProfile,
+        fileProfile === "PEMBAYARAN_DCV"
+          ? jenisPembayaran || undefined
+          : undefined,
       );
       void refetchBatches();
       navigate(`/import/${res.batch_id}`);
@@ -128,7 +155,8 @@ export default function ImportUploadPage() {
           Upload File Excel
         </h3>
         <p className="mt-1 text-xs text-ink-10">
-          Pilih jenis dokumen dan upload file Excel (.xlsx / .xls) untuk direview sebelum diposting.
+          Pilih jenis dokumen dan upload file Excel (.xlsx / .xls) untuk
+          direview sebelum diposting.
         </p>
 
         {/* Profile & Category Select */}
@@ -144,9 +172,7 @@ export default function ImportUploadPage() {
               id="import-profile-select"
               value={fileProfile}
               onChange={(e) => {
-                setFileProfile(
-                  e.target.value as "KWITANSI_BP" | "FCID_MONITORING",
-                );
+                setFileProfile(normalizeProfileParam(e.target.value));
                 setUploadError(null);
               }}
               className="w-full rounded-lg border border-line bg-panel px-3 py-2 text-xs text-ink-12 transition-colors focus:border-primary focus:outline-none"
@@ -157,51 +183,78 @@ export default function ImportUploadPage() {
               <option value="FCID_MONITORING">
                 Monitoring FCID (Master Promo)
               </option>
+              <option value="PEMBAYARAN_DCV">
+                Pembayaran Klaim (CN / Transfer)
+              </option>
             </select>
           </div>
 
-          <div className="space-y-1.5">
-            <label
-              htmlFor="import-category-select"
-              className="block text-xs font-medium text-ink-11"
-            >
-              Kategori Promo{" "}
-              {fileProfile === "FCID_MONITORING" ? (
-                <span className="text-red-500">*</span>
-              ) : (
-                <span className="text-ink-9">(Opsional / Default)</span>
-              )}
-            </label>
-            <select
-              id="import-category-select"
-              value={category}
-              onChange={(e) => {
-                setCategory(e.target.value);
-                setUploadError(null);
-              }}
-              className="w-full rounded-lg border border-line bg-panel px-3 py-2 text-xs text-ink-12 transition-colors focus:border-primary focus:outline-none"
-            >
-              <option value="">
-                {fileProfile === "KWITANSI_BP"
-                  ? "Sesuai kolom TYPE di Excel (default Off Invoice)"
-                  : "Pilih kategori promo"}
-              </option>
-              {PROMO_TYPE_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
+          {fileProfile === "PEMBAYARAN_DCV" ? (
+            <div className="space-y-1.5">
+              <label
+                htmlFor="import-jenis-pembayaran-select"
+                className="block text-xs font-medium text-ink-11"
+              >
+                Jenis Pembayaran <span className="text-red-500">*</span>
+              </label>
+              <select
+                id="import-jenis-pembayaran-select"
+                value={jenisPembayaran}
+                onChange={(e) => {
+                  setJenisPembayaran(normalizeJenisParam(e.target.value));
+                  setUploadError(null);
+                }}
+                className="w-full rounded-lg border border-line bg-panel px-3 py-2 text-xs text-ink-12 transition-colors focus:border-primary focus:outline-none"
+              >
+                <option value="" disabled>Pilih jenis pembayaran...</option>
+                <option value="TF">Transfer</option>
+                <option value="CN">Credit Note</option>
+              </select>
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              <label
+                htmlFor="import-category-select"
+                className="block text-xs font-medium text-ink-11"
+              >
+                Kategori Promo{" "}
+                {fileProfile === "FCID_MONITORING" ? (
+                  <span className="text-red-500">*</span>
+                ) : (
+                  <span className="text-ink-9">(Opsional / Default)</span>
+                )}
+              </label>
+              <select
+                id="import-category-select"
+                value={category}
+                onChange={(e) => {
+                  setCategory(e.target.value);
+                  setUploadError(null);
+                }}
+                className="w-full rounded-lg border border-line bg-panel px-3 py-2 text-xs text-ink-12 transition-colors focus:border-primary focus:outline-none"
+              >
+                <option value="">
+                  {fileProfile === "KWITANSI_BP"
+                    ? "Sesuai kolom TYPE di Excel (default Off Invoice)"
+                    : "Pilih kategori promo"}
                 </option>
-              ))}
-            </select>
-            {fileProfile === "FCID_MONITORING" && (
-              <p className="text-[11px] text-ink-9">
-                {category === "ON_INVOICE"
-                  ? "Budget diambil dari kolom promo_claim_amount (nilai DPP / non-PPN)."
-                  : category === "CASH"
-                    ? "Budget diambil dari kolom promo_claim_balance (nilai DPP / non-PPN)."
-                    : "Pilih On Invoice (kolom promo_claim_amount) atau Cash (kolom promo_claim_balance); nilai diimpor sebagai DPP / non-PPN."}
-              </p>
-            )}
-          </div>
+                {PROMO_TYPE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              {fileProfile === "FCID_MONITORING" && (
+                <p className="text-[11px] text-ink-9">
+                  {category === "ON_INVOICE"
+                    ? "Budget diambil dari kolom promo_claim_amount (nilai DPP / non-PPN)."
+                    : category === "CASH"
+                      ? "Budget diambil dari kolom promo_claim_balance (nilai DPP / non-PPN)."
+                      : "Pilih On Invoice (kolom promo_claim_amount) atau Cash (kolom promo_claim_balance); nilai diimpor sebagai DPP / non-PPN."}
+                </p>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Dropzone */}
@@ -212,7 +265,7 @@ export default function ImportUploadPage() {
         >
           <FileSpreadsheet className="size-10 text-ink-8" />
           <p className="mt-2 text-sm font-medium text-ink-12">
-            Tarik & jatuhkan file Excel (.xlsx / .xls) di sini, atau klik untuk memilih
+            Drop file Excel (.xlsx / .xls) di sini, atau klik untuk memilih
           </p>
           <p className="mt-1 text-xs text-ink-9">
             Hanya format .xlsx atau .xls (maksimal 50 MB)
@@ -234,7 +287,7 @@ export default function ImportUploadPage() {
             onClick={() => fileInputRef.current?.click()}
           >
             <UploadCloud className="mr-1.5 size-4" />
-            Pilih Berkas
+            Pilih File
           </Button>
 
           {selectedFile && (
@@ -313,8 +366,10 @@ export default function ImportUploadPage() {
               </thead>
               <tbody className="divide-y divide-line">
                 {batches.map((b) => {
-                  const validCount = (b as any).valid_rows ?? (b.summary as any)?.valid ?? 0;
-                  const errorCount = (b as any).error_rows ?? (b.summary as any)?.error ?? 0;
+                  const validCount =
+                    (b as any).valid_rows ?? (b.summary as any)?.valid ?? 0;
+                  const errorCount =
+                    (b as any).error_rows ?? (b.summary as any)?.error ?? 0;
                   const isFcidFile =
                     b.file_type === "PROMO_FCID" ||
                     b.file_type === "PROMO_BP" ||
@@ -329,7 +384,10 @@ export default function ImportUploadPage() {
                           b.file_type ||
                           (b as any).source_profile}
                       </td>
-                      <td className="px-4 py-3 font-mono text-ink-10 truncate max-w-[200px]" title={b.filename}>
+                      <td
+                        className="px-4 py-3 font-mono text-ink-10 truncate max-w-[200px]"
+                        title={b.filename}
+                      >
                         {b.filename}
                       </td>
                       <td className="px-4 py-3 text-right tabular text-ink-12 font-medium">
@@ -344,24 +402,24 @@ export default function ImportUploadPage() {
                       <td className="px-4 py-3 text-center">
                         <StatusBadge status={b.status} />
                       </td>
-                    <td className="px-4 py-3 text-right">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => navigate(`/import/${b.id}`)}
-                        className="h-7 text-xs text-primary hover:text-primary font-medium"
-                      >
-                        {b.status === "STAGED"
-                          ? isFcidFile
-                            ? "Tinjau & Ajukan"
-                            : "Tinjau & Posting"
-                          : b.status === "PENDING_APPROVAL"
-                            ? "Tinjau Approval"
-                            : "Detail"}
-                      </Button>
-                    </td>
-                  </tr>
+                      <td className="px-4 py-3 text-right">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => navigate(`/import/${b.id}`)}
+                          className="h-7 text-xs text-primary hover:text-primary font-medium"
+                        >
+                          {b.status === "STAGED"
+                            ? isFcidFile
+                              ? "Tinjau & Ajukan"
+                              : "Tinjau & Posting"
+                            : b.status === "PENDING_APPROVAL"
+                              ? "Tinjau Approval"
+                              : "Detail"}
+                        </Button>
+                      </td>
+                    </tr>
                   );
                 })}
               </tbody>

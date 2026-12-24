@@ -516,6 +516,7 @@ export interface ImportRowItem {
   validation_message: string | null;
   is_ignored: boolean;
   resolved_promo_id: string | null;
+  resolved_claim_id?: string | null;
 }
 
 export type ImportItemRow = ImportRowItem;
@@ -587,6 +588,7 @@ export async function updateImportRow(
     is_ignored?: boolean;
     parsed_data?: Record<string, unknown>;
     resolved_promo_id?: string | null;
+    resolved_claim_id?: string | null;
   },
 ): Promise<{
   id: string;
@@ -594,6 +596,7 @@ export async function updateImportRow(
   validation_status: string;
   validation_message?: string | null;
   resolved_promo_id?: string | null;
+  resolved_claim_id?: string | null;
 }> {
   const response = await api.patch(`/imports/${batchId}/rows/${rowId}`, payload);
   return response.data.data;
@@ -601,7 +604,12 @@ export async function updateImportRow(
 
 export async function postImportBatch(
   batchId: string,
-  options?: { allow_over_usage?: boolean; override_reason?: string },
+  options?: {
+    allow_over_usage?: boolean;
+    override_reason?: string;
+    use_sum_alokasi?: boolean;
+    confirm_over_claim?: boolean;
+  },
 ): Promise<{
   batch_id: string;
   status: string;
@@ -611,6 +619,10 @@ export async function postImportBatch(
   created_entries: number;
   created_usages?: number;
   usage_id?: string | null;
+  created_cns?: number;
+  created_alokasi?: number;
+  skipped_cns?: number;
+  created_jenis?: ("CN" | "TF")[];
 }> {
   const response = await api.post(`/imports/${batchId}/post`, options ?? {});
   return response.data.data;
@@ -656,7 +668,8 @@ export async function uploadExcelImport(
   file: File,
   divisionId: string,
   jenisPromo?: string,
-  fileType: "FCID_MONITORING" | "KWITANSI_BP" = "FCID_MONITORING",
+  fileType: "FCID_MONITORING" | "KWITANSI_BP" | "PEMBAYARAN_DCV" = "FCID_MONITORING",
+  jenisPembayaran?: string,
 ): Promise<{ batch_id: string; file_type: string; filename: string; total_rows: number }> {
   const form = new FormData();
   form.append("file", file);
@@ -664,6 +677,9 @@ export async function uploadExcelImport(
   form.append("file_type", fileType);
   if (jenisPromo) {
     form.append("jenis_promo", jenisPromo);
+  }
+  if (jenisPembayaran) {
+    form.append("jenis_pembayaran", jenisPembayaran);
   }
   const response = await api.post("/imports", form);
   return response.data.data;

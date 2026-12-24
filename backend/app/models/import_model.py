@@ -100,6 +100,10 @@ class ImportRow(db.Model):
     resolved_promo_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("promo.id"), nullable=True
     )
+    resolved_claim_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("claim.id"), nullable=True
+    )
+
     validation_status: Mapped[str] = mapped_column(
         String(20), default="VALID", nullable=False
     )  # 'VALID', 'WARNING', 'ERROR', 'IGNORED'

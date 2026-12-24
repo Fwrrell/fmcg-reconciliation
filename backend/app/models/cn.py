@@ -31,6 +31,7 @@ class CreditNote(db.Model):
     no_cn_norm: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
     tgl_cn: Mapped[date] = mapped_column(Date, nullable=False, default=date.today)
     jenis: Mapped[str] = mapped_column(String(10), nullable=False, default="CN")
+    transfer_account: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
     total_cn: Mapped[Decimal] = mapped_column(Numeric(18, 2), nullable=False)
     is_ppn_included: Mapped[bool | None] = mapped_column(Boolean, default=True)

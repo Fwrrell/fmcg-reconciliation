@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -25,6 +25,8 @@ import {
 import { SettleModal } from "@/components/easyui/settle-modal";
 import { useAuthStore } from "@/store/useAuthStore";
 import { can, roleFor } from "@/lib/permissions";
+import { formatRupiah } from "@/lib/promo";
+import { listClaims } from "@/services/claim";
 import {
   approveImportBatch,
   cancelImportBatch,
@@ -38,6 +40,7 @@ import {
   type ImportBatchDetail,
   type ImportRowItem,
 } from "@/services/promo";
+import type { Claim } from "@/types/finance";
 import type { MasterPromo } from "@/types/promo";
 
 export default function ImportReviewPage() {
@@ -72,6 +75,23 @@ export default function ImportReviewPage() {
     { no_cn: string; remaining: number; requested: number; shortage: number }[]
   >([]);
   const [overrideReason, setOverrideReason] = useState("");
+  const [dcvMismatchMsg, setDcvMismatchMsg] = useState<string | null>(null);
+  const [dcvUseSumAlokasi, setDcvUseSumAlokasi] = useState(false);
+  const [fr66ConfirmMsg, setFr66ConfirmMsg] = useState<string | null>(null);
+  const [fr66Warnings, setFr66Warnings] = useState<
+    { no_claim: string; ceiling: number; projected_total: number; excess_amount: number }[]
+  >([]);
+  const [postedJenis, setPostedJenis] = useState<("CN" | "TF")[] | null>(null);
+  const [claimSearch, setClaimSearch] = useState("");
+  const [debouncedClaimSearch, setDebouncedClaimSearch] = useState("");
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedClaimSearch(claimSearch);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [claimSearch]);
+
   const {
     data: batch,
     isLoading: loadingBatch,
@@ -101,6 +121,7 @@ export default function ImportReviewPage() {
   };
 
   const isKwitansiBp = batch?.file_type === "KWITANSI_BP";
+  const isDcvPayment = batch?.file_type === "PEMBAYARAN_DCV";
   const isStagedForQuery = batch?.status === "STAGED";
   const { data: masterPromos = [] } = useQuery<MasterPromo[]>({
     queryKey: ["import-kwitansi-master-promos", batch?.division_id],
@@ -119,6 +140,27 @@ export default function ImportReviewPage() {
     sublabel: p.jenis_promo.replaceAll("_", " "),
     keywords: `${p.kode_promo} ${p.nama_promo}`,
   }));
+
+  const { data: claimsResponse } = useQuery({
+    queryKey: ["import-dcv-claims", batch?.division_id, debouncedClaimSearch],
+    enabled: Boolean(isDcvPayment && batch?.division_id && isStagedForQuery),
+    queryFn: () =>
+      listClaims({
+        division_id: batch!.division_id,
+        for_assign: true,
+        q: debouncedClaimSearch.trim() || undefined,
+        size: 100,
+      }),
+  });
+
+  const claimOptions: SearchableSelectOption[] = (claimsResponse?.data ?? []).map(
+    (c: Claim) => ({
+      value: c.id,
+      label: `${c.no_claim} — ${formatRupiah(c.total_claim)}`,
+      sublabel: `Sisa CN: ${formatRupiah(c.cn_remaining ?? c.total_claim)}`,
+      keywords: `${c.no_claim}`,
+    }),
+  );
 
   const handleToggleIgnore = async (row: ImportRowItem) => {
     if (!batchId) return;
@@ -163,8 +205,40 @@ export default function ImportReviewPage() {
     }
   };
 
-  const handlePostBatch = async (withOverride = false) => {
+  const handleAssignClaim = async (row: ImportRowItem, claimId: string) => {
     if (!batchId) return;
+    setRowUpdatingId(row.id);
+    setActionError(null);
+    try {
+      await updateImportRow(batchId, row.id, {
+        resolved_claim_id: claimId || null,
+      });
+      await Promise.all([refetchBatch(), refetchRows()]);
+    } catch (err: any) {
+      setActionError(
+        err?.response?.data?.error?.message ||
+          err?.response?.data?.message ||
+          "Gagal menghubungkan baris ke Klaim.",
+      );
+    } finally {
+      setRowUpdatingId(null);
+    }
+  };
+
+  const handlePostBatch = async (options?: {
+    withOverride?: boolean;
+    useSumAlokasi?: boolean;
+    confirmOverClaim?: boolean;
+  }) => {
+    if (!batchId) return;
+    const withOverride = Boolean(options?.withOverride);
+    const effectiveUseSumAlokasi = options?.useSumAlokasi ?? dcvUseSumAlokasi;
+    const confirmOverClaim = Boolean(options?.confirmOverClaim);
+
+    if (options?.useSumAlokasi !== undefined) {
+      setDcvUseSumAlokasi(options.useSumAlokasi);
+    }
+
     setPosting(true);
     setActionError(null);
     setActionSuccess(null);
@@ -172,18 +246,44 @@ export default function ImportReviewPage() {
       setBr4ShortageMsg(null);
       setBr4Shortages([]);
     }
+    setDcvMismatchMsg(null);
+    setFr66ConfirmMsg(null);
+    setFr66Warnings([]);
     try {
+      const postOptions: {
+        allow_over_usage?: boolean;
+        override_reason?: string;
+        use_sum_alokasi?: boolean;
+        confirm_over_claim?: boolean;
+      } = {};
+      if (withOverride) {
+        postOptions.allow_over_usage = true;
+        postOptions.override_reason = overrideReason.trim();
+      }
+      if (effectiveUseSumAlokasi) {
+        postOptions.use_sum_alokasi = true;
+      }
+      if (confirmOverClaim) {
+        postOptions.confirm_over_claim = true;
+      }
       const res = await postImportBatch(
         batchId,
-        withOverride
-          ? { allow_over_usage: true, override_reason: overrideReason.trim() }
-          : undefined,
+        Object.keys(postOptions).length > 0 ? postOptions : undefined,
       );
       if (res.created_usages && res.created_usages > 0) {
         setActionSuccess(
           withOverride
             ? "Sukses! Batch BR4 diposting dengan Override Admin menjadi 1 dokumen CN Terpakai."
             : "Sukses! Batch BR4 berhasil diposting menjadi 1 dokumen CN Terpakai.",
+        );
+      } else if (
+        isDcvPayment ||
+        res.created_cns !== undefined ||
+        res.skipped_cns !== undefined
+      ) {
+        setPostedJenis(res.created_jenis ?? null);
+        setActionSuccess(
+          `Sukses! Batch Pembayaran DCV berhasil diposting (${res.created_cns ?? 0} CN/TF baru, ${res.created_alokasi ?? 0} alokasi klaim, ${res.skipped_cns ?? 0} dilewati).`,
         );
       } else {
         const updatedPart =
@@ -202,6 +302,10 @@ export default function ImportReviewPage() {
       setBr4ShortageMsg(null);
       setBr4Shortages([]);
       setOverrideReason("");
+      setDcvMismatchMsg(null);
+      setDcvUseSumAlokasi(false);
+      setFr66ConfirmMsg(null);
+      setFr66Warnings([]);
       await Promise.all([refetchBatch(), refetchRows()]);
     } catch (err: any) {
       const errCode = err?.response?.data?.error?.code;
@@ -212,6 +316,11 @@ export default function ImportReviewPage() {
       if (errCode === "CN_SALDO_TIDAK_CUKUP") {
         setBr4ShortageMsg(errMsg);
         setBr4Shortages(err?.response?.data?.error?.details?.shortages || []);
+      } else if (errCode === "DCV_AMOUNT_MISMATCH") {
+        setDcvMismatchMsg(errMsg);
+      } else if (errCode === "CLAIM_ALLOCATION_WARNING_CONFIRM_REQUIRED") {
+        setFr66ConfirmMsg(errMsg);
+        setFr66Warnings(err?.response?.data?.error?.details?.warnings || []);
       }
       setActionError(errMsg);
     } finally {
@@ -357,18 +466,67 @@ export default function ImportReviewPage() {
   const createdEntries = (batch.summary as any)?.created_entries ?? 0;
   const createdUsages = (batch.summary as any)?.created_usages ?? 0;
   const createdUsageId = (batch.summary as any)?.usage_id as string | undefined;
+  const createdCns = (batch.summary as any)?.created_cns ?? 0;
+  const createdAlokasi = (batch.summary as any)?.created_alokasi ?? 0;
+  const skippedCns = (batch.summary as any)?.skipped_cns ?? 0;
   const isZeroPosted =
     isPosted &&
-    createdPromos === 0 &&
-    updatedPromos === 0 &&
-    createdEntries === 0 &&
-    createdUsages === 0;
-  const canEditRows = isStaged || isZeroPosted;
+    (isDcvPayment
+      ? createdCns === 0 && skippedCns === 0
+      : createdPromos === 0 &&
+        updatedPromos === 0 &&
+        createdEntries === 0 &&
+        createdUsages === 0);
+  const canEditRows = isDcvPayment ? isStaged : isStaged || isZeroPosted;
+
+  const summaryCreatedJenis = (batch.summary as { created_jenis?: unknown } | null)
+    ?.created_jenis;
+  const createdJenisList: string[] =
+    postedJenis && postedJenis.length > 0
+      ? postedJenis
+      : Array.isArray(summaryCreatedJenis) && summaryCreatedJenis.length > 0
+        ? summaryCreatedJenis.filter((j): j is string => j === "CN" || j === "TF")
+        : Array.from(
+            new Set(
+              rows
+                .filter((r) => !r.is_ignored)
+                .map((r) => r.parsed_data?.jenis)
+                .filter((j): j is string => j === "CN" || j === "TF"),
+            ),
+          );
+  const hasDcvCn = createdJenisList.includes("CN");
+  const hasDcvTf = createdJenisList.includes("TF");
+  const showDcvCnLink = hasDcvCn || !hasDcvTf;
+  const showDcvTfLink = hasDcvTf || !hasDcvCn;
+
+  const renderDcvTargetLinks = () => (
+    <>
+      {showDcvCnLink && (
+        <Link
+          to="/pembayaran/cn"
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--status-approved-text)] px-3 text-xs font-semibold text-white whitespace-nowrap hover:opacity-90"
+        >
+          <ExternalLink className="size-3.5" />
+          Buka Pembayaran CN
+        </Link>
+      )}
+      {showDcvTfLink && (
+        <Link
+          to="/pembayaran/tf"
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--status-approved-text)] px-3 text-xs font-semibold text-white whitespace-nowrap hover:opacity-90"
+        >
+          <ExternalLink className="size-3.5" />
+          Buka Pembayaran TF
+        </Link>
+      )}
+    </>
+  );
 
   const PROFILE_NAME_MAP: Record<string, string> = {
     KWITANSI_BP: "Import Kwitansi (No. BP)",
     FCID_MONITORING: "Monitoring FCID",
     PROMO_FCID: "Monitoring FCID",
+    PEMBAYARAN_DCV: "Pembayaran Klaim DCV",
     VERMIS_GT: "Vermis GT",
     PROMO_VERMIS: "Vermis GT",
     RETUR_DIGITAL: "Nota Retur / Removal",
@@ -456,7 +614,7 @@ export default function ImportReviewPage() {
                 variant="default"
                 onClick={() => setConfirmPostOpen(true)}
                 disabled={
-                  (isBr4 || isKwitansiBp
+                  (isBr4 || isKwitansiBp || isDcvPayment
                     ? countValid + countWarning === 0
                     : countValid === 0) ||
                   posting ||
@@ -466,7 +624,7 @@ export default function ImportReviewPage() {
               >
                 <FileCheck2 className="mr-1.5 size-4" />
                 Posting ke Sistem (
-                {isBr4 || isKwitansiBp
+                {isBr4 || isKwitansiBp || isDcvPayment
                   ? countValid + countWarning
                   : countValid}{" "}
                 Baris)
@@ -520,9 +678,59 @@ export default function ImportReviewPage() {
       />
 
       {actionError && (
-        <div className="flex items-center gap-2 rounded-lg border border-[var(--status-rejected-border)] bg-[var(--status-rejected-tint)] p-3 text-xs text-[var(--status-rejected-text)]">
-          <AlertCircle className="size-4 shrink-0" />
-          <span>{actionError}</span>
+        <div className="flex flex-col gap-2 rounded-lg border border-[var(--status-rejected-border)] bg-[var(--status-rejected-tint)] p-3 text-xs text-[var(--status-rejected-text)] sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="size-4 shrink-0" />
+            <span>{actionError}</span>
+          </div>
+          {actionError && !dcvMismatchMsg && !br4ShortageMsg && !fr66ConfirmMsg && (
+            <div className="flex items-start gap-2 rounded-lg border border-[var(--status-rejected-border)] bg-[var(--status-rejected-tint)] p-3 text-xs text-[var(--status-rejected-text)]">
+              <AlertCircle className="mt-0.5 size-4 shrink-0" />
+              <span>{actionError}</span>
+            </div>
+          )}
+
+          {fr66ConfirmMsg && (
+            <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+              <div className="font-semibold">
+                Peringatan Batas Tagihan Claim
+              </div>
+              <p>{fr66ConfirmMsg}</p>
+              {fr66Warnings.length > 0 && (
+                <ul className="list-disc pl-4 space-y-0.5 text-[11px]">
+                  {fr66Warnings.map((w, idx) => (
+                    <li key={idx}>
+                      Claim <strong>{w.no_claim}</strong>: batas{" "}
+                      {formatRupiah(w.ceiling)}, total alokasi akan menjadi{" "}
+                      {formatRupiah(w.projected_total)} (lebih{" "}
+                      {formatRupiah(w.excess_amount)}).
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <Button
+                type="button"
+                size="sm"
+                disabled={posting}
+                onClick={() => void handlePostBatch({ confirmOverClaim: true })}
+                className="bg-amber-600 text-white hover:bg-amber-700 whitespace-nowrap"
+              >
+                Konfirmasi Over-Claim &amp; Posting
+              </Button>
+            </div>
+          )}
+
+          {dcvMismatchMsg && isDcvPayment && (
+            <Button
+              type="button"
+              size="sm"
+              disabled={posting}
+              onClick={() => void handlePostBatch({ useSumAlokasi: true })}
+              className="bg-amber-600 text-white hover:bg-amber-700 whitespace-nowrap"
+            >
+              Gunakan Total Paid (Σ Paid) sebagai Total CN
+            </Button>
+          )}
         </div>
       )}
 
@@ -546,6 +754,7 @@ export default function ImportReviewPage() {
                 Buka Dokumen CN Terpakai
               </Link>
             )}
+            {isDcvPayment && renderDcvTargetLinks()}
             {(batch.file_type === "PROMO_FCID" ||
               batch.file_type === "PROMO_BP" ||
               batch.file_type === "FCID_MONITORING") && (
@@ -682,9 +891,10 @@ export default function ImportReviewPage() {
                 <span className="font-semibold">
                   Perhatian (Batch Belum Masuk):{" "}
                 </span>
-                Batch ini berstatus POSTED namun belum ada master promo maupun
-                entri promo yang tersimpan (0 master promo, 0 entri). Klik
-                tombol di kanan untuk memposting ulang ke database.
+                {isDcvPayment
+                  ? "Batch ini berstatus POSTED namun belum ada CN/TF yang tersimpan (0 CN/TF, 0 alokasi)."
+                  : "Batch ini berstatus POSTED namun belum ada master promo maupun entri promo yang tersimpan (0 master promo, 0 entri)."}{" "}
+                Klik tombol di kanan untuk memposting ulang ke database.
               </div>
             </div>
             <Button
@@ -703,13 +913,24 @@ export default function ImportReviewPage() {
           <div className="flex flex-col gap-3 rounded-xl border border-[var(--status-approved-border)] bg-[var(--status-approved-tint)] p-4 text-xs text-[var(--status-approved-text)] sm:flex-row sm:items-center sm:justify-between">
             <div>
               <span className="font-semibold">Batch Telah Diposting: </span>
-              Semua entri valid dalam batch ini telah resmi tersimpan dalam
-              database promo &amp; klaim ({createdPromos} master promo baru
-              {updatedPromos > 0 ? `, ${updatedPromos} diperbarui` : ""}
-              {skippedPromos > 0 ? `, ${skippedPromos} dilewati` : ""},{" "}
-              {createdEntries} entri).
+              {isDcvPayment ? (
+                <>
+                  Semua data pembayaran DCV yang valid telah diposting (
+                  {createdCns} CN/TF baru, {createdAlokasi} alokasi klaim,{" "}
+                  {skippedCns} dilewati).
+                </>
+              ) : (
+                <>
+                  Semua entri valid dalam batch ini telah resmi tersimpan dalam
+                  database promo &amp; klaim ({createdPromos} master promo baru
+                  {updatedPromos > 0 ? `, ${updatedPromos} diperbarui` : ""}
+                  {skippedPromos > 0 ? `, ${skippedPromos} dilewati` : ""},{" "}
+                  {createdEntries} entri).
+                </>
+              )}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {isDcvPayment && renderDcvTargetLinks()}
               {isBr4 && (
                 <Link
                   to={
@@ -723,7 +944,7 @@ export default function ImportReviewPage() {
                   Buka Dokumen CN Terpakai
                 </Link>
               )}
-              {(batch.file_type === "PROMO_FCID" ||
+            {(batch.file_type === "PROMO_FCID" ||
                 batch.file_type === "PROMO_BP" ||
                 batch.file_type === "FCID_MONITORING") && (
                 <Link
@@ -831,33 +1052,52 @@ export default function ImportReviewPage() {
         <div className="overflow-x-auto rounded-xl border border-line bg-panel shadow-xs">
           <table className="w-full text-left text-xs">
             <thead className="border-b border-line bg-ink-2/60 text-ink-10 font-semibold uppercase">
-              <tr>
-                <th className="px-3 py-2.5 w-12 text-center">#</th>
-                <th className="px-3 py-2.5 w-24">Status</th>
-                <th className="px-3 py-2.5">
-                  {isBr4
-                    ? "No CN"
-                    : isKwitansiBp
-                      ? "Master Promo"
-                      : "Kode Promo"}
-                </th>
-                <th className="px-3 py-2.5">
-                  {isBr4 ? "Text / Keterangan" : "Nama Promo / Keterangan"}
-                </th>
-                <th className="px-3 py-2.5">
-                  {isBr4 ? "Reference" : "Outlet / Entitas"}
-                </th>
-                <th className="px-3 py-2.5">
-                  {isKwitansiBp ? "No. BP / Kwitansi" : "No. Dokumen"}
-                </th>
-                <th className="px-3 py-2.5 text-right">
-                  {isBr4 ? "Total" : "Nominal / Budget"}
-                </th>
-                <th className="px-3 py-2.5">Catatan / Validasi</th>
-                {canEditRows && (
-                  <th className="px-3 py-2.5 text-right w-24">Aksi</th>
-                )}
-              </tr>
+              {isDcvPayment ? (
+                <tr>
+                  <th className="px-3 py-2.5 w-12 text-center">#</th>
+                  <th className="px-3 py-2.5 w-24">Status</th>
+                  <th className="px-3 py-2.5">Document No</th>
+                  <th className="px-3 py-2.5 w-20">Jenis</th>
+                  <th className="px-3 py-2.5 w-28">Tgl</th>
+                  <th className="px-3 py-2.5">Rekening</th>
+                  <th className="px-3 py-2.5 text-right">Total</th>
+                  <th className="px-3 py-2.5 min-w-[230px]">No. Klaim</th>
+                  <th className="px-3 py-2.5 text-right">Paid</th>
+                  <th className="px-3 py-2.5">Remark</th>
+                  <th className="px-3 py-2.5">Catatan Validasi</th>
+                  {canEditRows && (
+                    <th className="px-3 py-2.5 text-right w-24">Aksi</th>
+                  )}
+                </tr>
+              ) : (
+                <tr>
+                  <th className="px-3 py-2.5 w-12 text-center">#</th>
+                  <th className="px-3 py-2.5 w-24">Status</th>
+                  <th className="px-3 py-2.5">
+                    {isBr4
+                      ? "No CN"
+                      : isKwitansiBp
+                        ? "Master Promo"
+                        : "Kode Promo"}
+                  </th>
+                  <th className="px-3 py-2.5">
+                    {isBr4 ? "Text / Keterangan" : "Nama Promo / Keterangan"}
+                  </th>
+                  <th className="px-3 py-2.5">
+                    {isBr4 ? "Reference" : "Outlet / Entitas"}
+                  </th>
+                  <th className="px-3 py-2.5">
+                    {isKwitansiBp ? "No. BP / Kwitansi" : "No. Dokumen"}
+                  </th>
+                  <th className="px-3 py-2.5 text-right">
+                    {isBr4 ? "Total" : "Nominal / Budget"}
+                  </th>
+                  <th className="px-3 py-2.5">Catatan / Validasi</th>
+                  {canEditRows && (
+                    <th className="px-3 py-2.5 text-right w-24">Aksi</th>
+                  )}
+                </tr>
+              )}
             </thead>
             <tbody className="divide-y divide-line">
               {filteredRows.map((r) => {
@@ -874,6 +1114,160 @@ export default function ImportReviewPage() {
                 const isInvalid =
                   r.validation_status === "ERROR" ||
                   (r.validation_status as string) === "INVALID";
+
+                if (isDcvPayment) {
+                  const rowClaimOptions: SearchableSelectOption[] =
+                    r.resolved_claim_id &&
+                    !claimOptions.some(
+                      (opt) => opt.value === r.resolved_claim_id,
+                    )
+                      ? [
+                          {
+                            value: r.resolved_claim_id,
+                            label: String(
+                              parsed.matched_no_claim ||
+                                parsed.no_claim ||
+                                r.resolved_claim_id,
+                            ),
+                            sublabel: "Klaim terpilih",
+                          },
+                          ...claimOptions,
+                        ]
+                      : claimOptions;
+                  const jenisBadge = String(parsed.jenis || "CN");
+                  const remarkText =
+                    parsed.line_remark || parsed.header_remark || "";
+
+                  return (
+                    <tr
+                      key={r.id}
+                      className={`hover:bg-ink-2/30 ${
+                        r.is_ignored ? "opacity-50 bg-ink-2/20" : ""
+                      }`}
+                    >
+                      <td className="px-3 py-2.5 text-center font-mono text-ink-10">
+                        {r.row_index}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <span
+                          className={`inline-flex rounded px-2 py-0.5 text-[10px] font-bold ${
+                            r.is_ignored
+                              ? "bg-ink-3 text-ink-10"
+                              : r.validation_status === "VALID"
+                                ? "bg-[var(--status-approved-tint)] text-[var(--status-approved-text)]"
+                                : r.validation_status === "WARNING"
+                                  ? "bg-amber-500/10 text-amber-500"
+                                  : "bg-[var(--status-rejected-tint)] text-[var(--status-rejected-text)]"
+                          }`}
+                        >
+                          {r.is_ignored ? "IGNORED" : r.validation_status}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2.5 font-mono font-medium text-ink-12">
+                        <div>{parsed.no_cn || "–"}</div>
+                        {parsed.cn_number_alias && (
+                          <div className="mt-0.5 text-[10px] text-ink-10">
+                            Alias: {String(parsed.cn_number_alias)}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <span
+                          className={`inline-flex rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                            jenisBadge === "TF"
+                              ? "bg-sky-500/10 text-sky-600 dark:text-sky-400"
+                              : "bg-ink-3 text-ink-11"
+                          }`}
+                        >
+                          {jenisBadge}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2.5 font-mono text-ink-11 whitespace-nowrap">
+                        {parsed.tgl_cn || "–"}
+                      </td>
+                      <td className="px-3 py-2.5 font-mono text-ink-11">
+                        {parsed.transfer_account || "–"}
+                      </td>
+                      <td className="px-3 py-2.5 text-right tabular font-medium text-ink-12 whitespace-nowrap">
+                        {parsed.total_cn != null
+                          ? formatRupiah(Number(parsed.total_cn))
+                          : "–"}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        {canEditRows && !r.is_ignored ? (
+                          <div className="min-w-[220px] space-y-1">
+                            <SearchableSelect
+                              options={rowClaimOptions}
+                              value={r.resolved_claim_id ?? ""}
+                              onChange={(val) =>
+                                void handleAssignClaim(r, val)
+                              }
+                              onSearchChange={setClaimSearch}
+                              filterLocally={false}
+                              allowEmpty
+                              emptyLabel="Pilih Klaim..."
+                              placeholder="Pilih Klaim..."
+                              searchPlaceholder="Cari nomor klaim..."
+                              emptyText="Klaim tidak ditemukan."
+                              disabled={rowUpdatingId === r.id}
+                            />
+                            {parsed.no_claim && (
+                              <div className="font-mono text-[10px] text-ink-10">
+                                Excel: {String(parsed.no_claim)}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="font-mono text-ink-12">
+                            {parsed.matched_no_claim || parsed.no_claim || "–"}
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 text-right tabular font-medium text-ink-12 whitespace-nowrap">
+                        {parsed.nominal_klaim != null
+                          ? formatRupiah(Number(parsed.nominal_klaim))
+                          : "–"}
+                      </td>
+                      <td
+                        className="px-3 py-2.5 text-ink-11 max-w-[200px] truncate"
+                        title={String(remarkText || "")}
+                      >
+                        {remarkText || "–"}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        {r.validation_message ? (
+                          <span
+                            className={`text-[11px] ${
+                              isInvalid
+                                ? "text-[var(--status-rejected-text)]"
+                                : "text-amber-500"
+                            }`}
+                          >
+                            {r.validation_message}
+                          </span>
+                        ) : (
+                          <span className="text-[11px] text-[var(--status-approved-text)]">
+                            Siap diposting
+                          </span>
+                        )}
+                      </td>
+                      {canEditRows && (
+                        <td className="px-3 py-2.5 text-right">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            disabled={rowUpdatingId === r.id}
+                            onClick={() => handleToggleIgnore(r)}
+                            className="h-6 px-2 text-[11px] whitespace-nowrap"
+                          >
+                            {r.is_ignored ? "Pakai" : "Abaikan"}
+                          </Button>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                }
 
                 return (
                   <tr
@@ -1088,7 +1482,13 @@ export default function ImportReviewPage() {
       <SettleModal
         open={confirmPostOpen}
         onClose={() => {
-          if (!posting) setConfirmPostOpen(false);
+          if (!posting) {
+            setConfirmPostOpen(false);
+            setDcvMismatchMsg(null);
+            setDcvUseSumAlokasi(false);
+            setFr66ConfirmMsg(null);
+            setFr66Warnings([]);
+          }
         }}
         title={
           isZeroPosted
@@ -1107,7 +1507,13 @@ export default function ImportReviewPage() {
               type="button"
               variant="outline"
               disabled={posting}
-              onClick={() => setConfirmPostOpen(false)}
+              onClick={() => {
+                setConfirmPostOpen(false);
+                setDcvMismatchMsg(null);
+                setDcvUseSumAlokasi(false);
+                setFr66ConfirmMsg(null);
+                setFr66Warnings([]);
+              }}
             >
               Batal
             </Button>
@@ -1115,7 +1521,7 @@ export default function ImportReviewPage() {
               type="button"
               variant="default"
               disabled={posting}
-              onClick={() => void handlePostBatch(false)}
+              onClick={() => void handlePostBatch({ withOverride: false })}
               className="whitespace-nowrap"
             >
               {posting ? (
@@ -1139,7 +1545,7 @@ export default function ImportReviewPage() {
           <p>
             Tindakan ini akan memposting{" "}
             <strong>
-              {isBr4 || isKwitansiBp || isFcid
+              {isBr4 || isKwitansiBp || isFcid || isDcvPayment
                 ? countValid + countWarning
                 : countValid}
             </strong>{" "}
@@ -1158,7 +1564,7 @@ export default function ImportReviewPage() {
             <div className="flex justify-between">
               <span>Jumlah Baris Diposting:</span>
               <strong className="text-[var(--status-approved-text)]">
-                {isBr4 || isKwitansiBp || isFcid
+                {isBr4 || isKwitansiBp || isFcid || isDcvPayment
                   ? countValid + countWarning
                   : countValid}{" "}
                 baris
@@ -1172,7 +1578,62 @@ export default function ImportReviewPage() {
             )}
           </div>
 
-          {batch.existing_promo_warning && !isBr4 && (
+          {actionError && !dcvMismatchMsg && !br4ShortageMsg && !fr66ConfirmMsg && (
+            <div className="flex items-start gap-2 rounded-lg border border-[var(--status-rejected-border)] bg-[var(--status-rejected-tint)] p-3 text-xs text-[var(--status-rejected-text)]">
+              <AlertCircle className="mt-0.5 size-4 shrink-0" />
+              <span>{actionError}</span>
+            </div>
+          )}
+
+          {fr66ConfirmMsg && (
+            <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+              <div className="font-semibold">
+                Peringatan Batas Tagihan Claim
+              </div>
+              <p>{fr66ConfirmMsg}</p>
+              {fr66Warnings.length > 0 && (
+                <ul className="list-disc pl-4 space-y-0.5 text-[11px]">
+                  {fr66Warnings.map((w, idx) => (
+                    <li key={idx}>
+                      Claim <strong>{w.no_claim}</strong>: batas{" "}
+                      {formatRupiah(w.ceiling)}, total alokasi akan menjadi{" "}
+                      {formatRupiah(w.projected_total)} (lebih{" "}
+                      {formatRupiah(w.excess_amount)}).
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <Button
+                type="button"
+                size="sm"
+                disabled={posting}
+                onClick={() => void handlePostBatch({ confirmOverClaim: true })}
+                className="bg-amber-600 text-white hover:bg-amber-700 whitespace-nowrap"
+              >
+                Konfirmasi Over-Claim &amp; Posting
+              </Button>
+            </div>
+          )}
+
+          {dcvMismatchMsg && isDcvPayment && (
+            <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+              <div className="font-semibold">
+                Selisih Amount Paid &amp; Total Paid (Σ Paid)
+              </div>
+              <p>{dcvMismatchMsg}</p>
+              <Button
+                type="button"
+                size="sm"
+                disabled={posting}
+                onClick={() => void handlePostBatch({ useSumAlokasi: true })}
+                className="bg-amber-600 text-white hover:bg-amber-700 whitespace-nowrap"
+              >
+                Gunakan Total Paid (Σ Paid) sebagai Total CN
+              </Button>
+            </div>
+          )}
+
+          {batch.existing_promo_warning && !isBr4 && !isDcvPayment && (
             <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200 space-y-1">
               <div className="font-semibold">
                 Peringatan: Kode Promo Sudah Ada di Master Promo
@@ -1231,7 +1692,7 @@ export default function ImportReviewPage() {
                     type="button"
                     size="sm"
                     disabled={posting || overrideReason.trim().length < 5}
-                    onClick={() => void handlePostBatch(true)}
+                    onClick={() => void handlePostBatch({ withOverride: true })}
                     className="bg-amber-600 text-white hover:bg-amber-700 whitespace-nowrap"
                   >
                     Post dengan Override Admin
@@ -1249,11 +1710,13 @@ export default function ImportReviewPage() {
             Setelah diposting, status batch akan menjadi <strong>POSTED</strong>{" "}
             dan data akan tersimpan di{" "}
             <strong>
-              {batch.file_type === "PROMO_FCID" ||
-              batch.file_type === "PROMO_BP" ||
-              batch.file_type === "FCID_MONITORING"
-                ? "Master Promo (/promo/master)"
-                : "Entri Promo (/promo/entri) & Master Promo"}
+              {isDcvPayment
+                ? "Pembayaran Klaim (/pembayaran/cn atau /pembayaran/tf)"
+                : batch.file_type === "PROMO_FCID" ||
+                    batch.file_type === "PROMO_BP" ||
+                    batch.file_type === "FCID_MONITORING"
+                  ? "Master Promo (/promo/master)"
+                  : "Entri Promo (/promo/entri) & Master Promo"}
             </strong>
             .
           </p>

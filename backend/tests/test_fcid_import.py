@@ -651,3 +651,67 @@ def test_fcid_approval_routes_submit_approve_reject_and_maker_checker(
         f"/api/imports/{self_batch_id}/submit", headers=self_headers
     )
     assert resubmit.status_code == 400
+
+
+def test_fcid_approved_batch_with_only_skipped_promos_cannot_be_reposted(
+    fcid_approval_env,
+):
+    env = fcid_approval_env
+    client = env["client"]
+    div = env["div"]
+    maker_headers = env["maker_headers"]
+    checker_headers = env["checker_headers"]
+
+    locked_promo = PromoService.create_master_promo(
+        {
+            "division_id": div.id,
+            "kode_promo": "LOCK-REPOST-01",
+            "nama_promo": "Program Terkunci",
+            "jenis_promo": "ON_INVOICE",
+            "budget_dpp": 5000000,
+            "is_ppn_included": False,
+            "status": "APPROVED",
+        },
+        env["checker"].id,
+    )
+    locked_promo.is_budget_locked = True
+    db.session.commit()
+
+    xlsx = _build_fcid_xlsx(
+        ["promotion_code", "promotion_desc", "promo_claim_amount"],
+        [["LOCK-REPOST-01", "Program Terkunci Baru", 8000000]],
+    )
+    upload = client.post(
+        "/api/imports",
+        headers=maker_headers,
+        data={
+            "division_id": str(div.id),
+            "file_type": "FCID_MONITORING",
+            "jenis_promo": "ON_INVOICE",
+            "file": (io.BytesIO(xlsx), "fcid skipped only.xlsx"),
+        },
+        content_type="multipart/form-data",
+    )
+    assert upload.status_code == 201, upload.get_json()
+    batch_id = upload.get_json()["data"]["batch_id"]
+
+    assert (
+        client.post(f"/api/imports/{batch_id}/submit", headers=maker_headers).status_code
+        == 200
+    )
+    approve = client.post(f"/api/imports/{batch_id}/approve", headers=checker_headers)
+    assert approve.status_code == 200, approve.get_json()
+    approve_data = approve.get_json()["data"]
+    assert approve_data["created_promos"] == 0
+    assert approve_data["updated_promos"] == 0
+    assert approve_data["skipped_promos"] == 1
+
+    # Staff must NOT be able to re-post the already-approved batch via /post
+    repost = client.post(
+        f"/api/imports/{batch_id}/post", headers=maker_headers, json={}
+    )
+    assert repost.status_code == 400
+    assert "tidak dapat diposting" in repost.get_json()["error"]["message"].lower()
+
+    with pytest.raises(ValueError):
+        post_staging_batch(uuid.UUID(batch_id), env["maker"].id)
