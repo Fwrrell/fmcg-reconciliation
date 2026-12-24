@@ -7,9 +7,10 @@ from sqlalchemy import func, or_
 
 from app import db
 from app.models.claim import Claim, ClaimProgram
-from app.models.promo import Promo
+from app.models.promo import Promo, PromoEntri
 from app.models.realisasi import Realisasi, RealisasiBaris
 from app.services.aging_service import get_promo_aging_summary_map
+from app.utils.money import quantize_money
 
 
 class RekapService:
@@ -84,10 +85,40 @@ class RekapService:
             total_r = Decimal(str(r_data.total_r)) if r_data else Decimal("0.00")
             is_legacy = bool(r_data.is_legacy) if r_data else False
 
-            # 2. Agregasi Claim APPROVED
+            # Convert kwitansi-backed RealisasiBaris back to PromoEntri DPP basis for Rekap consistency
+            baris_subq = (
+                db.session.query(
+                    RealisasiBaris.nilai_realisasi,
+                    PromoEntri.nominal,
+                    PromoEntri.dpp_amount,
+                )
+                .join(Realisasi, RealisasiBaris.realisasi_id == Realisasi.id)
+                .join(PromoEntri, RealisasiBaris.promo_entri_id == PromoEntri.id)
+                .filter(
+                    RealisasiBaris.promo_id == p.id,
+                    Realisasi.status == "APPROVED",
+                    PromoEntri.dpp_amount.isnot(None),
+                )
+            )
+            if periode_from:
+                baris_subq = baris_subq.filter(Realisasi.periode_month >= periode_from)
+            if periode_to:
+                baris_subq = baris_subq.filter(Realisasi.periode_month <= periode_to)
+            for b_val, e_nom, e_dpp in baris_subq.all():
+                nom_dec = Decimal(str(e_nom or 0))
+                dpp_dec = Decimal(str(e_dpp or 0))
+                if nom_dec > Decimal("0") and dpp_dec != nom_dec:
+                    val_dec = Decimal(str(b_val or 0))
+                    diff = quantize_money(val_dec * dpp_dec / nom_dec) - quantize_money(val_dec)
+                    total_r = max(Decimal("0.00"), quantize_money(total_r + diff))
+
+            # 2. Agregasi Claim APPROVED (DPP basis)
             claim_subq = (
                 db.session.query(
-                    func.coalesce(func.sum(ClaimProgram.nominal), 0).label("total_claim"),
+                    func.coalesce(
+                        func.sum(func.coalesce(ClaimProgram.dpp, ClaimProgram.nominal)),
+                        0,
+                    ).label("total_claim"),
                     func.count(func.distinct(Claim.id)).label("claim_count"),
                 )
                 .join(Claim, ClaimProgram.claim_id == Claim.id)
@@ -107,7 +138,11 @@ class RekapService:
 
             selisih = claim_total - total_r
             selisih_realisasi_claim = total_r - claim_total
-            budget_val = float(p.budget_gross) if p.budget_gross else 0.0
+            budget_val = (
+                float(p.budget_dpp)
+                if p.budget_dpp is not None
+                else (float(p.budget_gross) if p.budget_gross else 0.0)
+            )
 
             aging_info = aging_map.get(
                 p.id,
@@ -122,7 +157,8 @@ class RekapService:
                 "jenis_promo": p.jenis_promo,
                 "kategori": p.jenis_promo or "UMUM",
                 "periode_month": periode_from or "-",
-                "budget_gross": budget_val,
+                "budget_dpp": budget_val,
+                "budget_gross": float(p.budget_gross) if p.budget_gross else 0.0,
                 "anggaran": budget_val,
                 "realisasi_principal": float(porsi_p),
                 "realisasi_distributor": float(porsi_d),
@@ -180,9 +216,9 @@ class RekapService:
             "Kode Promo",
             "Nama Promo",
             "Jenis Promo",
-            "Anggaran (Gross)",
-            "Realisasi (Kwitansi)",
-            "Claim Principal",
+            "Anggaran (DPP)",
+            "Realisasi (DPP)",
+            "Claim Principal (DPP)",
             "Selisih Realisasi vs Claim",
             "Status Rekonsiliasi",
         ]

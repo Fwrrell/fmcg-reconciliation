@@ -12,7 +12,7 @@ from app.models.promo import Promo, PromoEntri
 from app.models.realisasi import Realisasi, RealisasiBaris, RealisasiProgram
 from app.services.setting_service import get_toleransi_cn
 from app.core.errors import ApiError
-from app.utils.money import calculate_dpp, quantize_money
+from app.utils.money import calculate_claim_from_dpp, calculate_dpp, quantize_money
 
 ACTIVE_STATUSES = ("DRAFT", "SUBMITTED", "APPROVED")
 # Keep alias so existing imports in other modules continue to work.
@@ -30,11 +30,22 @@ def _unique_uuids(ids: Iterable[uuid.UUID]) -> List[uuid.UUID]:
     return result
 
 
+def get_promo_budget_cap(promo: Optional[Promo]) -> Optional[Decimal]:
+    """Return canonical DPP budget ceiling (fallback to budget_gross only when budget_dpp is unset)."""
+    if promo is None:
+        return None
+    raw = getattr(promo, "budget_dpp", None)
+    if raw is None:
+        raw = getattr(promo, "budget_gross", None)
+    if raw is None:
+        return None
+    dec = Decimal(str(raw))
+    return dec if dec > Decimal("0") else None
+
+
 def has_active_budget(promo: Optional[Promo]) -> bool:
-    """Return True only when budget_gross is explicitly configured (> 0)."""
-    if promo is None or promo.budget_gross is None:
-        return False
-    return Decimal(str(promo.budget_gross)) > Decimal("0")
+    """Return True only when DPP budget ceiling is explicitly configured (> 0)."""
+    return get_promo_budget_cap(promo) is not None
 
 
 def is_exhausted(
@@ -208,10 +219,17 @@ def get_unrolled_entri_usage(
             if exclude_entri_allocations
             else Decimal("0.00")
         )
-        unrolled = max(
-            Decimal("0.00"),
-            Decimal(str(entry.nominal)) - realized - excluded_part,
+        entry_nom = Decimal(str(entry.nominal or 0))
+        remaining_nom = max(Decimal("0.00"), entry_nom - realized - excluded_part)
+        entry_dpp = (
+            Decimal(str(entry.dpp_amount))
+            if getattr(entry, "dpp_amount", None) is not None
+            else entry_nom
         )
+        if entry_nom > Decimal("0") and entry_dpp != entry_nom:
+            unrolled = quantize_money(remaining_nom * entry_dpp / entry_nom)
+        else:
+            unrolled = quantize_money(remaining_nom)
         usage[entry.promo_id] = quantize_money(
             usage.get(entry.promo_id, Decimal("0.00")) + unrolled
         )
@@ -225,7 +243,7 @@ def get_budget_usage(
     exclude_entri_ids: Optional[List[uuid.UUID]] = None,
     exclude_entri_allocations: Optional[Dict[uuid.UUID, Decimal]] = None,
 ) -> Dict[uuid.UUID, Decimal]:
-    """Return {promo_id: total_nominal} combining active RealisasiProgram and unrolled active PromoEntri."""
+    """Return {promo_id: total_dpp_used} combining active RealisasiProgram and unrolled active PromoEntri."""
     ids = _unique_uuids(promo_ids)
     if not ids:
         return {}
@@ -247,6 +265,37 @@ def get_budget_usage(
         row.promo_id: quantize_money(Decimal(str(row.used))) for row in rows
     }
 
+    # Convert kwitansi-backed Realisasi lines back to their PromoEntri DPP basis
+    # so tax-inclusive entries do not inflate DPP usage after rollup.
+    baris_query = (
+        db.session.query(
+            RealisasiBaris.promo_id,
+            RealisasiBaris.nilai_realisasi,
+            PromoEntri.nominal,
+            PromoEntri.dpp_amount,
+        )
+        .join(Realisasi, RealisasiBaris.realisasi_id == Realisasi.id)
+        .join(PromoEntri, RealisasiBaris.promo_entri_id == PromoEntri.id)
+        .filter(
+            RealisasiBaris.promo_id.in_(ids),
+            Realisasi.status.in_(ACTIVE_STATUSES),
+            PromoEntri.dpp_amount.isnot(None),
+        )
+    )
+    if exclude_realisasi_id is not None:
+        baris_query = baris_query.filter(RealisasiBaris.realisasi_id != exclude_realisasi_id)
+    for b_pid, b_val, e_nom, e_dpp in baris_query.all():
+        nom_dec = Decimal(str(e_nom or 0))
+        dpp_dec = Decimal(str(e_dpp or 0))
+        if nom_dec > Decimal("0") and dpp_dec != nom_dec:
+            val_dec = Decimal(str(b_val or 0))
+            dpp_share = quantize_money(val_dec * dpp_dec / nom_dec)
+            diff = dpp_share - quantize_money(val_dec)
+            usage[b_pid] = max(
+                Decimal("0.00"),
+                quantize_money(usage.get(b_pid, Decimal("0.00")) + diff),
+            )
+
     entri_usage = get_unrolled_entri_usage(
         ids,
         exclude_entri_id=exclude_entri_id,
@@ -260,7 +309,7 @@ def get_budget_usage(
 
 
 def get_promo_entri_stats(promo_ids: List[uuid.UUID]) -> Dict[uuid.UUID, Dict[str, Any]]:
-    """Return active PromoEntri count and total nominal per promo for multi-entry awareness."""
+    """Return active PromoEntri count and total DPP nominal per promo for multi-entry awareness."""
     ids = _unique_uuids(promo_ids)
     if not ids:
         return {}
@@ -269,7 +318,10 @@ def get_promo_entri_stats(promo_ids: List[uuid.UUID]) -> Dict[uuid.UUID, Dict[st
         db.session.query(
             PromoEntri.promo_id,
             func.count(PromoEntri.id).label("cnt"),
-            func.coalesce(func.sum(PromoEntri.nominal), 0).label("total"),
+            func.coalesce(
+                func.sum(func.coalesce(PromoEntri.dpp_amount, PromoEntri.nominal)),
+                0,
+            ).label("total"),
         )
         .filter(
             PromoEntri.promo_id.in_(ids),
@@ -330,7 +382,7 @@ def get_budget_errors(
     exclude_entri_ids: Optional[List[uuid.UUID]] = None,
     exclude_entri_allocations: Optional[Dict[uuid.UUID, Decimal]] = None,
 ) -> List[Dict[str, Any]]:
-    """Return budget violations for Realisasi / Entri against Promo.budget_gross."""
+    """Return budget violations for Realisasi / Entri against Promo.budget_dpp."""
     if not programs:
         return []
 
@@ -350,10 +402,10 @@ def get_budget_errors(
     errors: List[Dict[str, Any]] = []
     for p_id, nominal in grouped.items():
         promo = promo_map.get(p_id)
-        if not has_active_budget(promo):
+        budget = get_promo_budget_cap(promo)
+        if budget is None:
             continue
 
-        budget = Decimal(str(promo.budget_gross))
         used = usage_map.get(p_id, Decimal("0"))
         remaining = budget - used
 
@@ -479,7 +531,7 @@ def validate_entri_budget(
 
 
 def sync_auto_promo_budget(promo_id: Optional[uuid.UUID]) -> None:
-    """Recalculate budget_gross/budget_dpp from active entries when budget is not locked by Admin/FCID."""
+    """Recalculate budget_dpp/budget_gross from active entries on a DPP basis when unlocked."""
     if not promo_id:
         return
     promo = db.session.get(Promo, promo_id)
@@ -487,7 +539,12 @@ def sync_auto_promo_budget(promo_id: Optional[uuid.UUID]) -> None:
         return
 
     entri_sum = (
-        db.session.query(func.coalesce(func.sum(PromoEntri.nominal), 0))
+        db.session.query(
+            func.coalesce(
+                func.sum(func.coalesce(PromoEntri.dpp_amount, PromoEntri.nominal)),
+                0,
+            )
+        )
         .filter(
             PromoEntri.promo_id == promo_id,
             PromoEntri.status.in_(ACTIVE_STATUSES),
@@ -497,16 +554,20 @@ def sync_auto_promo_budget(promo_id: Optional[uuid.UUID]) -> None:
     )
     entri_total = quantize_money(Decimal(str(entri_sum)))
     active_usage = get_budget_usage([promo_id]).get(promo_id, Decimal("0.00"))
-    target_gross = max(entri_total, active_usage)
+    target_dpp = quantize_money(max(entri_total, active_usage))
 
-    if target_gross > Decimal("0.00"):
-        gross_val = float(quantize_money(target_gross))
-        promo.budget_gross = gross_val
-        promo.budget_dpp = calculate_dpp(
-            gross_val,
-            bool(promo.is_ppn_included),
-            float(promo.ppn_rate or 11.0),
+    if target_dpp > Decimal("0.00"):
+        p_ppn_type = getattr(promo, "ppn_type", None) or (
+            "PPN_MASUKAN" if bool(promo.is_ppn_included) else "PPN_KELUARAN"
         )
+        p_ppn_rate = Decimal(str(promo.ppn_rate if promo.ppn_rate is not None else "11.00"))
+        p_pph_rate = Decimal(str(getattr(promo, "pph_rate", None) or "0.00"))
+        promo.budget_dpp = float(target_dpp)
+        if p_ppn_type == "PPN_KELUARAN":
+            promo.budget_gross = float(target_dpp)
+        else:
+            bd = calculate_claim_from_dpp(target_dpp, p_ppn_type, p_ppn_rate, p_pph_rate)
+            promo.budget_gross = float(bd.claim_total)
     else:
         promo.budget_gross = None
         promo.budget_dpp = None
@@ -516,7 +577,7 @@ def get_claim_budget_errors(
     programs: List[Dict[str, Any]],
     exclude_claim_id: Optional[uuid.UUID] = None,
 ) -> List[Dict[str, Any]]:
-    """Return claim quota violations against Promo.budget_gross."""
+    """Return claim quota violations against Promo.budget_dpp."""
     if not programs:
         return []
 
@@ -530,10 +591,10 @@ def get_claim_budget_errors(
     errors: List[Dict[str, Any]] = []
     for p_id, nominal in grouped.items():
         promo = promo_map.get(p_id)
-        if not has_active_budget(promo):
+        budget = get_promo_budget_cap(promo)
+        if budget is None:
             continue
 
-        budget = Decimal(str(promo.budget_gross))
         used = usage_map.get(p_id, Decimal("0"))
         remaining = budget - used
 
@@ -571,9 +632,11 @@ def budget_summary(
     used: Decimal,
     claim_used: Optional[Decimal] = None,
 ) -> Dict[str, Any]:
-    """Return realisasi & claim budget summaries for a Promo."""
-    if not has_active_budget(promo):
+    """Return realisasi & claim DPP-basis budget summaries for a Promo."""
+    budget = get_promo_budget_cap(promo)
+    if budget is None:
         result: Dict[str, Any] = {
+            "budget_dpp": float(promo.budget_dpp) if promo.budget_dpp is not None else None,
             "budget_gross": float(promo.budget_gross) if promo.budget_gross is not None else None,
             "budget_used": float(used),
             "budget_remaining": None,
@@ -583,9 +646,9 @@ def budget_summary(
             result["claim_remaining"] = None
         return result
 
-    budget = Decimal(str(promo.budget_gross))
     result = {
-        "budget_gross": float(budget),
+        "budget_dpp": float(budget),
+        "budget_gross": float(promo.budget_gross) if promo.budget_gross is not None else float(budget),
         "budget_used": float(used),
         "budget_remaining": float(max(Decimal("0.00"), budget - used)),
     }
@@ -701,12 +764,12 @@ def sync_promo_visibility(promo_ids: Iterable[uuid.UUID]) -> None:
     claim_usage = get_claim_usage_for_promos(ids)
     promos = db.session.query(Promo).filter(Promo.id.in_(ids)).all()
     for promo in promos:
-        if promo.status in ("REJECTED", "ARCHIVED") or not has_active_budget(promo):
+        cap = get_promo_budget_cap(promo)
+        if promo.status in ("REJECTED", "ARCHIVED") or cap is None:
             promo.is_hidden = False
             promo.hidden_reason = None
             continue
 
-        cap = Decimal(str(promo.budget_gross))
         r_used = real_usage.get(promo.id, Decimal("0.00"))
         c_used = claim_usage.get(promo.id, Decimal("0.00"))
         if is_exhausted(cap, r_used) and is_exhausted(cap, c_used):

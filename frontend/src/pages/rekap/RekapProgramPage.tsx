@@ -108,7 +108,7 @@ export default function RekapProgramPage() {
       },
       {
         key: "anggaran",
-        header: "Anggaran",
+        header: "Anggaran (DPP)",
         accessor: (r) => r.anggaran,
         align: "right",
         width: "140px",
@@ -246,7 +246,7 @@ export default function RekapProgramPage() {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-neutral-200/80 bg-white p-4 shadow-xs dark:border-neutral-800 dark:bg-neutral-900">
           <div className="flex items-center justify-between text-neutral-500">
-            <span className="text-xs font-medium">Total Anggaran Promosi</span>
+            <span className="text-xs font-medium">Total Anggaran (DPP)</span>
             <Coins className="size-4 text-neutral-400" />
           </div>
           <div className="mt-2 font-mono text-xl font-bold text-neutral-900 dark:text-white">

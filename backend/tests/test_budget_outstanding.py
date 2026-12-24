@@ -631,9 +631,9 @@ def test_cn_fr66_warning_hidden_claim_and_rekap_preservation(budget_env):
     ).first()
     assert fr66_audit is not None
 
-    # Rekap & Aging must still include Claim even though Claim.is_hidden == True
+    # Rekap & Aging must still include Claim even though Claim.is_hidden == True (DPP basis)
     rekap_rows, _, _ = RekapService.get_rekap_program(div.id)
-    assert any(row["promo_id"] == str(promo.id) and row["total_claim"] == 1110000.0 for row in rekap_rows)
+    assert any(row["promo_id"] == str(promo.id) and row["total_claim"] == 1000000.0 for row in rekap_rows)
     aging_rows, _, _ = AgingService.get_aging(div.id)
     assert any(row["promo_id"] == str(promo.id) for row in aging_rows)
 
@@ -1123,3 +1123,107 @@ def test_manual_pph_required_accepts_zero_and_rejects_empty(budget_env):
     saved = db.session.get(PromoEntri, entri_id)
     assert float(saved.pph_amount) == 0.0
     assert float(saved.pph_rate) == 0.0
+
+
+def test_dpp_basis_budget_outstanding_rekap_and_fr66_gross_ceiling(budget_env):
+    from app.models.setting import PphRate
+
+    app = budget_env["app"]
+    div = budget_env["div"]
+    maker = budget_env["maker"]
+    checker = budget_env["checker"]
+
+    pph23 = PphRate.query.filter_by(name="PPh 23 (2%)").first()
+    assert pph23 is not None
+
+    # Promo 1: PPN_KELUARAN, budget_dpp = 1,000,000 (11% PPN, 2% PPh) -> Claim gross = 1,090,000
+    promo_kel = PromoService.create_master_promo(
+        {
+            "division_id": div.id,
+            "kode_promo": f"DPP-KEL-{budget_env['suffix']}",
+            "nama_promo": "Promo DPP Keluaran",
+            "jenis_promo": "ON_INVOICE",
+            "periode_type": "MONTH",
+            "periode_month": "2026-09",
+            "budget_dpp": 1000000,
+            "ppn_type": "PPN_KELUARAN",
+            "pph_rate_id": str(pph23.id),
+            "status": "APPROVED",
+        },
+        checker.id,
+    )
+
+    # Promo 2: PPN_MASUKAN, budget_dpp = 1,000,000 (budget_gross = 1,090,000)
+    promo_mas = PromoService.create_master_promo(
+        {
+            "division_id": div.id,
+            "kode_promo": f"DPP-MAS-{budget_env['suffix']}",
+            "nama_promo": "Promo DPP Masukan",
+            "jenis_promo": "ON_INVOICE",
+            "periode_type": "MONTH",
+            "periode_month": "2026-09",
+            "budget_dpp": 1000000,
+            "ppn_type": "PPN_MASUKAN",
+            "pph_rate_id": str(pph23.id),
+            "status": "APPROVED",
+        },
+        checker.id,
+    )
+    db.session.commit()
+
+    client = app.test_client()
+    maker_tok = create_access_token(maker, div.id)
+    maker_hdr = {"Authorization": f"Bearer {maker_tok}", "X-Division-Id": str(div.id)}
+
+    # PPN_MASUKAN kwitansi 1,090,000 has DPP 1,000,000 -> must NOT exceed 1,000,000 budget_dpp
+    entri_resp = client.post(
+        "/api/promo/entri/manual",
+        headers=maker_hdr,
+        json={
+            "division_id": str(div.id),
+            "promo_id": str(promo_mas.id),
+            "no_dokumen": f"KW-MAS-{budget_env['suffix']}",
+            "nominal": 1090000,
+            "ppn_type": "PPN_MASUKAN",
+            "pph_rate_id": str(pph23.id),
+            "submit_now": True,
+        },
+    )
+    assert entri_resp.status_code == 201, entri_resp.get_json()
+    assert get_budget_usage([promo_mas.id])[promo_mas.id] == Decimal("1000000.00")
+
+    # Claim on promo_kel 1,000,000 DPP -> total_claim 1,090,000 must NOT exceed 1,000,000 budget_dpp
+    c_kel = ClaimService.create_claim(
+        div.id,
+        maker.id,
+        {
+            "no_claim": f"CLM-DPP-{budget_env['suffix']}",
+            "tgl_claim": "2026-09-20",
+            "programs": [{"promo_id": str(promo_kel.id), "nominal": 1000000}],
+        },
+    )
+    assert c_kel["dpp"] == 1000000.0
+    assert c_kel["total_claim"] == 1090000.0
+
+    claim_id = uuid.UUID(c_kel["id"])
+    ClaimService.submit_claim(claim_id, maker.id)
+    ClaimService.approve_claim(claim_id, checker.id)
+
+    # Rekap uses DPP basis: anggaran = 1,000,000 and total_claim = 1,000,000
+    rekap_rows, _, _ = RekapService.get_rekap_program(div.id, promo_id=promo_kel.id)
+    assert len(rekap_rows) == 1
+    assert rekap_rows[0]["anggaran"] == 1000000.0
+    assert rekap_rows[0]["total_claim"] == 1000000.0
+
+    # FR-66 CN ceiling STILL uses Claim.total_claim (1,090,000.00), NOT DPP (1,000,000.00)
+    cn = CreditNoteService.create_credit_note(
+        div.id,
+        {
+            "no_cn": f"CN-GROSS-{budget_env['suffix']}",
+            "tgl_cn": "2026-09-22",
+            "total_cn": "1090000.00",
+            "alokasi": [{"claim_id": str(claim_id)}],
+        },
+        maker.id,
+    )
+    assert cn["total_cn"] == 1090000.0

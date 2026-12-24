@@ -392,8 +392,6 @@ class PromoService:
             promo_data, nominal_dec, user_id
         )
 
-        validate_entri_budget(promo.id, nominal_dec)
-
         tax_fields = compute_entri_tax_fields(
             division_id=division_id,
             jenis_promo=promo.jenis_promo,
@@ -408,6 +406,8 @@ class PromoService:
             if pph_amt_dec < Decimal("0.00"):
                 raise ValueError("Nominal PPh tidak boleh negatif.")
             tax_fields["pph_amount"] = float(pph_amt_dec)
+
+        validate_entri_budget(promo.id, quantize_money(tax_fields["dpp_amount"]))
 
         entri = PromoEntri(
             promo_id=promo.id,
@@ -581,7 +581,9 @@ class PromoService:
             "pph_rate": float(promo.pph_rate) if getattr(promo, "pph_rate", None) is not None else 0.0,
             "pph_amount": float(promo.pph_amount) if getattr(promo, "pph_amount", None) is not None else None,
             "pph_name": pph_name,
-            "budget_dpp": float(promo.budget_dpp) if promo.budget_dpp is not None else None,
+            "budget_dpp": summary.get("budget_dpp")
+            if summary.get("budget_dpp") is not None
+            else (float(promo.budget_dpp) if promo.budget_dpp is not None else None),
             "budget_gross": summary["budget_gross"],
             "budget_soft": float(promo.budget_soft) if promo.budget_soft is not None else None,
             "budget_used": summary["budget_used"],

@@ -100,21 +100,24 @@ export default function MasterPromoListPage() {
         width: "2fr",
       },
       {
-        key: "budget_gross",
-        header: "Budget (Gross)",
+        key: "budget_dpp",
+        header: "Budget (DPP)",
         align: "right",
         multiline: true,
-        accessor: (r) => r.budget_gross ?? 0,
-        cell: (r) => (
-          <div className="text-right tabular-nums whitespace-nowrap">
-            <p className="font-medium text-ink-12">
-              {r.budget_gross == null ? "Tanpa Batas" : formatRp(r.budget_gross)}
-            </p>
-            {r.budget_dpp != null && (
-              <p className="text-[11px] text-ink-9">DPP {formatRp(r.budget_dpp)}</p>
-            )}
-          </div>
-        ),
+        accessor: (r) => r.budget_dpp ?? r.budget_gross ?? 0,
+        cell: (r) => {
+          const cap = r.budget_dpp ?? r.budget_gross;
+          return (
+            <div className="text-right tabular-nums whitespace-nowrap">
+              <p className="font-medium text-ink-12">
+                {cap == null ? "Tanpa Batas" : formatRp(cap)}
+              </p>
+              {r.budget_gross != null && r.budget_dpp != null && r.budget_gross !== r.budget_dpp && (
+                <p className="text-[11px] text-ink-9">Gross {formatRp(r.budget_gross)}</p>
+              )}
+            </div>
+          );
+        },
         width: "160px",
       },
       {

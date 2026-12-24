@@ -491,8 +491,6 @@ def submit_manual_entry():
         )
         promo_id = promo_obj.id
 
-    validate_entri_budget(promo_id, nominal_dec)
-
     submit_now = bool(payload.get("submit_now") or payload.get("status") == "SUBMITTED")
     initial_status = "SUBMITTED" if submit_now else "DRAFT"
     submitted_at = datetime.now(timezone.utc) if submit_now else None
@@ -513,6 +511,8 @@ def submit_manual_entry():
             if pph_amount_val < 0:
                 raise UnprocessableEntity("Nominal PPh tidak boleh negatif.")
             tax_fields["pph_amount"] = pph_amount_val
+
+    validate_entri_budget(promo_id, quantize_money(tax_fields["dpp_amount"]))
 
     new_entri = PromoEntri(
         promo_id=promo_id,
@@ -637,7 +637,7 @@ def update_entri(entri_id):
 
     validate_entri_budget(
         entri.promo_id,
-        quantize_money(entri.nominal),
+        quantize_money(entri.dpp_amount if entri.dpp_amount is not None else entri.nominal),
         exclude_entri_id=entri.id,
     )
     if submit_now:
@@ -673,7 +673,7 @@ def submit_entri(entri_id):
 
     validate_entri_budget(
         entri.promo_id,
-        quantize_money(entri.nominal),
+        quantize_money(entri.dpp_amount if entri.dpp_amount is not None else entri.nominal),
         exclude_entri_id=entri.id,
     )
 

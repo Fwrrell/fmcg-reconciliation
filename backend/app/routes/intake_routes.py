@@ -239,7 +239,11 @@ def submit_all_job(job_id):
                         _apply_draft_to_entri(existing, item.draft or {})
                         validate_entri_budget(
                             existing.promo_id,
-                            quantize_money(existing.nominal),
+                            quantize_money(
+                                existing.dpp_amount
+                                if existing.dpp_amount is not None
+                                else existing.nominal
+                            ),
                             exclude_entri_id=existing.id,
                         )
                         existing.status = "SUBMITTED"
@@ -318,7 +322,11 @@ def save_job_drafts(job_id):
                         _apply_draft_to_entri(existing, draft)
                         validate_entri_budget(
                             existing.promo_id,
-                            quantize_money(existing.nominal),
+                            quantize_money(
+                                existing.dpp_amount
+                                if existing.dpp_amount is not None
+                                else existing.nominal
+                            ),
                             exclude_entri_id=existing.id,
                         )
                         affected_promo_ids.append(existing.promo_id)

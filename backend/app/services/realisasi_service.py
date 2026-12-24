@@ -140,6 +140,18 @@ def _summarize_pembanding(
     }
 
 
+def _entry_dpp_share(entry: PromoEntri, nominal_share: Decimal) -> Decimal:
+    entri_nom = Decimal(str(entry.nominal or 0))
+    entri_dpp = (
+        Decimal(str(entry.dpp_amount))
+        if getattr(entry, "dpp_amount", None) is not None
+        else entri_nom
+    )
+    if entri_nom > Decimal("0") and entri_dpp != entri_nom:
+        return quantize_money(nominal_share * entri_dpp / entri_nom)
+    return quantize_money(nominal_share)
+
+
 def _serialize_program(rp: RealisasiProgram) -> Dict[str, Any]:
     p = rp.promo
     return {
@@ -512,7 +524,7 @@ class RealisasiService:
             programs_for_budget = [
                 {
                     "promo_id": p_id,
-                    "nominal": sum((rem for _, rem in items_for_promo), Decimal("0.00")),
+                    "nominal": sum((_entry_dpp_share(e, rem) for e, rem in items_for_promo), Decimal("0.00")),
                 }
                 for p_id, items_for_promo in grouped.items()
             ]
@@ -583,11 +595,10 @@ class RealisasiService:
             grouped_exec.setdefault(e.promo_id, []).append((e, taken))
             exclude_allocs_exec[e.id] = taken
 
-        combined_total = sum((taken for _, taken in selected_pairs), Decimal("0.00"))
         programs_for_budget = [
             {
                 "promo_id": p_id,
-                "nominal": sum((taken for _, taken in items_for_promo), Decimal("0.00")),
+                "nominal": sum((_entry_dpp_share(e, taken) for e, taken in items_for_promo), Decimal("0.00")),
             }
             for p_id, items_for_promo in grouped_exec.items()
         ]

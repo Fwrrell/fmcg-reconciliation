@@ -1389,7 +1389,13 @@ def post_staging_batch(
         for promo_id, group in rows_by_promo.items():
             promo_obj = group[0][1]
             total_nom = sum(
-                Decimal(str((r.parsed_data or {}).get("nominal") or 0))
+                Decimal(
+                    str(
+                        (r.parsed_data or {}).get("dpp_amount")
+                        if (r.parsed_data or {}).get("dpp_amount") is not None
+                        else ((r.parsed_data or {}).get("nominal") or 0)
+                    )
+                )
                 for r, _ in group
             )
             _validate_existing_promo_for_batch(promo_obj, len(group), total_nom)
