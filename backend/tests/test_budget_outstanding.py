@@ -1317,3 +1317,194 @@ def test_manual_realisasi_dpp_and_ppn_direct_exact_auto_budget(budget_env):
     assert float(refreshed.budget_dpp) == 94.59
 
     assert checker_hdr is not None
+
+
+def test_interrogate_findings_realisasi_integrity_assign_and_legacy_rekap(budget_env):
+    from app.models.realisasi import Realisasi
+    from app.services.promo_service import PromoService
+    from app.services.rekap_service import RekapService
+
+    app = budget_env["app"]
+    div = budget_env["div"]
+    maker = budget_env["maker"]
+    checker = budget_env["checker"]
+    suffix = budget_env["suffix"]
+
+    client = app.test_client()
+    maker_tok = create_access_token(maker, div.id)
+    maker_hdr = {"Authorization": f"Bearer {maker_tok}", "X-Division-Id": str(div.id)}
+    checker_tok = create_access_token(checker, div.id)
+    checker_hdr = {"Authorization": f"Bearer {checker_tok}", "X-Division-Id": str(div.id)}
+
+    p_main = PromoService.create_master_promo(
+        {
+            "division_id": div.id,
+            "kode_promo": f"INT-R1-{suffix}",
+            "nama_promo": "Interrogate Realisasi 1",
+            "jenis_promo": "ON_INVOICE",
+            "periode_type": "MONTH",
+            "periode_month": "2026-10",
+            "budget_dpp": 1000000,
+            "ppn_type": "PPN_KELUARAN",
+            "allow_multi_entri": True,
+            "max_entri": 5,
+            "status": "APPROVED",
+        },
+        checker.id,
+    )
+    p_other = PromoService.create_master_promo(
+        {
+            "division_id": div.id,
+            "kode_promo": f"INT-R2-{suffix}",
+            "nama_promo": "Interrogate Realisasi 2",
+            "jenis_promo": "ON_INVOICE",
+            "periode_type": "MONTH",
+            "periode_month": "2026-10",
+            "budget_dpp": 2000000,
+            "ppn_type": "PPN_KELUARAN",
+            "status": "APPROVED",
+        },
+        checker.id,
+    )
+    db.session.commit()
+
+    # Finding #9: APPROVED PromoEntri fully consumes entri_used, yet Promo must remain in assign_context=realisasi
+    r_entri = client.post(
+        "/api/promo/entri/manual",
+        headers=maker_hdr,
+        json={
+            "division_id": str(div.id),
+            "promo_id": str(p_main.id),
+            "no_dokumen": f"KW-R9-{suffix}",
+            "nominal": 1000000,
+            "submit_now": True,
+        },
+    )
+    assert r_entri.status_code == 201
+    entri_id = r_entri.get_json()["data"]["entri_id"]
+    assert (
+        client.post(
+            f"/api/promo/entri/{entri_id}/approve",
+            json={"ppn_type": "PPN_KELUARAN"},
+            headers=checker_hdr,
+        ).status_code
+        == 200
+    )
+
+    real_opts = client.get(
+        f"/api/promo/master?division_id={div.id}&for_assign=true&assign_context=realisasi",
+        headers=maker_hdr,
+    ).get_json()["data"]
+    matched_main = next((row for row in real_opts if row["id"] == str(p_main.id)), None)
+    assert matched_main is not None
+    assert matched_main["realisasi_remaining"] == 1000000.0
+
+    # Finding #8: POST /api/realisasi rejects items/total_bruto mismatch with 422 REALISASI_TOTAL_MISMATCH
+    r_mismatch = client.post(
+        "/api/realisasi",
+        headers=maker_hdr,
+        json={
+            "periode_month": "2026-10",
+            "programs": [{"promo_id": str(p_main.id), "nominal": 1000000}],
+            "total_bruto": 1000000,
+            "items": [{"promo_entri_id": entri_id, "nilai_realisasi": 400000}],
+        },
+    )
+    assert r_mismatch.status_code == 422, r_mismatch.get_json()
+    assert r_mismatch.get_json()["error"]["code"] == "REALISASI_TOTAL_MISMATCH"
+
+    # Valid linked realisasi of 600,000
+    r_linked = client.post(
+        "/api/realisasi",
+        headers=maker_hdr,
+        json={
+            "periode_month": "2026-10",
+            "programs": [{"promo_id": str(p_main.id), "nominal": 600000}],
+            "total_bruto": 600000,
+            "items": [{"promo_entri_id": entri_id, "nilai_realisasi": 600000}],
+        },
+    )
+    assert r_linked.status_code == 201, r_linked.get_json()
+    linked_id = r_linked.get_json()["data"]["id"]
+
+    # Finding #7: PATCH moving promo_id on realisasi with RealisasiBaris is blocked 422 REALISASI_PROMO_LOCKED
+    r_move = client.patch(
+        f"/api/realisasi/{linked_id}",
+        headers=maker_hdr,
+        json={"programs": [{"promo_id": str(p_other.id), "nominal": 600000}]},
+    )
+    assert r_move.status_code == 422, r_move.get_json()
+    assert r_move.get_json()["error"]["code"] == "REALISASI_PROMO_LOCKED"
+
+    # Finding #6: PATCH total_bruto on realisasi with RealisasiBaris mismatched against baris sum is 422
+    r_baris_mismatch = client.patch(
+        f"/api/realisasi/{linked_id}",
+        headers=maker_hdr,
+        json={"total_bruto": 500000},
+    )
+    assert r_baris_mismatch.status_code == 422
+    assert r_baris_mismatch.get_json()["error"]["code"] == "REALISASI_TOTAL_MISMATCH"
+
+    # Finding #6 on manual realisasi without baris: PATCH total_bruto syncs RealisasiProgram and validates DPP
+    r_manual = client.post(
+        "/api/realisasi",
+        headers=maker_hdr,
+        json={
+            "periode_month": "2026-10",
+            "programs": [{"promo_id": str(p_other.id), "nominal": 1000000}],
+        },
+    )
+    assert r_manual.status_code == 201
+    manual_id = r_manual.get_json()["data"]["id"]
+
+    r_manual_over = client.patch(
+        f"/api/realisasi/{manual_id}",
+        headers=maker_hdr,
+        json={"total_bruto": 2500000},
+    )
+    assert r_manual_over.status_code == 400, r_manual_over.get_json()
+    assert "melebihi sisa budget" in r_manual_over.get_json()["error"]["message"]
+
+    r_manual_ok = client.patch(
+        f"/api/realisasi/{manual_id}",
+        headers=maker_hdr,
+        json={"total_bruto": 1500000},
+    )
+    assert r_manual_ok.status_code == 200
+    assert r_manual_ok.get_json()["data"]["programs"][0]["nominal"] == 1500000.0
+
+    # Finding #13: LEGACY realisasi without RealisasiProgram rows uses Realisasi.dpp or converted DPP in Rekap & budget
+    p_legacy = PromoService.create_master_promo(
+        {
+            "division_id": div.id,
+            "kode_promo": f"INT-LEG-{suffix}",
+            "nama_promo": "Interrogate Legacy DPP",
+            "jenis_promo": "ON_INVOICE",
+            "periode_type": "MONTH",
+            "periode_month": "2026-10",
+            "ppn_type": "PPN_MASUKAN",
+            "status": "APPROVED",
+        },
+        checker.id,
+    )
+    db.session.flush()
+    legacy_r = Realisasi(
+        division_id=div.id,
+        promo_id=p_legacy.id,
+        periode_month="2026-10",
+        kategori="KWITANSI",
+        sumber="LEGACY",
+        total_bruto=Decimal("1110000.00"),
+        porsi_principal=Decimal("1110000.00"),
+        porsi_distributor=Decimal("0.00"),
+        dpp=Decimal("1000000.00"),
+        is_locked=True,
+        status="APPROVED",
+        created_by=checker.id,
+    )
+    db.session.add(legacy_r)
+    db.session.commit()
+
+    assert get_budget_usage([p_legacy.id])[p_legacy.id] == Decimal("1000000.00")
+    rekap_rows, _, _ = RekapService.get_rekap_program(div.id, promo_id=p_legacy.id)
+    assert rekap_rows[0]["total_realisasi"] == 1000000.0

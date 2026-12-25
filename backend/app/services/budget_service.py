@@ -335,9 +335,6 @@ def get_realisasi_dpp_map(
         rp_query = rp_query.filter(Realisasi.periode_month <= periode_to)
 
     rp_rows = rp_query.all()
-    if not rp_rows:
-        return {}
-
     realisasi_ids = _unique_uuids([r.id for _, r, _ in rp_rows])
     linked_by_key: Dict[tuple[uuid.UUID, uuid.UUID], tuple[Decimal, Decimal]] = {}
     if realisasi_ids:
@@ -383,6 +380,37 @@ def get_realisasi_dpp_map(
         )
         usage[rp.promo_id] = quantize_money(
             usage.get(rp.promo_id, Decimal("0.00")) + linked_dpp + unlinked_dpp
+        )
+
+    # Also include Realisasi rows without RealisasiProgram links (e.g. LEGACY rows) using DPP basis.
+    orphan_query = (
+        db.session.query(Realisasi, Promo)
+        .join(Promo, Realisasi.promo_id == Promo.id)
+        .filter(
+            Realisasi.promo_id.in_(ids),
+            Realisasi.status.in_(status_filter),
+        )
+    )
+    if realisasi_ids:
+        orphan_query = orphan_query.filter(~Realisasi.id.in_(realisasi_ids))
+    if exclude_realisasi_id is not None:
+        orphan_query = orphan_query.filter(Realisasi.id != exclude_realisasi_id)
+    if periode_from:
+        orphan_query = orphan_query.filter(Realisasi.periode_month >= periode_from)
+    if periode_to:
+        orphan_query = orphan_query.filter(Realisasi.periode_month <= periode_to)
+
+    for orphan_r, promo in orphan_query.all():
+        if getattr(orphan_r, "dpp", None) is not None:
+            orphan_dpp = quantize_money(Decimal(str(orphan_r.dpp)))
+        else:
+            orphan_dpp = realisasi_amount_to_dpp(
+                promo,
+                Decimal(str(orphan_r.total_bruto or 0)),
+                orphan_r.division_id,
+            )
+        usage[orphan_r.promo_id] = quantize_money(
+            usage.get(orphan_r.promo_id, Decimal("0.00")) + orphan_dpp
         )
     return usage
 
@@ -442,6 +470,48 @@ def get_promo_entri_stats(promo_ids: List[uuid.UUID]) -> Dict[uuid.UUID, Dict[st
         }
         for row in rows
     }
+
+
+def get_approved_unrealized_entri_dpp_map(
+    promo_ids: List[uuid.UUID],
+) -> Dict[uuid.UUID, Decimal]:
+    """Return {promo_id: total_unrealized_approved_dpp} for APPROVED PromoEntri rows."""
+    ids = _unique_uuids(promo_ids)
+    if not ids:
+        return {}
+
+    entries = (
+        db.session.query(PromoEntri)
+        .filter(
+            PromoEntri.promo_id.in_(ids),
+            PromoEntri.status == "APPROVED",
+        )
+        .all()
+    )
+    if not entries:
+        return {}
+
+    realized_map = get_entri_realisasi_usage([e.id for e in entries])
+    result: Dict[uuid.UUID, Decimal] = {}
+    for entry in entries:
+        realized = realized_map.get(entry.id, Decimal("0.00"))
+        entry_nom = Decimal(str(entry.nominal or 0))
+        remaining_nom = max(Decimal("0.00"), entry_nom - realized)
+        if remaining_nom <= Decimal("0.00"):
+            continue
+        entry_dpp = (
+            Decimal(str(entry.dpp_amount))
+            if getattr(entry, "dpp_amount", None) is not None
+            else entry_nom
+        )
+        if entry_nom > Decimal("0") and entry_dpp != entry_nom:
+            unrolled = quantize_money(remaining_nom * entry_dpp / entry_nom)
+        else:
+            unrolled = quantize_money(remaining_nom)
+        result[entry.promo_id] = quantize_money(
+            result.get(entry.promo_id, Decimal("0.00")) + unrolled
+        )
+    return result
 
 
 def get_claim_usage_for_promos(
@@ -748,6 +818,7 @@ def budget_summary(
     promo: Promo,
     used: Decimal,
     claim_used: Optional[Decimal] = None,
+    realisasi_used: Optional[Decimal] = None,
 ) -> Dict[str, Any]:
     """Return realisasi & claim DPP-basis budget summaries for a Promo."""
     budget = get_promo_budget_cap(promo)
@@ -761,6 +832,9 @@ def budget_summary(
         if claim_used is not None:
             result["claim_used"] = float(claim_used)
             result["claim_remaining"] = None
+        if realisasi_used is not None:
+            result["realisasi_used"] = float(realisasi_used)
+            result["realisasi_remaining"] = None
         return result
 
     result = {
@@ -772,6 +846,9 @@ def budget_summary(
     if claim_used is not None:
         result["claim_used"] = float(claim_used)
         result["claim_remaining"] = float(max(Decimal("0.00"), budget - claim_used))
+    if realisasi_used is not None:
+        result["realisasi_used"] = float(realisasi_used)
+        result["realisasi_remaining"] = float(max(Decimal("0.00"), budget - realisasi_used))
     return result
 
 

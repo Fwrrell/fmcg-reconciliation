@@ -149,6 +149,8 @@ export interface MasterPromo {
   budget_soft?: number | null;
   budget_used?: number | null;
   budget_remaining?: number | null;
+  realisasi_used?: number | null;
+  realisasi_remaining?: number | null;
   claim_used?: number | null;
   claim_remaining?: number | null;
   entri_count?: number;

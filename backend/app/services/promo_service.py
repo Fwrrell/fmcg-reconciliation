@@ -602,6 +602,8 @@ class PromoService:
             "budget_soft": float(promo.budget_soft) if promo.budget_soft is not None else None,
             "budget_used": summary["budget_used"],
             "budget_remaining": summary["budget_remaining"],
+            "realisasi_used": summary.get("realisasi_used"),
+            "realisasi_remaining": summary.get("realisasi_remaining"),
             "claim_used": summary.get("claim_used", 0.0),
             "claim_remaining": summary.get("claim_remaining"),
             "entri_count": stats["entri_count"],

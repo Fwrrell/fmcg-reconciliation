@@ -256,7 +256,8 @@ export default function RealisasiDetailPage() {
     can(role, "realisasi.write") && !realisasi.is_locked && realisasi.status !== "CANCELLED"
   );
   const hasPembanding = Boolean(
-    realisasi.has_pembanding ?? realisasi.total_pembanding > 0
+    realisasi.has_pembanding ??
+      (realisasi.total_pembanding != null && realisasi.total_pembanding > 0)
   );
 
   return (
@@ -465,7 +466,7 @@ export default function RealisasiDetailPage() {
               ? "Belum ada pembanding"
               : realisasi.selisih === 0
               ? "Seimbang 100%"
-              : `Pembanding ${formatRupiah(realisasi.total_pembanding)}`}
+              : `Pembanding ${formatRupiah(realisasi.total_pembanding ?? 0)}`}
           </div>
         </div>
       </div>
@@ -594,7 +595,7 @@ export default function RealisasiDetailPage() {
               <div className="rounded-lg bg-neutral-50 px-3 py-1.5 text-xs text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
                 Total Pembanding:{" "}
                 <span className="font-mono font-semibold text-neutral-900 dark:text-white">
-                  {hasPembanding ? formatRupiah(realisasi.total_pembanding) : "-"}
+                  {hasPembanding ? formatRupiah(realisasi.total_pembanding ?? 0) : "-"}
                 </span>
               </div>
               <div className="rounded-lg bg-neutral-50 px-3 py-1.5 text-xs text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">

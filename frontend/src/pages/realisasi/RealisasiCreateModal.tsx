@@ -11,7 +11,7 @@ import {
   type RealisasiProgramInput,
 } from "@/services/realisasi";
 import { listPromoEntries, searchMasterPromos } from "@/services/promo";
-import { formatRupiah } from "@/lib/promo";
+import { computeTaxBreakdown, formatRupiah } from "@/lib/promo";
 import { useAuthStore } from "@/store/useAuthStore";
 import { getApiErrorMessage } from "@/lib/errors";
 import type { Realisasi } from "@/types/finance";
@@ -231,18 +231,35 @@ export function RealisasiCreateModal({
         return;
       }
       const matched = promoOptions.find((item) => item.id === p.promo_id);
+      const capRemaining =
+        typeof matched?.realisasi_remaining === "number"
+          ? matched.realisasi_remaining
+          : matched?.budget_remaining;
       if (
         matched &&
         matched.budget_gross != null &&
         matched.budget_gross > 0 &&
-        typeof matched.budget_remaining === "number"
+        typeof capRemaining === "number"
       ) {
         const prevNominal =
           initial?.programs?.find((ip) => ip.promo_id === p.promo_id)?.nominal ?? 0;
-        const avail = matched.budget_remaining + Number(prevNominal);
-        if (Number(p.nominal) > avail + 0.01) {
+        const ppnType = matched.ppn_type ?? "PPN_KELUARAN";
+        const ppnRate = matched.ppn_rate ?? 11;
+        const pphRate = matched.pph_rate ?? 0;
+        const requestedDpp = computeTaxBreakdown(
+          Number(p.nominal),
+          ppnType,
+          ppnRate,
+          pphRate
+        ).dpp;
+        const prevDpp =
+          Number(prevNominal) > 0
+            ? computeTaxBreakdown(Number(prevNominal), ppnType, ppnRate, pphRate).dpp
+            : 0;
+        const availDpp = capRemaining + prevDpp;
+        if (requestedDpp > availDpp + 0.01) {
           setErrorMsg(
-            `Nominal promo ${matched.kode_promo} (${formatRupiah(Number(p.nominal))}) melebihi sisa budget (${formatRupiah(avail)}).`
+            `Estimasi DPP promo ${matched.kode_promo} (${formatRupiah(requestedDpp)}) melebihi sisa kapasitas realisasi (${formatRupiah(availDpp)}).`
           );
           return;
         }
@@ -477,12 +494,17 @@ export function RealisasiCreateModal({
           <div className="space-y-3">
             {programs.slice(0, 1).map((p, idx) => {
               const selectedPromo = promoOptions.find((item) => item.id === p.promo_id);
-              const prevNominal =
-                initial?.programs?.find((ip) => ip.promo_id === p.promo_id)?.nominal ?? 0;
-              const maxNominal =
-                typeof selectedPromo?.budget_remaining === "number"
-                  ? selectedPromo.budget_remaining + Number(prevNominal)
-                  : undefined;
+              const capRemaining =
+                typeof selectedPromo?.realisasi_remaining === "number"
+                  ? selectedPromo.realisasi_remaining
+                  : selectedPromo?.budget_remaining;
+              const ppnType = selectedPromo?.ppn_type ?? "PPN_KELUARAN";
+              const ppnRate = selectedPromo?.ppn_rate ?? 11;
+              const pphRate = selectedPromo?.pph_rate ?? 0;
+              const estDpp =
+                selectedPromo && Number(p.nominal) > 0
+                  ? computeTaxBreakdown(Number(p.nominal), ppnType, ppnRate, pphRate).dpp
+                  : null;
 
               return (
                 <div
@@ -495,22 +517,35 @@ export function RealisasiCreateModal({
                       onChange={(val) => handleProgramChange(idx, "promo_id", val)}
                       placeholder="Pilih program promo"
                       searchPlaceholder="Cari kode atau nama promo..."
-                      options={promoOptions.map((promo) => ({
-                        value: promo.id,
-                        label: `${promo.kode_promo} - ${promo.nama_promo}`,
-                        sublabel:
-                          typeof promo.budget_remaining === "number"
-                            ? `Sisa ${formatRupiah(promo.budget_remaining)}`
-                            : "Budget belum diset",
-                        keywords: `${promo.kode_promo} ${promo.nama_promo}`,
-                      }))}
+                      options={promoOptions.map((promo) => {
+                        const rem =
+                          typeof promo.realisasi_remaining === "number"
+                            ? promo.realisasi_remaining
+                            : promo.budget_remaining;
+                        return {
+                          value: promo.id,
+                          label: `${promo.kode_promo} - ${promo.nama_promo}`,
+                          sublabel:
+                            typeof rem === "number"
+                              ? `Sisa realisasi ${formatRupiah(rem)}`
+                              : "Budget belum diset",
+                          keywords: `${promo.kode_promo} ${promo.nama_promo}`,
+                        };
+                      })}
                     />
                     {p.promo_id && (
-                      <div className="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400">
-                        {typeof selectedPromo?.budget_remaining === "number" ? (
-                          <span>Sisa budget: {formatRupiah(selectedPromo.budget_remaining)}</span>
-                        ) : (
-                          <span>Budget belum diset</span>
+                      <div className="mt-1 space-y-0.5 text-[11px] text-neutral-500 dark:text-neutral-400">
+                        <div>
+                          {typeof capRemaining === "number" ? (
+                            <span>Sisa kapasitas DPP: {formatRupiah(capRemaining)}</span>
+                          ) : (
+                            <span>Budget belum diset</span>
+                          )}
+                        </div>
+                        {estDpp !== null && (
+                          <div className="font-mono text-[11px] text-primary-700 dark:text-primary-300">
+                            Setara DPP: {formatRupiah(estDpp)}
+                          </div>
                         )}
                       </div>
                     )}
@@ -518,7 +553,6 @@ export function RealisasiCreateModal({
                   <Input
                     type="number"
                     min="0"
-                    max={maxNominal}
                     value={p.nominal === 0 && !p.promo_id ? "" : p.nominal}
                     onChange={(e) =>
                       handleProgramChange(idx, "nominal", Number(e.target.value))

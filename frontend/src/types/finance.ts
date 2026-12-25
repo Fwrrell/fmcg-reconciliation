@@ -102,7 +102,7 @@ export interface Realisasi {
   nd_list?: string[];
   nd_items?: RealisasiNdItem[];
   has_pembanding?: boolean;
-  total_pembanding: number;
+  total_pembanding: number | null;
   total_rupiah_pelunasan_nd?: number;
   selisih: number;
   baris_count?: number;

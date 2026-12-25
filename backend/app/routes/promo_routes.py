@@ -23,10 +23,12 @@ from app.services.budget_service import (
     BUDGET_TOLERANCE,
     budget_summary,
     estimate_entri_dpp_for_budget,
+    get_approved_unrealized_entri_dpp_map,
     get_budget_usage,
     get_claim_usage_for_promos,
     get_entri_usage_breakdown,
     get_promo_entri_stats,
+    get_realisasi_dpp_map,
     has_active_budget,
     sync_auto_promo_budget,
     sync_promo_visibility,
@@ -124,12 +126,24 @@ def search_master():
     usage_map = get_budget_usage(all_ids)
     claim_map = get_claim_usage_for_promos(all_ids)
     entri_stats_map = get_promo_entri_stats(all_ids)
+    realisasi_dpp_map = get_realisasi_dpp_map(all_ids)
+    approved_unrealized_map = (
+        get_approved_unrealized_entri_dpp_map(all_ids)
+        if for_assign and assign_context not in ("entri", "claim")
+        else {}
+    )
 
     filtered_promos = []
     for p in all_promos:
         used = usage_map.get(p.id, Decimal("0.00"))
         claim_used = claim_map.get(p.id, Decimal("0.00"))
-        summary = budget_summary(p, used, claim_used=claim_used)
+        realisasi_used = realisasi_dpp_map.get(p.id, Decimal("0.00"))
+        summary = budget_summary(
+            p,
+            used,
+            claim_used=claim_used,
+            realisasi_used=realisasi_used,
+        )
         stats = entri_stats_map.get(p.id, {"entri_count": 0, "entri_active_total": 0.0})
         if for_assign:
             if assign_context == "entri":
@@ -149,7 +163,12 @@ def search_master():
                     if (summary["claim_remaining"] or 0.0) <= float(BUDGET_TOLERANCE):
                         continue
                 else:
-                    if (summary["budget_remaining"] or 0.0) <= float(BUDGET_TOLERANCE):
+                    realisasi_rem = summary.get("realisasi_remaining") or 0.0
+                    unrealized_approved = float(approved_unrealized_map.get(p.id, Decimal("0.00")))
+                    if (
+                        realisasi_rem <= float(BUDGET_TOLERANCE)
+                        and unrealized_approved <= float(BUDGET_TOLERANCE)
+                    ):
                         continue
         filtered_promos.append((p, summary, stats))
 

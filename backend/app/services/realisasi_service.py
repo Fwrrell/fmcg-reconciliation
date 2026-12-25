@@ -9,6 +9,7 @@ from openpyxl.styles import Font, PatternFill
 from sqlalchemy import or_
 
 from app import db
+from app.core.errors import ApiError
 from app.models.audit import PromoAudit
 from app.models.claim import Claim, ClaimAlokasi
 from app.models.promo import Promo, PromoEntri
@@ -168,7 +169,7 @@ def _summarize_pembanding(
         "nd_list": nd_list,
         "nd_items": [_serialize_nd_item(item) for item in nd_items],
         "has_pembanding": has_pembanding,
-        "total_pembanding": float(quantize_money(total_pembanding)),
+        "total_pembanding": float(quantize_money(total_pembanding)) if has_pembanding else None,
         "has_pelunasan_nd": bool(pelunasan_values),
         "total_rupiah_pelunasan_nd": float(total_pelunasan_nd),
         "selisih": float(quantize_money(selisih)),
@@ -764,6 +765,14 @@ class RealisasiService:
 
             total_bruto = sum(p["nominal"] for p in validated_programs)
             primary_promo_id = validated_programs[0]["promo_id"]
+            if "total_bruto" in data and data["total_bruto"] is not None:
+                supplied_bruto = quantize_money(Decimal(str(data["total_bruto"])))
+                if abs(quantize_money(total_bruto) - supplied_bruto) > Decimal("0.01"):
+                    raise ApiError(
+                        "REALISASI_TOTAL_MISMATCH",
+                        f"Jumlah nominal program ({quantize_money(total_bruto)}) tidak sesuai dengan total_bruto ({supplied_bruto}).",
+                        422,
+                    )
         else:
             promo_id_raw = data.get("promo_id")
             if not promo_id_raw:
@@ -785,6 +794,15 @@ class RealisasiService:
         if items_input:
             requested_entri_ids: List[uuid.UUID] = []
             for item in items_input:
+                raw_item_pid = item.get("promo_id")
+                if raw_item_pid:
+                    item_pid = uuid.UUID(str(raw_item_pid))
+                    if item_pid != primary_promo_id:
+                        raise ApiError(
+                            "REALISASI_PROMO_MISMATCH",
+                            "Setiap baris realisasi harus mengarah ke program promo yang sama.",
+                            422,
+                        )
                 raw_eid = item.get("promo_entri_id")
                 if raw_eid:
                     requested_entri_ids.append(uuid.UUID(str(raw_eid)))
@@ -805,7 +823,11 @@ class RealisasiService:
                     if entri_obj.status != "APPROVED":
                         raise ValueError("Hanya Entri Promo berstatus APPROVED yang dapat direalisasikan.")
                     if entri_obj.promo_id != primary_promo_id:
-                        raise ValueError("Kwitansi tertaut harus berasal dari program promo yang sama.")
+                        raise ApiError(
+                            "REALISASI_PROMO_MISMATCH",
+                            "Kwitansi tertaut harus berasal dari program promo yang sama.",
+                            422,
+                        )
                     info = entri_breakdown.get(eid, {"total_used": Decimal("0.00")})
                     already_taken_here = exclude_entri_allocs.get(eid, Decimal("0.00"))
                     rem_entri = quantize_money(
@@ -820,6 +842,23 @@ class RealisasiService:
                     linked_entri_ids.append(eid)
 
                 parsed_items.append((item, nilai_rel, entri_obj))
+
+            items_sum = quantize_money(
+                sum((nilai_rel for _, nilai_rel, _ in parsed_items), Decimal("0.00"))
+            )
+            if abs(items_sum - quantize_money(total_bruto)) > Decimal("0.01"):
+                raise ApiError(
+                    "REALISASI_TOTAL_MISMATCH",
+                    f"Jumlah nilai_realisasi items ({items_sum}) tidak sesuai dengan total_bruto ({quantize_money(total_bruto)}).",
+                    422,
+                )
+            prog_nom = quantize_money(Decimal(str(validated_programs[0]["nominal"])))
+            if abs(prog_nom - quantize_money(total_bruto)) > Decimal("0.01"):
+                raise ApiError(
+                    "REALISASI_TOTAL_MISMATCH",
+                    f"Nominal program ({prog_nom}) tidak sesuai dengan total_bruto ({quantize_money(total_bruto)}).",
+                    422,
+                )
 
         promo_obj = db.session.get(Promo, primary_promo_id)
         linked_nom_sum = Decimal("0.00")
@@ -977,6 +1016,7 @@ class RealisasiService:
                 setattr(r, field, val)
 
         old_promo_ids = [rp.promo_id for rp in r.programs]
+        all_baris = RealisasiBaris.query.filter_by(realisasi_id=r.id).all()
         programs_input = data.get("programs")
         if programs_input is not None:
             if len(programs_input) != 1:
@@ -993,33 +1033,48 @@ class RealisasiService:
                     raise ValueError(f"Promo {promo_id} tidak ditemukan atau bukan milik divisi ini.")
                 validated.append({"promo_id": promo_id, "nominal": nominal})
 
-            new_total = sum(p["nominal"] for p in validated)
+            target_promo_id = validated[0]["promo_id"]
+            if (all_baris or r.sumber == "KWITANSI") and target_promo_id != r.promo_id:
+                raise ApiError(
+                    "REALISASI_PROMO_LOCKED",
+                    "Program promo tidak dapat dipindahkan pada realisasi KWITANSI atau yang sudah memiliki baris rincian.",
+                    422,
+                )
 
-            if "total_bruto" in data:
-                supplied = Decimal(str(data["total_bruto"]))
-                if abs(new_total - supplied) > Decimal("0.01"):
-                    raise ValueError(
-                        f"Jumlah nominal program ({new_total}) tidak sesuai dengan total_bruto ({supplied})."
+            new_total = sum(p["nominal"] for p in validated)
+            if all_baris:
+                baris_sum = quantize_money(
+                    sum((Decimal(str(b.nilai_realisasi or 0)) for b in all_baris), Decimal("0.00"))
+                )
+                if abs(quantize_money(new_total) - baris_sum) > Decimal("0.01"):
+                    raise ApiError(
+                        "REALISASI_TOTAL_MISMATCH",
+                        f"Nominal program ({quantize_money(new_total)}) harus sama dengan jumlah nilai_realisasi baris ({baris_sum}).",
+                        422,
+                    )
+
+            if "total_bruto" in data and data["total_bruto"] is not None:
+                supplied = quantize_money(Decimal(str(data["total_bruto"])))
+                if abs(quantize_money(new_total) - supplied) > Decimal("0.01"):
+                    raise ApiError(
+                        "REALISASI_TOTAL_MISMATCH",
+                        f"Jumlah nominal program ({quantize_money(new_total)}) tidak sesuai dengan total_bruto ({supplied}).",
+                        422,
                     )
             r.total_bruto = new_total
 
-            target_promo = db.session.get(Promo, validated[0]["promo_id"])
-            existing_baris = (
-                RealisasiBaris.query.filter(
-                    RealisasiBaris.realisasi_id == r.id,
-                    RealisasiBaris.promo_entri_id.isnot(None),
-                ).all()
-            )
+            target_promo = db.session.get(Promo, target_promo_id)
             linked_nom = Decimal("0.00")
             linked_dpp = Decimal("0.00")
-            for b in existing_baris:
-                val_dec = quantize_money(Decimal(str(b.nilai_realisasi or 0)))
-                linked_nom += val_dec
-                linked_dpp += (
-                    _entry_dpp_share(b.promo_entri, val_dec)
-                    if b.promo_entri is not None
-                    else val_dec
-                )
+            for b in all_baris:
+                if b.promo_entri_id is not None:
+                    val_dec = quantize_money(Decimal(str(b.nilai_realisasi or 0)))
+                    linked_nom += val_dec
+                    linked_dpp += (
+                        _entry_dpp_share(b.promo_entri, val_dec)
+                        if b.promo_entri is not None
+                        else val_dec
+                    )
             unlinked_nom = max(Decimal("0.00"), quantize_money(new_total - linked_nom))
             unlinked_dpp = (
                 realisasi_amount_to_dpp(target_promo, unlinked_nom, r.division_id)
@@ -1027,7 +1082,7 @@ class RealisasiService:
                 else Decimal("0.00")
             )
             validate_budget(
-                [{"promo_id": validated[0]["promo_id"], "nominal": quantize_money(linked_dpp + unlinked_dpp)}],
+                [{"promo_id": target_promo_id, "nominal": quantize_money(linked_dpp + unlinked_dpp)}],
                 exclude_realisasi_id=r.id,
             )
 
@@ -1044,26 +1099,60 @@ class RealisasiService:
                 )
                 db.session.add(rp)
 
-            r.promo_id = validated[0]["promo_id"]
+            r.promo_id = target_promo_id
         elif "total_bruto" in data:
-            r.total_bruto = Decimal(str(data["total_bruto"]))
-            # Validate budget using existing program rows with the unchanged nominals
+            new_total = quantize_money(Decimal(str(data["total_bruto"])))
+            if new_total <= Decimal("0.00"):
+                raise ValueError("Nominal realisasi harus lebih besar dari 0.")
             existing_programs = RealisasiProgram.query.filter_by(realisasi_id=r.id).all()
             if not existing_programs:
                 raise ValueError(
                     "Tidak ada program yang terdaftar; gunakan field 'programs' untuk memperbarui."
                 )
-            programs_for_budget = [
-                {
-                    "promo_id": rp.promo_id,
-                    "nominal": realisasi_amount_to_dpp(
-                        rp.promo or db.session.get(Promo, rp.promo_id),
-                        quantize_money(Decimal(str(rp.nominal or 0))),
-                        r.division_id,
-                    ),
-                }
-                for rp in existing_programs
-            ]
+            if all_baris:
+                baris_sum = quantize_money(
+                    sum((Decimal(str(b.nilai_realisasi or 0)) for b in all_baris), Decimal("0.00"))
+                )
+                if abs(new_total - baris_sum) > Decimal("0.01"):
+                    raise ApiError(
+                        "REALISASI_TOTAL_MISMATCH",
+                        f"total_bruto ({new_total}) harus sama dengan jumlah nilai_realisasi baris ({baris_sum}).",
+                        422,
+                    )
+            else:
+                if len(existing_programs) != 1:
+                    raise ApiError(
+                        "SINGLE_PROGRAM_REQUIRED",
+                        "Satu Realisasi hanya boleh terkait dengan 1 program promo.",
+                        422,
+                    )
+                existing_programs[0].nominal = new_total
+
+            r.total_bruto = new_total
+            linked_by_promo: Dict[uuid.UUID, tuple[Decimal, Decimal]] = {}
+            for b in all_baris:
+                if b.promo_entri_id is not None:
+                    val_dec = quantize_money(Decimal(str(b.nilai_realisasi or 0)))
+                    dpp_part = (
+                        _entry_dpp_share(b.promo_entri, val_dec)
+                        if b.promo_entri is not None
+                        else val_dec
+                    )
+                    cn, cd = linked_by_promo.get(b.promo_id, (Decimal("0.00"), Decimal("0.00")))
+                    linked_by_promo[b.promo_id] = (quantize_money(cn + val_dec), quantize_money(cd + dpp_part))
+
+            programs_for_budget = []
+            for rp in existing_programs:
+                ln, ld = linked_by_promo.get(rp.promo_id, (Decimal("0.00"), Decimal("0.00")))
+                unlinked = max(Decimal("0.00"), quantize_money(Decimal(str(rp.nominal or 0)) - ln))
+                unlinked_dpp = (
+                    realisasi_amount_to_dpp(rp.promo or db.session.get(Promo, rp.promo_id), unlinked, r.division_id)
+                    if unlinked > Decimal("0.00")
+                    else Decimal("0.00")
+                )
+                programs_for_budget.append(
+                    {"promo_id": rp.promo_id, "nominal": quantize_money(ld + unlinked_dpp)}
+                )
             validate_budget(programs_for_budget, exclude_realisasi_id=r.id)
 
         r.dpp = None
@@ -1231,17 +1320,14 @@ class RealisasiService:
                     )
                 )
             r.no_nd = parsed_nd_items[0]["no_nd"] if parsed_nd_items else None
+            nd_pembanding_values = [
+                item["nilai_pembanding"]
+                for item in parsed_nd_items
+                if item["nilai_pembanding"] is not None
+            ]
             r.total_pembanding = (
-                quantize_money(
-                    sum(
-                        (
-                            item["nilai_pembanding"] or Decimal("0.00")
-                            for item in parsed_nd_items
-                        ),
-                        Decimal("0.00"),
-                    )
-                )
-                if parsed_nd_items
+                quantize_money(sum(nd_pembanding_values, Decimal("0.00")))
+                if nd_pembanding_values
                 else None
             )
 

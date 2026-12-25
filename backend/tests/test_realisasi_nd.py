@@ -515,7 +515,7 @@ def test_multi_nd_items_dynamic_update_search_export_and_legacy(nd_env):
     assert cleared["header_no_nd"] is None
     assert cleared["no_nd"] is None
     assert cleared["has_pembanding"] is False
-    assert cleared["total_pembanding"] == pytest.approx(0.0)
+    assert cleared["total_pembanding"] is None
     assert cleared["selisih"] == pytest.approx(0.0)
 
     legacy_resp = client.patch(
@@ -632,3 +632,24 @@ def test_realisasi_nd_faktur_and_settlement_fields(nd_env):
     assert ws.cell(row=2, column=headers_row.index("Nomor Faktur") + 1).value == f"{faktur_1}, {faktur_2}"
     assert ws.cell(row=2, column=headers_row.index("Tanggal Pelunasan ND") + 1).value == "2026-08-05, 2026-08-12"
     assert ws.cell(row=2, column=headers_row.index("Rupiah Pelunasan ND") + 1).value == pytest.approx(1000000.00)
+
+    # Finding #10: nd_items without nilai_pembanding must persist and return None (not 0.0)
+    no_pemb_resp = client.patch(
+        f"/api/realisasi/{real_id}/nd",
+        json={
+            "nd_items": [
+                {
+                    "no_nd": f"ND-NOPEMB-{suffix}",
+                    "nomor_faktur": f"FAK-NP-{suffix}",
+                    "rupiah_pelunasan_nd": 250000,
+                }
+            ]
+        },
+        headers=headers,
+    )
+    assert no_pemb_resp.status_code == 200, no_pemb_resp.get_json()
+    no_pemb = no_pemb_resp.get_json()["data"]
+    assert no_pemb["has_pembanding"] is False
+    assert no_pemb["total_pembanding"] is None
+    assert no_pemb["header_total_pembanding"] is None
+    assert no_pemb["total_rupiah_pelunasan_nd"] == pytest.approx(250000.00)

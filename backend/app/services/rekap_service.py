@@ -89,11 +89,7 @@ class RekapService:
             r_data = realisasi_subq.first()
             porsi_p = Decimal(str(r_data.porsi_p)) if r_data else Decimal("0.00")
             porsi_d = Decimal(str(r_data.porsi_d)) if r_data else Decimal("0.00")
-            total_r = (
-                realisasi_dpp_map[p.id]
-                if p.id in realisasi_dpp_map
-                else (Decimal(str(r_data.total_r)) if r_data else Decimal("0.00"))
-            )
+            total_r = realisasi_dpp_map.get(p.id, Decimal("0.00"))
             is_legacy = bool(r_data.is_legacy) if r_data else False
 
             # 2. Agregasi Claim APPROVED (DPP basis)

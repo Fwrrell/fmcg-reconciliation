@@ -5,6 +5,7 @@ from datetime import datetime
 from flask import Blueprint, g, jsonify, request, send_file
 from werkzeug.exceptions import BadRequest, Forbidden, NotFound
 
+from app.core.errors import ApiError
 from app.core.security import require_auth, require_permission, assert_division_access
 from app.services.realisasi_service import RealisasiService
 
@@ -151,6 +152,8 @@ def create_realisasi():
             data=payload,
         )
         return jsonify({"message": "Realisasi berhasil dibuat.", "data": result}), 201
+    except ApiError:
+        raise
     except ValueError as e:
         raise BadRequest(str(e))
     except Exception as e:
@@ -173,6 +176,8 @@ def update_realisasi(realisasi_id):
             data=payload,
         )
         return jsonify({"message": "Realisasi berhasil diperbarui.", "data": result}), 200
+    except ApiError:
+        raise
     except PermissionError as e:
         raise Forbidden(str(e))
     except ValueError as e:

@@ -71,28 +71,8 @@ export default function RealisasiListPage() {
   };
 
   const rows = useMemo(() => {
-    let list = data?.data || [];
-    if (search.trim()) {
-      const q = search.toLowerCase();
-      list = list.filter((r) => {
-        const matchHeader =
-          r.kode_promo?.toLowerCase().includes(q) ||
-          r.nama_promo?.toLowerCase().includes(q) ||
-          r.no_nd?.toLowerCase().includes(q) ||
-          r.periode_month.includes(q);
-        if (matchHeader) return true;
-        if (r.programs) {
-          return r.programs.some(
-            (p) =>
-              p.kode_promo?.toLowerCase().includes(q) ||
-              p.nama_promo?.toLowerCase().includes(q)
-          );
-        }
-        return false;
-      });
-    }
-    return list;
-  }, [data?.data, search]);
+    return data?.data || [];
+  }, [data?.data]);
 
   const kpis = useMemo(() => {
     const list = data?.data || [];
@@ -242,10 +222,11 @@ export default function RealisasiListPage() {
         align: "right",
         width: "150px",
         cell: (r) => {
-          const hasComp = r.has_pembanding ?? r.total_pembanding > 0;
+          const hasComp =
+            r.has_pembanding ?? (r.total_pembanding != null && r.total_pembanding > 0);
           return (
             <span className="font-mono text-xs text-neutral-600 dark:text-neutral-400">
-              {hasComp ? formatRupiah(r.total_pembanding) : "-"}
+              {hasComp ? formatRupiah(r.total_pembanding ?? 0) : "-"}
             </span>
           );
         },
@@ -257,7 +238,8 @@ export default function RealisasiListPage() {
         align: "right",
         width: "130px",
         cell: (r) => {
-          const hasComp = r.has_pembanding ?? r.total_pembanding > 0;
+          const hasComp =
+            r.has_pembanding ?? (r.total_pembanding != null && r.total_pembanding > 0);
           if (!hasComp) return <span className="text-xs text-neutral-400">-</span>;
           const isZero = r.selisih === 0;
           return (
