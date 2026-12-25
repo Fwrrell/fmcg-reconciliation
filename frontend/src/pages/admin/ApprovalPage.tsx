@@ -293,7 +293,7 @@ export default function ApprovalPage() {
             </div>
           );
         },
-        width: "210px",
+        width: "225px",
       },
       {
         key: "tax_curation",
@@ -364,14 +364,14 @@ export default function ApprovalPage() {
             </div>
           );
         },
-        width: "220px",
+        width: "240px",
       },
       {
         key: "status",
         header: "Status",
         accessor: (r) => r.status,
         cell: (r) => <StatusBadge status={r.status} />,
-        width: "110px",
+        width: "125px",
       },
       {
         key: "actions",
@@ -425,7 +425,7 @@ export default function ApprovalPage() {
             </div>
           );
         },
-        width: "180px",
+        width: "195px",
       },
     ],
     [busyId, user?.username, user?.full_name, handleApprove, getRowTax, pphRates, effectivePpnRate]
@@ -660,6 +660,7 @@ export default function ApprovalPage() {
               selectable={false}
               searchable={false}
               pageSize={Infinity}
+              minWidth="1320px"
             />
           </div>
         )
@@ -691,6 +692,7 @@ export default function ApprovalPage() {
             selectable={false}
             searchable={false}
             pageSize={Infinity}
+            minWidth="1020px"
           />
         </div>
       )}

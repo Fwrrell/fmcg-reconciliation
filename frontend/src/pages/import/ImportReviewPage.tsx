@@ -1149,11 +1149,17 @@ export default function ImportReviewPage() {
             className="h-8 rounded-md border border-line bg-ink-1 px-2.5 text-xs text-ink-12 focus:outline-none"
           >
             <option value="">-- Tarif PPh (Opsional) --</option>
-            {pphRates.map((rate) => (
-              <option key={rate.id} value={rate.id}>
-                {rate.name} ({rate.rate}%)
-              </option>
-            ))}
+            {pphRates.map((rate) => {
+              const rateText = `${rate.rate}%`;
+              const label = rate.name.includes(rateText)
+                ? rate.name
+                : `${rate.name} (${rateText})`;
+              return (
+                <option key={rate.id} value={rate.id}>
+                  {label}
+                </option>
+              );
+            })}
           </select>
           <Button
             type="button"
@@ -1255,9 +1261,9 @@ export default function ImportReviewPage() {
                   </th>
                   {(isKwitansiBp || isFcid) && (
                     <>
-                      <th className="px-3 py-2.5 min-w-[140px]">Jenis PPN</th>
-                      <th className="px-3 py-2.5 min-w-[140px]">Tarif PPh</th>
-                      <th className="px-3 py-2.5 min-w-[180px] text-right">
+                      <th className="px-3 py-2.5 min-w-[215px]">Jenis PPN</th>
+                      <th className="px-3 py-2.5 min-w-[180px]">Tarif PPh</th>
+                      <th className="px-3 py-2.5 min-w-[235px] text-right">
                         Breakdown (DPP / PPN / PPh)
                       </th>
                     </>
@@ -1627,11 +1633,17 @@ export default function ImportReviewPage() {
                               {pphRates.length === 0 ? (
                                 <option value="">Tanpa PPh (0%)</option>
                               ) : (
-                                pphRates.map((rate) => (
-                                  <option key={rate.id} value={rate.id}>
-                                    {rate.name} ({rate.rate}%)
-                                  </option>
-                                ))
+                                pphRates.map((rate) => {
+                                  const rateText = `${rate.rate}%`;
+                                  const label = rate.name.includes(rateText)
+                                    ? rate.name
+                                    : `${rate.name} (${rateText})`;
+                                  return (
+                                    <option key={rate.id} value={rate.id}>
+                                      {label}
+                                    </option>
+                                  );
+                                })
                               )}
                             </select>
                           ) : (
@@ -1640,7 +1652,7 @@ export default function ImportReviewPage() {
                             </span>
                           )}
                         </td>
-                        <td className="px-3 py-2.5 text-right tabular text-[11px] text-ink-11">
+                        <td className="px-3 py-2.5 text-right tabular text-[11px] text-ink-11 whitespace-nowrap">
                           {nominal != null && Number(nominal) > 0 ? (
                             <div className="space-y-0.5">
                               <div className="font-medium text-ink-12">

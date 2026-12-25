@@ -3,6 +3,7 @@ import type {
   DraftStatus,
   FieldMeta,
   IntakeDraftPayload,
+  MasterPromo,
   PpnType,
   PromoDraft,
   PromoFormField,
@@ -157,6 +158,41 @@ export function computeTaxBreakdown(
     pphAmount: pph,
     claimTotal: roundMoney2(dpp + ppnInfo - pph),
   };
+}
+
+export function computeEstimatedEntryDpp(params: {
+  amount: number;
+  promoType: string;
+  formPpnType?: PpnType | "" | null;
+  effectivePpnRate: number;
+  selectedPphRate?: number | null;
+  matchedPromo?: MasterPromo | null;
+}): { dpp: number; isInclusiveTax: boolean } {
+  const {
+    amount,
+    promoType,
+    formPpnType,
+    effectivePpnRate,
+    selectedPphRate,
+    matchedPromo,
+  } = params;
+  const inclusivePromoType =
+    matchedPromo?.ppn_type === "PPN_MASUKAN" ||
+    matchedPromo?.ppn_type === "PPN_DIRECT"
+      ? matchedPromo.ppn_type
+      : null;
+  const guardPpnType =
+    inclusivePromoType ??
+    (promoType === "OFF_INVOICE" ? "" : (formPpnType || "PPN_KELUARAN"));
+  const guardPpnRate = matchedPromo?.ppn_rate ?? effectivePpnRate;
+  const guardPphRate =
+    selectedPphRate != null ? selectedPphRate : (matchedPromo?.pph_rate ?? 0);
+  const dpp = guardPpnType
+    ? computeTaxBreakdown(amount, guardPpnType, guardPpnRate, guardPphRate).dpp
+    : roundMoney2(amount);
+  const isInclusiveTax =
+    guardPpnType === "PPN_MASUKAN" || guardPpnType === "PPN_DIRECT";
+  return { dpp, isInclusiveTax };
 }
 
 export function computeTax(

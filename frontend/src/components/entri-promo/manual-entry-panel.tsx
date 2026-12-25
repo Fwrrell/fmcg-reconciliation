@@ -1,12 +1,14 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { FileCheck2, Loader2, PenLine } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Form } from "@/components/ui/form";
 import {
   EMPTY_PROMO_VALUES,
+  computeEstimatedEntryDpp,
   formatRupiah,
   parseNumericInput,
 } from "@/lib/promo";
+import { getTaxOptions, type PphRateItem } from "@/services/admin";
 import {
   checkMasterPromoCode,
   createManualEntry,
@@ -37,6 +39,23 @@ export function ManualEntryPanel({ divisionId, onSaved }: ManualEntryPanelProps)
   const [checkResult, setCheckResult] = useState<CheckMasterPromoCodeResult | null>(null);
   const [confirmPromos, setConfirmPromos] = useState<MasterPromo[]>([]);
   const [pendingSubmitNow, setPendingSubmitNow] = useState(false);
+  const [effectivePpnRate, setEffectivePpnRate] = useState<number>(11);
+  const [pphRates, setPphRates] = useState<PphRateItem[]>([]);
+
+  useEffect(() => {
+    if (!divisionId) return;
+    let cancelled = false;
+    void getTaxOptions(divisionId)
+      .then((opts) => {
+        if (cancelled) return;
+        setEffectivePpnRate(opts.effective_ppn_rate);
+        setPphRates(opts.pph_rates);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [divisionId]);
 
   const errors = useMemo(() => {
     const next: Partial<
@@ -127,14 +146,25 @@ export function ManualEntryPanel({ divisionId, onSaved }: ManualEntryPanelProps)
       matchedPromo?.is_budget_locked &&
       matchedPromo?.budget_gross != null &&
       matchedPromo.budget_gross > 0 &&
-      matchedPromo.budget_remaining != null &&
-      reqNominal > matchedPromo.budget_remaining + 0.01
+      matchedPromo.budget_remaining != null
     ) {
-      setNotice({
-        tone: "warning",
-        message: `Nominal entri (${formatRupiah(reqNominal)}) melebihi sisa budget promo ${matchedPromo.kode_promo} (${formatRupiah(matchedPromo.budget_remaining)}).`,
+      const selectedPphItem = pphRates.find((r) => r.id === values.pphRateId);
+      const { dpp: requestedDpp } = computeEstimatedEntryDpp({
+        amount: reqNominal,
+        promoType: values.promoType,
+        formPpnType: values.ppnType,
+        effectivePpnRate,
+        selectedPphRate: selectedPphItem ? selectedPphItem.rate : null,
+        matchedPromo,
       });
-      return;
+
+      if (requestedDpp > matchedPromo.budget_remaining + 0.01) {
+        setNotice({
+          tone: "warning",
+          message: `Estimasi DPP entri (${formatRupiah(requestedDpp)}) dari input ${formatRupiah(reqNominal)} melebihi sisa budget DPP promo ${matchedPromo.kode_promo} (${formatRupiah(matchedPromo.budget_remaining)}).`,
+        });
+        return;
+      }
     }
 
     // Re-check latest Master Promo state before submitting

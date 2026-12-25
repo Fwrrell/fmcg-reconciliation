@@ -59,7 +59,9 @@ export default function ImportUploadPage() {
   const initialProfile = normalizeProfileParam(searchParams.get("file_type"));
   const initialJenis = normalizeJenisParam(searchParams.get("jenis"));
   const [fileProfile, setFileProfile] = useState<ImportProfile>(initialProfile);
-  const [category, setCategory] = useState("");
+  const [category, setCategory] = useState(
+    initialProfile === "FCID_MONITORING" ? "ON_INVOICE" : "",
+  );
   const [jenisPembayaran, setJenisPembayaran] = useState(initialJenis);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -172,7 +174,15 @@ export default function ImportUploadPage() {
               id="import-profile-select"
               value={fileProfile}
               onChange={(e) => {
-                setFileProfile(normalizeProfileParam(e.target.value));
+                const nextProfile = normalizeProfileParam(e.target.value);
+                setFileProfile(nextProfile);
+                if (nextProfile === "FCID_MONITORING") {
+                  setCategory((prev) =>
+                    prev === "ON_INVOICE" || prev === "CASH" ? prev : "ON_INVOICE",
+                  );
+                } else {
+                  setCategory("");
+                }
                 setUploadError(null);
               }}
               className="w-full rounded-lg border border-line bg-panel px-3 py-2 text-xs text-ink-12 transition-colors focus:border-primary focus:outline-none"
@@ -233,12 +243,17 @@ export default function ImportUploadPage() {
                 }}
                 className="w-full rounded-lg border border-line bg-panel px-3 py-2 text-xs text-ink-12 transition-colors focus:border-primary focus:outline-none"
               >
-                <option value="">
-                  {fileProfile === "KWITANSI_BP"
-                    ? "Sesuai kolom TYPE di Excel (default Off Invoice)"
-                    : "Pilih kategori promo"}
-                </option>
-                {PROMO_TYPE_OPTIONS.map((opt) => (
+                {fileProfile !== "FCID_MONITORING" && (
+                  <option value="">
+                    Sesuai kolom TYPE di Excel (default Off Invoice)
+                  </option>
+                )}
+                {PROMO_TYPE_OPTIONS.filter(
+                  (opt) =>
+                    fileProfile !== "FCID_MONITORING" ||
+                    opt.value === "ON_INVOICE" ||
+                    opt.value === "CASH",
+                ).map((opt) => (
                   <option key={opt.value} value={opt.value}>
                     {opt.label}
                   </option>
