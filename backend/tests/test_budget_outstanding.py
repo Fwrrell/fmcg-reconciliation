@@ -1227,3 +1227,93 @@ def test_dpp_basis_budget_outstanding_rekap_and_fr66_gross_ceiling(budget_env):
         maker.id,
     )
     assert cn["total_cn"] == 1090000.0
+
+
+def test_manual_realisasi_dpp_and_ppn_direct_exact_auto_budget(budget_env):
+    from app.models.setting import PphRate
+
+    app = budget_env["app"]
+    div = budget_env["div"]
+    maker = budget_env["maker"]
+    checker = budget_env["checker"]
+    suffix = budget_env["suffix"]
+
+    pph23 = PphRate.query.filter_by(name="PPh 23 (2%)").first()
+    assert pph23 is not None
+
+    # 1. Manual Realisasi on PPN_MASUKAN Promo converts gross 1,090,000 -> 1,000,000 DPP
+    promo_mas = PromoService.create_master_promo(
+        {
+            "division_id": div.id,
+            "kode_promo": f"MAN-MAS-{suffix}",
+            "nama_promo": "Manual Realisasi DPP Masukan",
+            "jenis_promo": "ON_INVOICE",
+            "periode_type": "MONTH",
+            "periode_month": "2026-09",
+            "budget_dpp": 1000000,
+            "ppn_type": "PPN_MASUKAN",
+            "pph_rate_id": str(pph23.id),
+            "status": "APPROVED",
+        },
+        checker.id,
+    )
+    db.session.commit()
+
+    client = app.test_client()
+    maker_tok = create_access_token(maker, div.id)
+    maker_hdr = {"Authorization": f"Bearer {maker_tok}", "X-Division-Id": str(div.id)}
+    checker_tok = create_access_token(checker, div.id)
+    checker_hdr = {"Authorization": f"Bearer {checker_tok}", "X-Division-Id": str(div.id)}
+
+    r_resp = client.post(
+        "/api/realisasi",
+        headers=maker_hdr,
+        json={
+            "periode_month": "2026-09",
+            "programs": [{"promo_id": str(promo_mas.id), "nominal": 1090000}],
+        },
+    )
+    assert r_resp.status_code == 201, r_resp.get_json()
+    real_id = uuid.UUID(r_resp.get_json()["data"]["id"])
+    assert get_budget_usage([promo_mas.id])[promo_mas.id] == Decimal("1000000.00")
+
+    RealisasiService.submit_realisasi(real_id, maker.id)
+    RealisasiService.approve_realisasi(real_id, checker.id)
+    rekap_rows, _, _ = RekapService.get_rekap_program(div.id, promo_id=promo_mas.id)
+    assert rekap_rows[0]["total_realisasi"] == 1000000.0
+
+    # 2. PPN_DIRECT auto-budget stores exact entry nominal sum in budget_gross without ±0.01 drift
+    auto_promo = PromoService.create_master_promo(
+        {
+            "division_id": div.id,
+            "kode_promo": f"AUTO-DIR-{suffix}",
+            "nama_promo": "Auto PPN Direct Exact",
+            "jenis_promo": "ON_INVOICE",
+            "periode_type": "MONTH",
+            "periode_month": "2026-09",
+            "ppn_type": "PPN_DIRECT",
+            "status": "APPROVED",
+        },
+        checker.id,
+    )
+    db.session.commit()
+
+    e_resp = client.post(
+        "/api/promo/entri/manual",
+        headers=maker_hdr,
+        json={
+            "division_id": str(div.id),
+            "promo_id": str(auto_promo.id),
+            "no_dokumen": f"KW-DIR-{suffix}",
+            "nominal": 105,
+            "ppn_type": "PPN_DIRECT",
+            "submit_now": True,
+        },
+    )
+    assert e_resp.status_code == 201, e_resp.get_json()
+    db.session.expire_all()
+    refreshed = db.session.get(Promo, auto_promo.id)
+    assert float(refreshed.budget_gross) == 105.0
+    assert float(refreshed.budget_dpp) == 94.59
+
+    assert checker_hdr is not None

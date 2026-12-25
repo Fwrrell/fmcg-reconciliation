@@ -764,6 +764,13 @@ def approve_entri(entri_id):
     entri.pph_rate = float(pph_rate_dec)
     entri.pph_amount = float(bd.pph_amount)
 
+    if promo_master and getattr(promo_master, "is_budget_locked", False):
+        validate_entri_budget(
+            entri.promo_id,
+            quantize_money(entri.dpp_amount),
+            exclude_entri_id=entri.id,
+        )
+
     entri.status = "APPROVED"
     entri.approved_by = g.user.id
     entri.approved_at = datetime.now(timezone.utc)
@@ -778,7 +785,9 @@ def approve_entri(entri_id):
             promo_master.pph_rate = float(pph_rate_dec)
         if promo_master.status == "DRAFT":
             promo_master.status = "APPROVED"
+        db.session.flush()
         sync_auto_promo_budget(promo_master.id)
+        sync_promo_visibility([promo_master.id])
 
     if old_ppn_type != target_ppn_type:
         PromoService.log_audit(

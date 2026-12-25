@@ -19,6 +19,7 @@ from app.services.budget_service import (
     get_budget_errors,
     get_entri_usage_breakdown,
     get_realisasi_claim_usage,
+    realisasi_amount_to_dpp,
     sync_entri_visibility,
     sync_promo_visibility,
     sync_realisasi_visibility,
@@ -779,8 +780,23 @@ class RealisasiService:
 
                 parsed_items.append((item, nilai_rel, entri_obj))
 
+        promo_obj = db.session.get(Promo, primary_promo_id)
+        linked_nom_sum = Decimal("0.00")
+        linked_dpp_sum = Decimal("0.00")
+        for _, nilai_rel, entri_obj in parsed_items:
+            if entri_obj is not None:
+                linked_nom_sum += nilai_rel
+                linked_dpp_sum += _entry_dpp_share(entri_obj, nilai_rel)
+        unlinked_manual = max(Decimal("0.00"), quantize_money(total_bruto - linked_nom_sum))
+        unlinked_dpp = (
+            realisasi_amount_to_dpp(promo_obj, unlinked_manual, division_id)
+            if unlinked_manual > Decimal("0.00")
+            else Decimal("0.00")
+        )
+        budget_dpp_total = quantize_money(linked_dpp_sum + unlinked_dpp)
+
         validate_budget(
-            validated_programs,
+            [{"promo_id": primary_promo_id, "nominal": budget_dpp_total}],
             exclude_entri_allocations=exclude_entri_allocs or None,
         )
 
@@ -946,7 +962,33 @@ class RealisasiService:
                     )
             r.total_bruto = new_total
 
-            validate_budget(validated, exclude_realisasi_id=r.id)
+            target_promo = db.session.get(Promo, validated[0]["promo_id"])
+            existing_baris = (
+                RealisasiBaris.query.filter(
+                    RealisasiBaris.realisasi_id == r.id,
+                    RealisasiBaris.promo_entri_id.isnot(None),
+                ).all()
+            )
+            linked_nom = Decimal("0.00")
+            linked_dpp = Decimal("0.00")
+            for b in existing_baris:
+                val_dec = quantize_money(Decimal(str(b.nilai_realisasi or 0)))
+                linked_nom += val_dec
+                linked_dpp += (
+                    _entry_dpp_share(b.promo_entri, val_dec)
+                    if b.promo_entri is not None
+                    else val_dec
+                )
+            unlinked_nom = max(Decimal("0.00"), quantize_money(new_total - linked_nom))
+            unlinked_dpp = (
+                realisasi_amount_to_dpp(target_promo, unlinked_nom, r.division_id)
+                if unlinked_nom > Decimal("0.00")
+                else Decimal("0.00")
+            )
+            validate_budget(
+                [{"promo_id": validated[0]["promo_id"], "nominal": quantize_money(linked_dpp + unlinked_dpp)}],
+                exclude_realisasi_id=r.id,
+            )
 
             # Replace program rows
             RealisasiProgram.query.filter_by(realisasi_id=r.id).delete()
@@ -971,7 +1013,14 @@ class RealisasiService:
                     "Tidak ada program yang terdaftar; gunakan field 'programs' untuk memperbarui."
                 )
             programs_for_budget = [
-                {"promo_id": rp.promo_id, "nominal": rp.nominal}
+                {
+                    "promo_id": rp.promo_id,
+                    "nominal": realisasi_amount_to_dpp(
+                        rp.promo or db.session.get(Promo, rp.promo_id),
+                        quantize_money(Decimal(str(rp.nominal or 0))),
+                        r.division_id,
+                    ),
+                }
                 for rp in existing_programs
             ]
             validate_budget(programs_for_budget, exclude_realisasi_id=r.id)
@@ -1256,12 +1305,33 @@ class RealisasiService:
         if r.is_locked:
             raise ValueError("Data saldo awal (LEGACY) terkunci dan tidak dapat diubah.")
 
-        programs_for_budget = [
-            {"promo_id": rp.promo_id, "nominal": rp.nominal}
-            for rp in r.programs
-        ]
-        if not programs_for_budget and r.promo_id:
-            programs_for_budget = [{"promo_id": r.promo_id, "nominal": r.total_bruto}]
+        if not r.programs and r.promo_id:
+            p_obj = db.session.get(Promo, r.promo_id)
+            programs_for_budget = [
+                {
+                    "promo_id": r.promo_id,
+                    "nominal": realisasi_amount_to_dpp(p_obj, quantize_money(Decimal(str(r.total_bruto or 0))), r.division_id),
+                }
+            ]
+        else:
+            existing_baris = RealisasiBaris.query.filter(
+                RealisasiBaris.realisasi_id == r.id,
+                RealisasiBaris.promo_entri_id.isnot(None),
+            ).all()
+            linked_by_promo: Dict[uuid.UUID, tuple[Decimal, Decimal]] = {}
+            for b in existing_baris:
+                val_dec = quantize_money(Decimal(str(b.nilai_realisasi or 0)))
+                dpp_part = _entry_dpp_share(b.promo_entri, val_dec) if b.promo_entri is not None else val_dec
+                cn, cd = linked_by_promo.get(b.promo_id, (Decimal("0.00"), Decimal("0.00")))
+                linked_by_promo[b.promo_id] = (quantize_money(cn + val_dec), quantize_money(cd + dpp_part))
+
+            programs_for_budget = []
+            for rp in r.programs:
+                ln, ld = linked_by_promo.get(rp.promo_id, (Decimal("0.00"), Decimal("0.00")))
+                unlinked = max(Decimal("0.00"), quantize_money(Decimal(str(rp.nominal or 0)) - ln))
+                p_obj = rp.promo or db.session.get(Promo, rp.promo_id)
+                ud = realisasi_amount_to_dpp(p_obj, unlinked, r.division_id) if unlinked > Decimal("0.00") else Decimal("0.00")
+                programs_for_budget.append({"promo_id": rp.promo_id, "nominal": quantize_money(ld + ud)})
         validate_budget(programs_for_budget, exclude_realisasi_id=r.id)
 
         r.status = "SUBMITTED"

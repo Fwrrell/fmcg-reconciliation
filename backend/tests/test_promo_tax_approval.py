@@ -83,6 +83,10 @@ def promo_tax_env():
             "checker_hdr": checker_hdr,
         }
 
+        from app.models.claim import Claim, ClaimProgram
+
+        ClaimProgram.query.filter_by(division_id=div.id).delete()
+        Claim.query.filter_by(division_id=div.id).delete()
         PromoAudit.query.filter_by(division_id=div.id).delete()
         PromoEntri.query.filter_by(division_id=div.id).delete()
         Promo.query.filter_by(division_id=div.id).delete()
@@ -244,3 +248,111 @@ def test_off_invoice_approval_gate_and_non_off_invoice_default(promo_tax_env):
         f"/api/promo/entri/{entri_cash_id}/approve",
         headers=checker_hdr,
     ).status_code == 200
+
+
+def test_approve_entri_validates_locked_budget_and_syncs_visibility(promo_tax_env):
+    from app.services.promo_service import PromoService
+
+    env = promo_tax_env
+    client = env["client"]
+    div = env["div"]
+    maker = env["maker"]
+    maker_hdr = env["maker_hdr"]
+    checker_hdr = env["checker_hdr"]
+
+    locked_off = PromoService.create_master_promo(
+        {
+            "division_id": div.id,
+            "kode_promo": f"LOCK-OFF-{uuid.uuid4().hex[:6]}",
+            "nama_promo": "Locked Off Invoice Approval Sync",
+            "jenis_promo": "OFF_INVOICE",
+            "periode_type": "MONTH",
+            "periode_month": "2026-09",
+            "budget_dpp": 1000000,
+            "ppn_type": "PPN_MASUKAN",
+            "allow_multi_entri": True,
+            "max_entri": 5,
+            "status": "APPROVED",
+        },
+        maker.id,
+    )
+    db.session.commit()
+
+    # Submit OFF_INVOICE entry of 1,110,000 -> starts ppn_type=None, dpp_amount=1,110,000
+    # Submit fails against 1,000,000 cap if 1,110,000, so test 1,000,000 exact cap exhaustion -> sync_promo_visibility
+    r_entri = client.post(
+        "/api/promo/entri/manual",
+        headers=maker_hdr,
+        json={
+            "division_id": str(div.id),
+            "promo_id": str(locked_off.id),
+            "no_dokumen": f"KW-SYNC-{uuid.uuid4().hex[:6]}",
+            "nominal": 1000000,
+            "submit_now": True,
+        },
+    )
+    assert r_entri.status_code == 201, r_entri.get_json()
+    entri_id = r_entri.get_json()["data"]["entri_id"]
+
+    # Approve with PPN_KELUARAN keeps dpp_amount=1,000,000 == budget_dpp (sync_promo_visibility runs)
+    app_resp = client.post(
+        f"/api/promo/entri/{entri_id}/approve",
+        json={"ppn_type": "PPN_KELUARAN"},
+        headers=checker_hdr,
+    )
+    assert app_resp.status_code == 200, app_resp.get_json()
+
+    # Claim 1,110,000 gross (1,000,000 DPP on PPN_MASUKAN) -> Promo becomes hidden via visibility sync
+    c_resp = client.post(
+        "/api/claim",
+        headers=maker_hdr,
+        json={
+            "no_claim": f"CLM-SYNC-{uuid.uuid4().hex[:6]}",
+            "tgl_claim": "2026-09-25",
+            "programs": [{"promo_id": str(locked_off.id), "nominal": 1110000}],
+        },
+    )
+    assert c_resp.status_code == 201, c_resp.get_json()
+    db.session.expire_all()
+    assert db.session.get(Promo, locked_off.id).is_hidden is True
+
+    # Lowering locked budget_dpp below existing submitted entry blocks approve_entri with 422 BUDGET_EXCEEDED
+    locked_off.budget_dpp = Decimal("500000.00")
+    locked_off.is_hidden = False
+    r_entri_2 = client.post(
+        "/api/promo/entri/manual",
+        headers=maker_hdr,
+        json={
+            "division_id": str(div.id),
+            "promo_id": str(locked_off.id),
+            "no_dokumen": f"KW-SYNC2-{uuid.uuid4().hex[:6]}",
+            "nominal": 100000,
+            "submit_now": True,
+        },
+    )
+    assert r_entri_2.status_code == 422
+    assert r_entri_2.get_json()["error"]["code"] == "BUDGET_EXCEEDED"
+
+    # Simulate pre-existing submitted entry when locked budget is tightened before approval
+    e_over = PromoEntri(
+        promo_id=locked_off.id,
+        division_id=div.id,
+        no_dokumen=f"KW-LOCK-OVR-{uuid.uuid4().hex[:6]}",
+        nominal=Decimal("800000.00"),
+        dpp_amount=Decimal("800000.00"),
+        ppn_type=None,
+        status="SUBMITTED",
+        source="MANUAL",
+        created_by=maker.id,
+    )
+    locked_off.budget_dpp = Decimal("1200000.00")
+    db.session.add(e_over)
+    db.session.commit()
+
+    fail_approve = client.post(
+        f"/api/promo/entri/{e_over.id}/approve",
+        json={"ppn_type": "PPN_KELUARAN"},
+        headers=checker_hdr,
+    )
+    assert fail_approve.status_code == 422, fail_approve.get_json()
+    assert fail_approve.get_json()["error"]["code"] == "BUDGET_EXCEEDED"

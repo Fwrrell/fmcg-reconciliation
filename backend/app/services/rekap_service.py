@@ -10,6 +10,7 @@ from app.models.claim import Claim, ClaimProgram
 from app.models.promo import Promo, PromoEntri
 from app.models.realisasi import Realisasi, RealisasiBaris
 from app.services.aging_service import get_promo_aging_summary_map
+from app.services.budget_service import get_realisasi_dpp_map
 from app.utils.money import quantize_money
 
 
@@ -58,6 +59,12 @@ class RekapService:
             periode_from=periode_from,
             periode_to=periode_to,
         )
+        realisasi_dpp_map = get_realisasi_dpp_map(
+            [p.id for p in promos],
+            status_filter=("APPROVED",),
+            periode_from=periode_from,
+            periode_to=periode_to,
+        )
 
         results = []
         for p in promos:
@@ -82,35 +89,12 @@ class RekapService:
             r_data = realisasi_subq.first()
             porsi_p = Decimal(str(r_data.porsi_p)) if r_data else Decimal("0.00")
             porsi_d = Decimal(str(r_data.porsi_d)) if r_data else Decimal("0.00")
-            total_r = Decimal(str(r_data.total_r)) if r_data else Decimal("0.00")
-            is_legacy = bool(r_data.is_legacy) if r_data else False
-
-            # Convert kwitansi-backed RealisasiBaris back to PromoEntri DPP basis for Rekap consistency
-            baris_subq = (
-                db.session.query(
-                    RealisasiBaris.nilai_realisasi,
-                    PromoEntri.nominal,
-                    PromoEntri.dpp_amount,
-                )
-                .join(Realisasi, RealisasiBaris.realisasi_id == Realisasi.id)
-                .join(PromoEntri, RealisasiBaris.promo_entri_id == PromoEntri.id)
-                .filter(
-                    RealisasiBaris.promo_id == p.id,
-                    Realisasi.status == "APPROVED",
-                    PromoEntri.dpp_amount.isnot(None),
-                )
+            total_r = (
+                realisasi_dpp_map[p.id]
+                if p.id in realisasi_dpp_map
+                else (Decimal(str(r_data.total_r)) if r_data else Decimal("0.00"))
             )
-            if periode_from:
-                baris_subq = baris_subq.filter(Realisasi.periode_month >= periode_from)
-            if periode_to:
-                baris_subq = baris_subq.filter(Realisasi.periode_month <= periode_to)
-            for b_val, e_nom, e_dpp in baris_subq.all():
-                nom_dec = Decimal(str(e_nom or 0))
-                dpp_dec = Decimal(str(e_dpp or 0))
-                if nom_dec > Decimal("0") and dpp_dec != nom_dec:
-                    val_dec = Decimal(str(b_val or 0))
-                    diff = quantize_money(val_dec * dpp_dec / nom_dec) - quantize_money(val_dec)
-                    total_r = max(Decimal("0.00"), quantize_money(total_r + diff))
+            is_legacy = bool(r_data.is_legacy) if r_data else False
 
             # 2. Agregasi Claim APPROVED (DPP basis)
             claim_subq = (

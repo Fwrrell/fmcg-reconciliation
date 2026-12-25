@@ -10,9 +10,9 @@ from app.models.cn import CnAlokasi, CreditNote
 from app.models.cn_usage import CnUsage, CnUsageCn
 from app.models.promo import Promo, PromoEntri
 from app.models.realisasi import Realisasi, RealisasiBaris, RealisasiProgram
-from app.services.setting_service import get_toleransi_cn
+from app.services.setting_service import get_effective_ppn_rate, get_toleransi_cn
 from app.core.errors import ApiError
-from app.utils.money import calculate_claim_from_dpp, calculate_dpp, quantize_money
+from app.utils.money import calculate_claim_from_dpp, calculate_tax_breakdown, quantize_money
 
 ACTIVE_STATUSES = ("DRAFT", "SUBMITTED", "APPROVED")
 # Keep alias so existing imports in other modules continue to work.
@@ -236,6 +236,116 @@ def get_unrolled_entri_usage(
     return usage
 
 
+def realisasi_amount_to_dpp(
+    promo: Optional[Promo],
+    amount: Decimal,
+    division_id: uuid.UUID,
+) -> Decimal:
+    """Convert a gross Realisasi amount to pure DPP using the parent Promo tax snapshot."""
+    amt = quantize_money(amount)
+    if amt <= Decimal("0.00") or promo is None:
+        return amt
+
+    ppn_type = getattr(promo, "ppn_type", None) or (
+        "PPN_MASUKAN" if bool(getattr(promo, "is_ppn_included", False)) else "PPN_KELUARAN"
+    )
+    if ppn_type == "PPN_KELUARAN":
+        return amt
+
+    ppn_rate = (
+        quantize_money(promo.ppn_rate)
+        if getattr(promo, "ppn_rate", None) is not None
+        else get_effective_ppn_rate(division_id)
+    )
+    pph_rate = (
+        quantize_money(promo.pph_rate)
+        if getattr(promo, "pph_rate", None) is not None
+        else Decimal("0.00")
+    )
+    return calculate_tax_breakdown(amt, ppn_type, ppn_rate, pph_rate).dpp
+
+
+def get_realisasi_dpp_map(
+    promo_ids: List[uuid.UUID],
+    exclude_realisasi_id: Optional[uuid.UUID] = None,
+    status_filter: tuple[str, ...] = ACTIVE_STATUSES,
+    periode_from: Optional[str] = None,
+    periode_to: Optional[str] = None,
+) -> Dict[uuid.UUID, Decimal]:
+    """Return {promo_id: total_realisasi_dpp}, converting linked kwitansi & manual rows to DPP."""
+    ids = _unique_uuids(promo_ids)
+    if not ids:
+        return {}
+
+    rp_query = (
+        db.session.query(RealisasiProgram, Realisasi, Promo)
+        .join(Realisasi, RealisasiProgram.realisasi_id == Realisasi.id)
+        .join(Promo, RealisasiProgram.promo_id == Promo.id)
+        .filter(
+            RealisasiProgram.promo_id.in_(ids),
+            Realisasi.status.in_(status_filter),
+        )
+    )
+    if exclude_realisasi_id is not None:
+        rp_query = rp_query.filter(RealisasiProgram.realisasi_id != exclude_realisasi_id)
+    if periode_from:
+        rp_query = rp_query.filter(Realisasi.periode_month >= periode_from)
+    if periode_to:
+        rp_query = rp_query.filter(Realisasi.periode_month <= periode_to)
+
+    rp_rows = rp_query.all()
+    if not rp_rows:
+        return {}
+
+    realisasi_ids = _unique_uuids([r.id for _, r, _ in rp_rows])
+    linked_by_key: Dict[tuple[uuid.UUID, uuid.UUID], tuple[Decimal, Decimal]] = {}
+    if realisasi_ids:
+        baris_rows = (
+            db.session.query(
+                RealisasiBaris.realisasi_id,
+                RealisasiBaris.promo_id,
+                RealisasiBaris.nilai_realisasi,
+                PromoEntri.nominal,
+                PromoEntri.dpp_amount,
+            )
+            .join(PromoEntri, RealisasiBaris.promo_entri_id == PromoEntri.id)
+            .filter(
+                RealisasiBaris.realisasi_id.in_(realisasi_ids),
+                RealisasiBaris.promo_id.in_(ids),
+            )
+            .all()
+        )
+        for rid, pid, b_val, e_nom, e_dpp in baris_rows:
+            val_dec = quantize_money(Decimal(str(b_val or 0)))
+            nom_dec = Decimal(str(e_nom or 0))
+            if e_dpp is not None and nom_dec > Decimal("0") and Decimal(str(e_dpp)) != nom_dec:
+                dpp_share = quantize_money(val_dec * Decimal(str(e_dpp)) / nom_dec)
+            else:
+                dpp_share = val_dec
+            cur_nom, cur_dpp = linked_by_key.get((rid, pid), (Decimal("0.00"), Decimal("0.00")))
+            linked_by_key[(rid, pid)] = (
+                quantize_money(cur_nom + val_dec),
+                quantize_money(cur_dpp + dpp_share),
+            )
+
+    usage: Dict[uuid.UUID, Decimal] = {}
+    for rp, realisasi, promo in rp_rows:
+        linked_nom, linked_dpp = linked_by_key.get(
+            (realisasi.id, rp.promo_id), (Decimal("0.00"), Decimal("0.00"))
+        )
+        rp_nom = quantize_money(Decimal(str(rp.nominal or 0)))
+        unlinked_nom = max(Decimal("0.00"), quantize_money(rp_nom - linked_nom))
+        unlinked_dpp = (
+            realisasi_amount_to_dpp(promo, unlinked_nom, realisasi.division_id)
+            if unlinked_nom > Decimal("0.00")
+            else Decimal("0.00")
+        )
+        usage[rp.promo_id] = quantize_money(
+            usage.get(rp.promo_id, Decimal("0.00")) + linked_dpp + unlinked_dpp
+        )
+    return usage
+
+
 def get_budget_usage(
     promo_ids: List[uuid.UUID],
     exclude_realisasi_id: Optional[uuid.UUID] = None,
@@ -248,53 +358,7 @@ def get_budget_usage(
     if not ids:
         return {}
 
-    query = (
-        db.session.query(
-            RealisasiProgram.promo_id,
-            func.coalesce(func.sum(RealisasiProgram.nominal), 0).label("used"),
-        )
-        .join(Realisasi, RealisasiProgram.realisasi_id == Realisasi.id)
-        .filter(RealisasiProgram.promo_id.in_(ids))
-        .filter(Realisasi.status.in_(ACTIVE_STATUSES))
-    )
-    if exclude_realisasi_id is not None:
-        query = query.filter(RealisasiProgram.realisasi_id != exclude_realisasi_id)
-
-    rows = query.group_by(RealisasiProgram.promo_id).all()
-    usage: Dict[uuid.UUID, Decimal] = {
-        row.promo_id: quantize_money(Decimal(str(row.used))) for row in rows
-    }
-
-    # Convert kwitansi-backed Realisasi lines back to their PromoEntri DPP basis
-    # so tax-inclusive entries do not inflate DPP usage after rollup.
-    baris_query = (
-        db.session.query(
-            RealisasiBaris.promo_id,
-            RealisasiBaris.nilai_realisasi,
-            PromoEntri.nominal,
-            PromoEntri.dpp_amount,
-        )
-        .join(Realisasi, RealisasiBaris.realisasi_id == Realisasi.id)
-        .join(PromoEntri, RealisasiBaris.promo_entri_id == PromoEntri.id)
-        .filter(
-            RealisasiBaris.promo_id.in_(ids),
-            Realisasi.status.in_(ACTIVE_STATUSES),
-            PromoEntri.dpp_amount.isnot(None),
-        )
-    )
-    if exclude_realisasi_id is not None:
-        baris_query = baris_query.filter(RealisasiBaris.realisasi_id != exclude_realisasi_id)
-    for b_pid, b_val, e_nom, e_dpp in baris_query.all():
-        nom_dec = Decimal(str(e_nom or 0))
-        dpp_dec = Decimal(str(e_dpp or 0))
-        if nom_dec > Decimal("0") and dpp_dec != nom_dec:
-            val_dec = Decimal(str(b_val or 0))
-            dpp_share = quantize_money(val_dec * dpp_dec / nom_dec)
-            diff = dpp_share - quantize_money(val_dec)
-            usage[b_pid] = max(
-                Decimal("0.00"),
-                quantize_money(usage.get(b_pid, Decimal("0.00")) + diff),
-            )
+    usage = get_realisasi_dpp_map(ids, exclude_realisasi_id=exclude_realisasi_id)
 
     entri_usage = get_unrolled_entri_usage(
         ids,
@@ -531,43 +595,48 @@ def validate_entri_budget(
 
 
 def sync_auto_promo_budget(promo_id: Optional[uuid.UUID]) -> None:
-    """Recalculate budget_dpp/budget_gross from active entries on a DPP basis when unlocked."""
+    """Recalculate budget_dpp and budget_gross directly from active entries without round-trip drift."""
     if not promo_id:
         return
     promo = db.session.get(Promo, promo_id)
     if promo is None or getattr(promo, "is_budget_locked", False):
         return
 
-    entri_sum = (
+    entri_row = (
         db.session.query(
             func.coalesce(
                 func.sum(func.coalesce(PromoEntri.dpp_amount, PromoEntri.nominal)),
                 0,
-            )
+            ).label("dpp_sum"),
+            func.coalesce(func.sum(PromoEntri.nominal), 0).label("gross_sum"),
         )
         .filter(
             PromoEntri.promo_id == promo_id,
             PromoEntri.status.in_(ACTIVE_STATUSES),
         )
-        .scalar()
-        or 0
+        .first()
     )
-    entri_total = quantize_money(Decimal(str(entri_sum)))
+    entri_dpp_total = quantize_money(Decimal(str(entri_row.dpp_sum if entri_row else 0)))
+    entri_gross_total = quantize_money(Decimal(str(entri_row.gross_sum if entri_row else 0)))
     active_usage = get_budget_usage([promo_id]).get(promo_id, Decimal("0.00"))
-    target_dpp = quantize_money(max(entri_total, active_usage))
+    target_dpp = quantize_money(max(entri_dpp_total, active_usage))
 
     if target_dpp > Decimal("0.00"):
-        p_ppn_type = getattr(promo, "ppn_type", None) or (
-            "PPN_MASUKAN" if bool(promo.is_ppn_included) else "PPN_KELUARAN"
-        )
-        p_ppn_rate = Decimal(str(promo.ppn_rate if promo.ppn_rate is not None else "11.00"))
-        p_pph_rate = Decimal(str(getattr(promo, "pph_rate", None) or "0.00"))
         promo.budget_dpp = float(target_dpp)
-        if p_ppn_type == "PPN_KELUARAN":
-            promo.budget_gross = float(target_dpp)
+        if entri_gross_total > Decimal("0.00") and target_dpp <= entri_dpp_total:
+            # Sum exact entry nominals directly so PPN_DIRECT keeps exact input amounts without ±Rp 0.01 drift.
+            promo.budget_gross = float(entri_gross_total)
         else:
-            bd = calculate_claim_from_dpp(target_dpp, p_ppn_type, p_ppn_rate, p_pph_rate)
-            promo.budget_gross = float(bd.claim_total)
+            p_ppn_type = getattr(promo, "ppn_type", None) or (
+                "PPN_MASUKAN" if bool(promo.is_ppn_included) else "PPN_KELUARAN"
+            )
+            if p_ppn_type == "PPN_KELUARAN":
+                promo.budget_gross = float(target_dpp)
+            else:
+                p_ppn_rate = Decimal(str(promo.ppn_rate if promo.ppn_rate is not None else "11.00"))
+                p_pph_rate = Decimal(str(getattr(promo, "pph_rate", None) or "0.00"))
+                bd = calculate_claim_from_dpp(target_dpp, p_ppn_type, p_ppn_rate, p_pph_rate)
+                promo.budget_gross = float(bd.claim_total)
     else:
         promo.budget_gross = None
         promo.budget_dpp = None

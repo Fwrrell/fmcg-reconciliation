@@ -390,3 +390,18 @@ def test_claim_multi_program_mixed_tax_types_readonly(decimal_claim_env):
     assert by_code[p_direct.kode_promo]["ppn_amount"] == pytest.approx(0.0)
     assert by_code[p_direct.kode_promo]["dpp"] == pytest.approx(1000000.0)
     assert by_code[p_direct.kode_promo]["nominal"] == pytest.approx(1110000.0)
+
+    exp_resp = client.get("/api/claim/export.xlsx", headers=headers)
+    assert exp_resp.status_code == 200
+    import io as _io
+    import openpyxl as _openpyxl
+
+    wb = _openpyxl.load_workbook(_io.BytesIO(exp_resp.data))
+    ws = wb.active
+    header_row = [cell.value for cell in ws[1]]
+    assert "Jenis PPN" in header_row
+    assert "Tarif PPN (%)" in header_row
+    assert "Tarif PPh (%)" in header_row
+    data_rows = list(ws.iter_rows(min_row=2, values_only=True))
+    mixed_row = next(r for r in data_rows if r[1] == f"CLM-MIX-{suffix}")
+    assert mixed_row[header_row.index("Jenis PPN")] == "MIXED"

@@ -67,8 +67,8 @@ def export_claims():
     ws = wb.active
     ws.title = "Data Claim"
     headers = [
-        "Tanggal Claim", "No Claim", "Periode", "DPP", "PPN", "PPh",
-        "Total Claim", "Status Internal", "Status Principal",
+        "Tanggal Claim", "No Claim", "Periode", "Jenis PPN", "Tarif PPN (%)", "Tarif PPh (%)",
+        "DPP", "PPN", "PPh", "Total Claim", "Status Internal", "Status Principal",
         "Disetujui Principal", "Program", "Catatan",
     ]
     ws.append(headers)
@@ -86,6 +86,9 @@ def export_claims():
             c.tgl_claim.isoformat() if c.tgl_claim else "",
             c.no_claim,
             c.tgl_claim.strftime("%Y-%m") if c.tgl_claim else "",
+            getattr(c, "ppn_type", None) or "",
+            float(c.ppn_rate) if getattr(c, "ppn_rate", None) is not None else "",
+            float(c.pph_rate) if getattr(c, "pph_rate", None) is not None else "",
             float(c.dpp) if c.dpp is not None else "",
             float(c.ppn_amount) if c.ppn_amount is not None else "",
             float(c.pph_amount) if c.pph_amount is not None else "",
@@ -96,7 +99,7 @@ def export_claims():
             kode_list,
             c.catatan or "",
         ])
-    money_cols = [4, 5, 6, 7, 10]
+    money_cols = [7, 8, 9, 10, 13]
     for row in ws.iter_rows(min_row=2):
         for idx in money_cols:
             row[idx - 1].number_format = "#,##0.00"

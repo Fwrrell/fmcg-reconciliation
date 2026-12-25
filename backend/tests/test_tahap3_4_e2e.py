@@ -170,19 +170,29 @@ def run_tests():
     print("  ✓ Realisasi berhasil diajukan (Status: SUBMITTED)")
 
     # 7. Pembuatan Claim (Tahap 4)
-    print("\n[STEP 7] Pengujian Pembuatan Claim (/api/claim) dengan Formula D7...")
-    dpp_val = 10000000.0
-    ppn_val = 1100000.0
-    pph_val = 200000.0
-    expected_total_claim = dpp_val + ppn_val - pph_val  # = 10.900.000
+    print("\n[STEP 7] Pengujian Pembuatan Claim (/api/claim) dengan Pajak Read-Only...")
+    base_nominal = 10000000.0
+    promo_ppn_type = target_promo.get("ppn_type") or "PPN_KELUARAN"
+    promo_ppn_rate = float(target_promo.get("ppn_rate") or 11.0)
+    promo_pph_rate = float(target_promo.get("pph_rate") or 0.0)
+    if promo_ppn_type == "PPN_KELUARAN":
+        expected_dpp = base_nominal
+        expected_ppn = round(expected_dpp * promo_ppn_rate / 100.0, 2)
+        expected_pph = round(expected_dpp * promo_pph_rate / 100.0, 2)
+        expected_total_claim = round(expected_dpp + expected_ppn - expected_pph, 2)
+    elif promo_ppn_type == "PPN_DIRECT":
+        expected_total_claim = base_nominal
+    else:
+        divisor = 1.0 + (promo_ppn_rate - promo_pph_rate) / 100.0
+        expected_dpp = round(base_nominal / divisor, 2)
+        expected_ppn = round(expected_dpp * promo_ppn_rate / 100.0, 2)
+        expected_pph = round(expected_dpp * promo_pph_rate / 100.0, 2)
+        expected_total_claim = round(expected_dpp + expected_ppn - expected_pph, 2)
 
     claim_payload = {
         "no_claim": f"CLM-KINO-AGT-2026-001",
         "tgl_claim": "2026-08-20",
-        "dpp": dpp_val,
-        "ppn_amount": ppn_val,
-        "pph_amount": pph_val,
-        "promo_id": promo_id,
+        "programs": [{"promo_id": promo_id, "nominal": base_nominal, "is_primary": True}],
         "catatan": "Claim promosi F&B Agustus 2026",
     }
     status, c_resp = http_request("/api/claim", method="POST", data=claim_payload, headers=headers)
