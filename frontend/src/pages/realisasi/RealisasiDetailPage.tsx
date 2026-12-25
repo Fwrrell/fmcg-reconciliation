@@ -590,11 +590,25 @@ export default function RealisasiDetailPage() {
                 Rincian nomor ND dan nominal pembanding yang tercatat pada realisasi ini.
               </p>
             </div>
-            <div className="rounded-lg bg-neutral-50 px-3 py-1.5 text-xs text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
-              Total Pembanding:{" "}
-              <span className="font-mono font-semibold text-neutral-900 dark:text-white">
-                {hasPembanding ? formatRupiah(realisasi.total_pembanding) : "-"}
-              </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="rounded-lg bg-neutral-50 px-3 py-1.5 text-xs text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
+                Total Pembanding:{" "}
+                <span className="font-mono font-semibold text-neutral-900 dark:text-white">
+                  {hasPembanding ? formatRupiah(realisasi.total_pembanding) : "-"}
+                </span>
+              </div>
+              <div className="rounded-lg bg-neutral-50 px-3 py-1.5 text-xs text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
+                Total Pelunasan ND:{" "}
+                <span className="font-mono font-semibold text-neutral-900 dark:text-white">
+                  {realisasi.nd_items.some(
+                    (item) =>
+                      item.rupiah_pelunasan_nd !== null &&
+                      item.rupiah_pelunasan_nd !== undefined
+                  )
+                    ? formatRupiah(realisasi.total_rupiah_pelunasan_nd ?? 0)
+                    : "-"}
+                </span>
+              </div>
             </div>
           </div>
           <div className="overflow-x-auto rounded-lg border border-neutral-200/80 dark:border-neutral-800">
@@ -603,6 +617,9 @@ export default function RealisasiDetailPage() {
                 <tr>
                   <th className="p-3">Nomor ND</th>
                   <th className="p-3 text-right">Nominal Pembanding (Rp)</th>
+                  <th className="p-3">Nomor Faktur</th>
+                  <th className="p-3">Tanggal Pelunasan ND</th>
+                  <th className="p-3 text-right">Rupiah Pelunasan ND (Rp)</th>
                   <th className="p-3">Catatan</th>
                 </tr>
               </thead>
@@ -618,6 +635,17 @@ export default function RealisasiDetailPage() {
                     <td className="p-3 text-right font-mono text-neutral-800 dark:text-neutral-200">
                       {item.nilai_pembanding !== null && item.nilai_pembanding !== undefined
                         ? formatRupiah(item.nilai_pembanding)
+                        : "-"}
+                    </td>
+                    <td className="p-3 font-mono text-neutral-700 dark:text-neutral-300">
+                      {item.nomor_faktur || "-"}
+                    </td>
+                    <td className="p-3 text-neutral-700 dark:text-neutral-300">
+                      {item.tanggal_pelunasan_nd || "-"}
+                    </td>
+                    <td className="p-3 text-right font-mono text-neutral-800 dark:text-neutral-200">
+                      {item.rupiah_pelunasan_nd !== null && item.rupiah_pelunasan_nd !== undefined
+                        ? formatRupiah(item.rupiah_pelunasan_nd)
                         : "-"}
                     </td>
                     <td className="p-3 text-neutral-600 dark:text-neutral-400">

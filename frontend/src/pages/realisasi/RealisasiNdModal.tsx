@@ -32,6 +32,9 @@ interface BarisNdDraft {
 interface MultiNdDraft {
   no_nd: string;
   nilai_pembanding: string;
+  nomor_faktur: string;
+  tanggal_pelunasan_nd: string;
+  rupiah_pelunasan_nd: string;
   catatan: string;
 }
 
@@ -90,6 +93,12 @@ export function RealisasiNdModal({
             item.nilai_pembanding !== null && item.nilai_pembanding !== undefined
               ? String(item.nilai_pembanding)
               : "",
+          nomor_faktur: item.nomor_faktur ?? "",
+          tanggal_pelunasan_nd: item.tanggal_pelunasan_nd ?? "",
+          rupiah_pelunasan_nd:
+            item.rupiah_pelunasan_nd !== null && item.rupiah_pelunasan_nd !== undefined
+              ? String(item.rupiah_pelunasan_nd)
+              : "",
           catatan: item.catatan ?? "",
         }))
       );
@@ -105,6 +114,9 @@ export function RealisasiNdModal({
         {
           no_nd: realisasi.header_no_nd ?? realisasi.no_nd ?? "",
           nilai_pembanding: fallbackPembanding,
+          nomor_faktur: "",
+          tanggal_pelunasan_nd: "",
+          rupiah_pelunasan_nd: "",
           catatan: "",
         },
       ]);
@@ -126,7 +138,13 @@ export function RealisasiNdModal({
 
   const handleMultiChange = (
     idx: number,
-    field: "no_nd" | "nilai_pembanding" | "catatan",
+    field:
+      | "no_nd"
+      | "nilai_pembanding"
+      | "nomor_faktur"
+      | "tanggal_pelunasan_nd"
+      | "rupiah_pelunasan_nd"
+      | "catatan",
     val: string
   ) => {
     setMultiDrafts((prev) => {
@@ -139,7 +157,14 @@ export function RealisasiNdModal({
   const handleAddMultiNd = () => {
     setMultiDrafts((prev) => [
       ...prev,
-      { no_nd: "", nilai_pembanding: "", catatan: "" },
+      {
+        no_nd: "",
+        nilai_pembanding: "",
+        nomor_faktur: "",
+        tanggal_pelunasan_nd: "",
+        rupiah_pelunasan_nd: "",
+        catatan: "",
+      },
     ]);
   };
 
@@ -158,19 +183,31 @@ export function RealisasiNdModal({
     if (mode === "multi") {
       let totalComp = 0;
       let anyComp = false;
+      let totalPelunasan = 0;
+      let anyPelunasan = false;
       for (const row of multiDrafts) {
-        if (row.nilai_pembanding.trim() === "") continue;
-        const comp = Number(row.nilai_pembanding);
-        if (Number.isFinite(comp) && comp >= 0) {
-          anyComp = true;
-          totalComp += comp;
+        if (row.nilai_pembanding.trim() !== "") {
+          const comp = Number(row.nilai_pembanding);
+          if (Number.isFinite(comp) && comp >= 0) {
+            anyComp = true;
+            totalComp += comp;
+          }
+        }
+        if (row.rupiah_pelunasan_nd.trim() !== "") {
+          const pel = Number(row.rupiah_pelunasan_nd);
+          if (Number.isFinite(pel) && pel >= 0) {
+            anyPelunasan = true;
+            totalPelunasan += pel;
+          }
         }
       }
       const roundedComp = roundMoney(totalComp);
       return {
         hasPembanding: anyComp,
+        hasPelunasan: anyPelunasan,
         totalRealisasi,
         totalPembanding: roundedComp,
+        totalPelunasanNd: roundMoney(totalPelunasan),
         selisih: anyComp ? roundMoney(totalRealisasi - roundedComp) : 0,
       };
     }
@@ -190,8 +227,10 @@ export function RealisasiNdModal({
     }
     return {
       hasPembanding: anyComp,
+      hasPelunasan: false,
       totalRealisasi,
       totalPembanding: roundMoney(totalComp),
+      totalPelunasanNd: 0,
       selisih: roundMoney(totalSelisih),
     };
   }, [mode, multiDrafts, barisDrafts, realisasi.total_bruto]);
@@ -233,9 +272,30 @@ export function RealisasiNdModal({
           nilaiPembanding = roundMoney(parsed);
         }
 
+        const nomorFaktur = row.nomor_faktur.trim();
+        if (nomorFaktur.length > 100) {
+          setErrorMsg(`Nomor Faktur pada baris ke-${i + 1} melebihi 100 karakter.`);
+          return;
+        }
+
+        let rupiahPelunasanNd: number | null = null;
+        if (row.rupiah_pelunasan_nd.trim() !== "") {
+          const parsedPelunasan = Number(row.rupiah_pelunasan_nd);
+          if (!Number.isFinite(parsedPelunasan) || parsedPelunasan < 0) {
+            setErrorMsg(
+              `Rupiah Pelunasan ND pada baris ke-${i + 1} tidak valid atau bernilai negatif.`
+            );
+            return;
+          }
+          rupiahPelunasanNd = roundMoney(parsedPelunasan);
+        }
+
         ndPayload.push({
           no_nd: noNd,
           nilai_pembanding: nilaiPembanding,
+          nomor_faktur: nomorFaktur || null,
+          tanggal_pelunasan_nd: row.tanggal_pelunasan_nd.trim() || null,
+          rupiah_pelunasan_nd: rupiahPelunasanNd,
           catatan: row.catatan.trim() || null,
         });
       }
@@ -395,6 +455,9 @@ export function RealisasiNdModal({
                       <th className="w-10 p-2.5">#</th>
                       <th className="p-2.5">Nomor ND *</th>
                       <th className="p-2.5 text-right">Pembanding ND (Rp)</th>
+                      <th className="p-2.5">Nomor Faktur</th>
+                      <th className="p-2.5">Tgl Pelunasan ND</th>
+                      <th className="p-2.5 text-right">Rupiah Pelunasan ND (Rp)</th>
                       <th className="p-2.5">Catatan</th>
                       <th className="w-12 p-2.5 text-center">Aksi</th>
                     </tr>
@@ -409,7 +472,7 @@ export function RealisasiNdModal({
                             value={row.no_nd}
                             onChange={(e) => handleMultiChange(idx, "no_nd", e.target.value)}
                             placeholder="Mis. ND-FFI-2026-07-001"
-                            className="h-8 min-w-[170px] font-mono text-xs"
+                            className="h-8 min-w-[160px] font-mono text-xs"
                           />
                         </td>
                         <td className="p-2.5">
@@ -422,7 +485,39 @@ export function RealisasiNdModal({
                               handleMultiChange(idx, "nilai_pembanding", e.target.value)
                             }
                             placeholder="0"
-                            className="h-8 min-w-[140px] text-right font-mono text-xs"
+                            className="h-8 min-w-[130px] text-right font-mono text-xs"
+                          />
+                        </td>
+                        <td className="p-2.5">
+                          <Input
+                            type="text"
+                            value={row.nomor_faktur}
+                            onChange={(e) => handleMultiChange(idx, "nomor_faktur", e.target.value)}
+                            placeholder="Opsional"
+                            className="h-8 min-w-[140px] font-mono text-xs"
+                          />
+                        </td>
+                        <td className="p-2.5">
+                          <Input
+                            type="date"
+                            value={row.tanggal_pelunasan_nd}
+                            onChange={(e) =>
+                              handleMultiChange(idx, "tanggal_pelunasan_nd", e.target.value)
+                            }
+                            className="h-8 min-w-[135px] text-xs"
+                          />
+                        </td>
+                        <td className="p-2.5">
+                          <Input
+                            type="number"
+                            min="0"
+                            step="any"
+                            value={row.rupiah_pelunasan_nd}
+                            onChange={(e) =>
+                              handleMultiChange(idx, "rupiah_pelunasan_nd", e.target.value)
+                            }
+                            placeholder="0"
+                            className="h-8 min-w-[135px] text-right font-mono text-xs"
                           />
                         </td>
                         <td className="p-2.5">
@@ -431,7 +526,7 @@ export function RealisasiNdModal({
                             value={row.catatan}
                             onChange={(e) => handleMultiChange(idx, "catatan", e.target.value)}
                             placeholder="Opsional"
-                            className="h-8 min-w-[150px] text-xs"
+                            className="h-8 min-w-[130px] text-xs"
                           />
                         </td>
                         <td className="p-2.5 text-center">
@@ -583,7 +678,7 @@ export function RealisasiNdModal({
           </>
         )}
 
-        <div className="grid grid-cols-3 gap-2 rounded-xl border border-neutral-200 bg-neutral-50/70 p-3 text-center dark:border-neutral-800 dark:bg-neutral-800/40">
+        <div className="grid grid-cols-2 gap-2 rounded-xl border border-neutral-200 bg-neutral-50/70 p-3 text-center sm:grid-cols-4 dark:border-neutral-800 dark:bg-neutral-800/40">
           <div className="rounded-lg bg-white p-2 dark:bg-neutral-900">
             <div className="text-[10px] text-neutral-500">Total Realisasi</div>
             <div className="truncate font-mono text-xs font-bold text-neutral-900 dark:text-neutral-100">
@@ -594,6 +689,12 @@ export function RealisasiNdModal({
             <div className="text-[10px] text-neutral-500">Total Pembanding ND</div>
             <div className="truncate font-mono text-xs font-bold text-neutral-900 dark:text-neutral-100">
               {previewSummary.hasPembanding ? formatRupiah(previewSummary.totalPembanding) : "-"}
+            </div>
+          </div>
+          <div className="rounded-lg bg-white p-2 dark:bg-neutral-900">
+            <div className="text-[10px] text-neutral-500">Total Pelunasan ND</div>
+            <div className="truncate font-mono text-xs font-bold text-neutral-900 dark:text-neutral-100">
+              {previewSummary.hasPelunasan ? formatRupiah(previewSummary.totalPelunasanNd) : "-"}
             </div>
           </div>
           <div className="rounded-lg bg-white p-2 dark:bg-neutral-900">

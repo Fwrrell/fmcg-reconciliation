@@ -530,3 +530,105 @@ def test_multi_nd_items_dynamic_update_search_export_and_legacy(nd_env):
     assert legacy["total_pembanding"] == pytest.approx(123456.78)
     assert legacy["selisih"] == pytest.approx(1500000.00 - 123456.78)
     assert legacy["nd_items"] == []
+
+
+def test_realisasi_nd_faktur_and_settlement_fields(nd_env):
+    client = nd_env["client"]
+    headers = nd_env["staff_headers"]
+    promo = nd_env["promo"]
+    suffix = nd_env["suffix"]
+
+    create_resp = client.post(
+        "/api/realisasi",
+        json={
+            "periode_month": "2026-07",
+            "tgl_input": "2026-07-18",
+            "kategori": "KWITANSI",
+            "programs": [{"promo_id": str(promo.id), "nominal": 1500000}],
+        },
+        headers=headers,
+    )
+    assert create_resp.status_code == 201, create_resp.get_json()
+    real_id = create_resp.get_json()["data"]["id"]
+
+    # Negative rupiah_pelunasan_nd & bad date rejected 400
+    bad_amt = client.patch(
+        f"/api/realisasi/{real_id}/nd",
+        json={
+            "nd_items": [
+                {
+                    "no_nd": f"ND-SET-{suffix}-1",
+                    "rupiah_pelunasan_nd": -100,
+                }
+            ]
+        },
+        headers=headers,
+    )
+    assert bad_amt.status_code == 400
+
+    bad_date = client.patch(
+        f"/api/realisasi/{real_id}/nd",
+        json={
+            "nd_items": [
+                {
+                    "no_nd": f"ND-SET-{suffix}-1",
+                    "tanggal_pelunasan_nd": "25-12-2026",
+                }
+            ]
+        },
+        headers=headers,
+    )
+    assert bad_date.status_code == 400
+
+    faktur_1 = f"FAK-{suffix}-001"
+    faktur_2 = f"FAK-{suffix}-002"
+    save_resp = client.patch(
+        f"/api/realisasi/{real_id}/nd",
+        json={
+            "nd_items": [
+                {
+                    "no_nd": f"ND-SET-{suffix}-1",
+                    "nilai_pembanding": 1000000,
+                    "nomor_faktur": faktur_1,
+                    "tanggal_pelunasan_nd": "2026-08-05",
+                    "rupiah_pelunasan_nd": 450000.75,
+                    "catatan": "Pelunasan tahap 1",
+                },
+                {
+                    "no_nd": f"ND-SET-{suffix}-2",
+                    "nilai_pembanding": 500000,
+                    "nomor_faktur": faktur_2,
+                    "tanggal_pelunasan_nd": "2026-08-12",
+                    "rupiah_pelunasan_nd": 549999.25,
+                },
+            ]
+        },
+        headers=headers,
+    )
+    assert save_resp.status_code == 200, save_resp.get_json()
+    saved = save_resp.get_json()["data"]
+    assert saved["total_rupiah_pelunasan_nd"] == pytest.approx(1000000.00)
+    assert saved["nd_items"][0]["nomor_faktur"] == faktur_1
+    assert saved["nd_items"][0]["tanggal_pelunasan_nd"] == "2026-08-05"
+    assert saved["nd_items"][0]["rupiah_pelunasan_nd"] == pytest.approx(450000.75)
+    assert saved["nd_items"][1]["nomor_faktur"] == faktur_2
+    assert saved["nd_items"][1]["tanggal_pelunasan_nd"] == "2026-08-12"
+    assert saved["nd_items"][1]["rupiah_pelunasan_nd"] == pytest.approx(549999.25)
+
+    # Search by nomor_faktur in GET /api/realisasi
+    list_resp = client.get(f"/api/realisasi?q={faktur_2}", headers=headers)
+    assert list_resp.status_code == 200
+    list_rows = list_resp.get_json()["data"]
+    assert len(list_rows) == 1
+    assert list_rows[0]["id"] == real_id
+    assert list_rows[0]["total_rupiah_pelunasan_nd"] == pytest.approx(1000000.00)
+
+    # XLSX Export contains Nomor Faktur, Tanggal Pelunasan ND, Rupiah Pelunasan ND
+    exp_resp = client.get(f"/api/realisasi/export.xlsx?q={faktur_1}", headers=headers)
+    assert exp_resp.status_code == 200
+    wb = openpyxl.load_workbook(io.BytesIO(exp_resp.data))
+    ws = wb.active
+    headers_row = [cell.value for cell in ws[1]]
+    assert ws.cell(row=2, column=headers_row.index("Nomor Faktur") + 1).value == f"{faktur_1}, {faktur_2}"
+    assert ws.cell(row=2, column=headers_row.index("Tanggal Pelunasan ND") + 1).value == "2026-08-05, 2026-08-12"
+    assert ws.cell(row=2, column=headers_row.index("Rupiah Pelunasan ND") + 1).value == pytest.approx(1000000.00)

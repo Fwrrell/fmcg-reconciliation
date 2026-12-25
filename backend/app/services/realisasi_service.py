@@ -52,6 +52,20 @@ def _parse_optional_money(
     return dec
 
 
+def _parse_optional_iso_date(value: Any, field_name: str) -> Optional[date]:
+    if value is None:
+        return None
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return value
+    cleaned = str(value).strip()
+    if not cleaned:
+        return None
+    try:
+        return datetime.strptime(cleaned, "%Y-%m-%d").date()
+    except ValueError as exc:
+        raise ValueError(f"Format {field_name} tidak valid (gunakan YYYY-MM-DD).") from exc
+
+
 def _serialize_nd_item(item: RealisasiNd) -> Dict[str, Any]:
     return {
         "id": str(item.id),
@@ -59,6 +73,17 @@ def _serialize_nd_item(item: RealisasiNd) -> Dict[str, Any]:
         "nilai_pembanding": (
             float(quantize_money(item.nilai_pembanding))
             if item.nilai_pembanding is not None
+            else None
+        ),
+        "nomor_faktur": getattr(item, "nomor_faktur", None),
+        "tanggal_pelunasan_nd": (
+            item.tanggal_pelunasan_nd.isoformat()
+            if getattr(item, "tanggal_pelunasan_nd", None)
+            else None
+        ),
+        "rupiah_pelunasan_nd": (
+            float(quantize_money(item.rupiah_pelunasan_nd))
+            if getattr(item, "rupiah_pelunasan_nd", None) is not None
             else None
         ),
         "catatan": item.catatan,
@@ -125,6 +150,13 @@ def _summarize_pembanding(
     else:
         no_nd_display = f"{nd_list[0]} (+{len(nd_list) - 1})"
 
+    pelunasan_values = [
+        n.rupiah_pelunasan_nd
+        for n in nd_items
+        if getattr(n, "rupiah_pelunasan_nd", None) is not None
+    ]
+    total_pelunasan_nd = quantize_money(sum(pelunasan_values, Decimal("0.00")))
+
     return {
         "no_nd": no_nd_display,
         "header_no_nd": r.no_nd,
@@ -137,6 +169,8 @@ def _summarize_pembanding(
         "nd_items": [_serialize_nd_item(item) for item in nd_items],
         "has_pembanding": has_pembanding,
         "total_pembanding": float(quantize_money(total_pembanding)),
+        "has_pelunasan_nd": bool(pelunasan_values),
+        "total_rupiah_pelunasan_nd": float(total_pelunasan_nd),
         "selisih": float(quantize_money(selisih)),
     }
 
@@ -224,7 +258,12 @@ class RealisasiService:
                     Promo.nama_promo.ilike(term),
                     Realisasi.no_nd.ilike(term),
                     Realisasi.baris.any(RealisasiBaris.no_nd.ilike(term)),
-                    Realisasi.nd_items.any(RealisasiNd.no_nd.ilike(term)),
+                    Realisasi.nd_items.any(
+                        or_(
+                            RealisasiNd.no_nd.ilike(term),
+                            RealisasiNd.nomor_faktur.ilike(term),
+                        )
+                    ),
                 )
             )
 
@@ -292,6 +331,7 @@ class RealisasiService:
                 "nd_items": pembanding_info["nd_items"],
                 "has_pembanding": pembanding_info["has_pembanding"],
                 "total_pembanding": pembanding_info["total_pembanding"],
+                "total_rupiah_pelunasan_nd": pembanding_info["total_rupiah_pelunasan_nd"],
                 "selisih": pembanding_info["selisih"],
                 "void_reason": r.void_reason,
                 "voided_by_name": user_map.get(r.voided_by) if r.voided_by else None,
@@ -430,6 +470,7 @@ class RealisasiService:
             "nd_items": pembanding_info["nd_items"],
             "has_pembanding": pembanding_info["has_pembanding"],
             "total_pembanding": pembanding_info["total_pembanding"],
+            "total_rupiah_pelunasan_nd": pembanding_info["total_rupiah_pelunasan_nd"],
             "selisih": pembanding_info["selisih"],
             "baris": baris_data,
             "void_reason": r.void_reason,
@@ -1098,10 +1139,26 @@ class RealisasiService:
                     raw_item.get("nilai_pembanding"),
                     f"nilai_pembanding pada nd_items ke-{idx + 1}",
                 )
+                item_faktur = _clean_optional_str(raw_item.get("nomor_faktur"))
+                if item_faktur and len(item_faktur) > 100:
+                    raise ValueError(
+                        f"Nomor Faktur pada nd_items ke-{idx + 1} melebihi 100 karakter."
+                    )
+                item_tgl_pelunasan = _parse_optional_iso_date(
+                    raw_item.get("tanggal_pelunasan_nd"),
+                    f"tanggal_pelunasan_nd pada nd_items ke-{idx + 1}",
+                )
+                item_rupiah_pelunasan = _parse_optional_money(
+                    raw_item.get("rupiah_pelunasan_nd"),
+                    f"rupiah_pelunasan_nd pada nd_items ke-{idx + 1}",
+                )
                 parsed_nd_items.append(
                     {
                         "no_nd": item_no_nd,
                         "nilai_pembanding": item_value,
+                        "nomor_faktur": item_faktur,
+                        "tanggal_pelunasan_nd": item_tgl_pelunasan,
+                        "rupiah_pelunasan_nd": item_rupiah_pelunasan,
                         "catatan": _clean_optional_str(raw_item.get("catatan")),
                     }
                 )
@@ -1165,6 +1222,9 @@ class RealisasiService:
                         division_id=r.division_id,
                         no_nd=parsed_item["no_nd"],
                         nilai_pembanding=parsed_item["nilai_pembanding"],
+                        nomor_faktur=parsed_item["nomor_faktur"],
+                        tanggal_pelunasan_nd=parsed_item["tanggal_pelunasan_nd"],
+                        rupiah_pelunasan_nd=parsed_item["rupiah_pelunasan_nd"],
                         catatan=parsed_item["catatan"],
                         created_at=item_ts,
                         updated_at=item_ts,
@@ -1202,10 +1262,12 @@ class RealisasiService:
             old_val={
                 "no_nd": old_summary["no_nd"],
                 "total_pembanding": old_summary["total_pembanding"],
+                "total_rupiah_pelunasan_nd": old_summary["total_rupiah_pelunasan_nd"],
             },
             new_val={
                 "no_nd": new_summary["no_nd"],
                 "total_pembanding": new_summary["total_pembanding"],
+                "total_rupiah_pelunasan_nd": new_summary["total_rupiah_pelunasan_nd"],
             },
         )
         db.session.commit()
@@ -1234,7 +1296,12 @@ class RealisasiService:
                     Promo.nama_promo.ilike(term),
                     Realisasi.no_nd.ilike(term),
                     Realisasi.baris.any(RealisasiBaris.no_nd.ilike(term)),
-                    Realisasi.nd_items.any(RealisasiNd.no_nd.ilike(term)),
+                    Realisasi.nd_items.any(
+                        or_(
+                            RealisasiNd.no_nd.ilike(term),
+                            RealisasiNd.nomor_faktur.ilike(term),
+                        )
+                    ),
                 )
             )
         rows = query.order_by(Realisasi.created_at.desc()).all()
@@ -1244,8 +1311,9 @@ class RealisasiService:
         ws.title = "Data Realisasi"
 
         headers = [
-            "Tanggal Input", "Periode", "Program", "Nomor ND", "Total Bruto",
-            "Pembanding ND", "Selisih Variance",
+            "Tanggal Input", "Periode", "Program", "Nomor ND", "Nomor Faktur",
+            "Tanggal Pelunasan ND", "Total Bruto", "Pembanding ND",
+            "Rupiah Pelunasan ND", "Selisih Variance",
             "Status", "Sumber", "Catatan", "Alasan Void",
         ]
         ws.append(headers)
@@ -1269,13 +1337,30 @@ class RealisasiService:
                 .all()
             )
             pembanding_info = _summarize_pembanding(r, baris_list, nd_items)
+            faktur_list = ", ".join(
+                dict.fromkeys(
+                    item.nomor_faktur.strip()
+                    for item in nd_items
+                    if getattr(item, "nomor_faktur", None) and item.nomor_faktur.strip()
+                )
+            )
+            tgl_pelunasan_list = ", ".join(
+                dict.fromkeys(
+                    item.tanggal_pelunasan_nd.isoformat()
+                    for item in nd_items
+                    if getattr(item, "tanggal_pelunasan_nd", None)
+                )
+            )
             ws.append([
                 r.tgl_input.isoformat() if r.tgl_input else "",
                 r.periode_month or "",
                 kode_list,
                 ", ".join(pembanding_info["nd_list"]),
+                faktur_list,
+                tgl_pelunasan_list,
                 float(r.total_bruto),
                 pembanding_info["total_pembanding"] if pembanding_info["has_pembanding"] else "",
+                pembanding_info["total_rupiah_pelunasan_nd"] if pembanding_info["has_pelunasan_nd"] else "",
                 pembanding_info["selisih"] if pembanding_info["has_pembanding"] else "",
                 r.status,
                 r.sumber,
@@ -1283,7 +1368,7 @@ class RealisasiService:
                 r.void_reason or "",
             ])
 
-        money_cols = [5, 6, 7]
+        money_cols = [7, 8, 9, 10]
         for row in ws.iter_rows(min_row=2):
             for idx in money_cols:
                 row[idx - 1].number_format = "#,##0.00"

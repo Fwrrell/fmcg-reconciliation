@@ -135,6 +135,9 @@ export interface UpdateRealisasiNdBarisInput {
 export interface UpdateRealisasiNdItemInput {
   no_nd: string;
   nilai_pembanding?: number | null;
+  nomor_faktur?: string | null;
+  tanggal_pelunasan_nd?: string | null;
+  rupiah_pelunasan_nd?: number | null;
   catatan?: string | null;
 }
 

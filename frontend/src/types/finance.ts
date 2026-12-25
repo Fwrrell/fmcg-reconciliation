@@ -46,6 +46,9 @@ export interface RealisasiNdItem {
   id?: string;
   no_nd: string;
   nilai_pembanding: number | null;
+  nomor_faktur?: string | null;
+  tanggal_pelunasan_nd?: string | null;
+  rupiah_pelunasan_nd?: number | null;
   catatan?: string | null;
 }
 
@@ -100,6 +103,7 @@ export interface Realisasi {
   nd_items?: RealisasiNdItem[];
   has_pembanding?: boolean;
   total_pembanding: number;
+  total_rupiah_pelunasan_nd?: number;
   selisih: number;
   baris_count?: number;
   baris?: RealisasiBaris[];

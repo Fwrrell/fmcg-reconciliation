@@ -246,6 +246,9 @@ class RealisasiNd(db.Model):
     )
     no_nd: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
     nilai_pembanding: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
+    nomor_faktur: Mapped[str | None] = mapped_column(String(100), nullable=True, index=True)
+    tanggal_pelunasan_nd: Mapped[date | None] = mapped_column(Date, nullable=True)
+    rupiah_pelunasan_nd: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
     catatan: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
@@ -260,6 +263,10 @@ class RealisasiNd(db.Model):
         CheckConstraint(
             "nilai_pembanding IS NULL OR nilai_pembanding >= 0",
             name="realisasi_nd_nilai_pembanding_check",
+        ),
+        CheckConstraint(
+            "rupiah_pelunasan_nd IS NULL OR rupiah_pelunasan_nd >= 0",
+            name="realisasi_nd_rupiah_pelunasan_check",
         ),
     )
 
