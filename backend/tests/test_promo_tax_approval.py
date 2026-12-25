@@ -356,3 +356,277 @@ def test_approve_entri_validates_locked_budget_and_syncs_visibility(promo_tax_en
     )
     assert fail_approve.status_code == 422, fail_approve.get_json()
     assert fail_approve.get_json()["error"]["code"] == "BUDGET_EXCEEDED"
+
+
+def test_finding1_and_2_off_invoice_pre_curation_dpp_and_promo_tax_sync(promo_tax_env):
+    from app.services.promo_service import PromoService
+
+    env = promo_tax_env
+    client = env["client"]
+    div = env["div"]
+    maker = env["maker"]
+    maker_hdr = env["maker_hdr"]
+    checker_hdr = env["checker_hdr"]
+    pph23 = PphRate.query.filter_by(name="PPh 23 (2%)").first()
+    assert pph23 is not None
+
+    # Finding #1: locked OFF_INVOICE Promo with PPN_MASUKAN (budget_dpp=1,000,000; gross=1,110,000)
+    locked_masukan = PromoService.create_master_promo(
+        {
+            "division_id": div.id,
+            "kode_promo": f"F1-OFF-{uuid.uuid4().hex[:6]}",
+            "nama_promo": "Finding 1 Off Invoice",
+            "jenis_promo": "OFF_INVOICE",
+            "periode_type": "MONTH",
+            "periode_month": "2026-09",
+            "budget_dpp": 1000000,
+            "ppn_type": "PPN_MASUKAN",
+            "allow_multi_entri": True,
+            "max_entri": 5,
+            "status": "APPROVED",
+        },
+        maker.id,
+    )
+    db.session.commit()
+
+    # Submit nominal 1,110,000 (inclusive PPN 11% -> 1,000,000 DPP): should NOT falsely fail pre-curation
+    r_entri = client.post(
+        "/api/promo/entri/manual",
+        headers=maker_hdr,
+        json={
+            "division_id": str(div.id),
+            "promo_id": str(locked_masukan.id),
+            "no_dokumen": f"KW-F1-{uuid.uuid4().hex[:6]}",
+            "nominal": 1110000,
+            "submit_now": True,
+        },
+    )
+    assert r_entri.status_code == 201, r_entri.get_json()
+    entri_id = r_entri.get_json()["data"]["entri_id"]
+    entri_row = db.session.get(PromoEntri, uuid.UUID(entri_id))
+    assert entri_row.ppn_type is None
+
+    # Gate 422 still enforced
+    assert (
+        client.post(f"/api/promo/entri/{entri_id}/approve", headers=checker_hdr).status_code
+        == 422
+    )
+    # Approving with PPN_KELUARAN re-validates final DPP (1,110,000 > 1,000,000) -> 422 BUDGET_EXCEEDED
+    r_keluaran = client.post(
+        f"/api/promo/entri/{entri_id}/approve",
+        json={"ppn_type": "PPN_KELUARAN"},
+        headers=checker_hdr,
+    )
+    assert r_keluaran.status_code == 422
+    assert r_keluaran.get_json()["error"]["code"] == "BUDGET_EXCEEDED"
+
+    # Approving with PPN_MASUKAN resolves final DPP = 1,000,000 <= budget_dpp -> 200
+    r_ok = client.post(
+        f"/api/promo/entri/{entri_id}/approve",
+        json={"ppn_type": "PPN_MASUKAN"},
+        headers=checker_hdr,
+    )
+    assert r_ok.status_code == 200, r_ok.get_json()
+
+    # Finding #2: auto OFF_INVOICE Promo updates promo.ppn_amount & promo.pph_amount on curation
+    r_auto = client.post(
+        "/api/promo/entri/manual",
+        headers=maker_hdr,
+        json={
+            "division_id": str(div.id),
+            "kode_promo": f"F2-AUTO-{uuid.uuid4().hex[:6]}",
+            "nama_promo": "Finding 2 Auto Sync",
+            "jenis_promo": "OFF_INVOICE",
+            "nominal": 10900000,
+            "submit_now": True,
+        },
+    )
+    assert r_auto.status_code == 201
+    auto_entri_id = r_auto.get_json()["data"]["entri_id"]
+    auto_promo_id = uuid.UUID(r_auto.get_json()["data"]["promo_id"])
+
+    r_auto_app = client.post(
+        f"/api/promo/entri/{auto_entri_id}/approve",
+        json={"ppn_type": "PPN_MASUKAN", "pph_rate_id": str(pph23.id)},
+        headers=checker_hdr,
+    )
+    assert r_auto_app.status_code == 200, r_auto_app.get_json()
+    db.session.expire_all()
+    auto_promo = db.session.get(Promo, auto_promo_id)
+    assert float(auto_promo.budget_dpp) == 10000000.0
+    assert float(auto_promo.ppn_amount) == 1100000.0
+    assert float(auto_promo.pph_amount) == 200000.0
+
+
+def test_finding3_master_patch_unlocked_and_tax_recompute(promo_tax_env):
+    env = promo_tax_env
+    client = env["client"]
+    div = env["div"]
+    checker_hdr = env["checker_hdr"]
+    pph23 = PphRate.query.filter_by(name="PPh 23 (2%)").first()
+    assert pph23 is not None
+
+    r_create = client.post(
+        "/api/promo/master",
+        headers=checker_hdr,
+        json={
+            "division_id": str(div.id),
+            "kode_promo": f"F3-{uuid.uuid4().hex[:6]}",
+            "nama_promo": "Finding 3 Master Unlocked",
+            "jenis_promo": "ON_INVOICE",
+            "ppn_type": "PPN_KELUARAN",
+            "budget_gross": 10900000,
+        },
+    )
+    assert r_create.status_code == 201
+    promo_id = r_create.get_json()["data"]["id"]
+
+    # Explicit budget_dpp + is_budget_locked=False must keep explicit budget instead of resetting to None
+    r_explicit = client.patch(
+        f"/api/promo/master/{promo_id}",
+        headers=checker_hdr,
+        json={"budget_dpp": 5000000, "is_budget_locked": False},
+    )
+    assert r_explicit.status_code == 200, r_explicit.get_json()
+    d1 = r_explicit.get_json()["data"]
+    assert d1["is_budget_locked"] is False
+    assert d1["budget_dpp"] == 5000000.0
+
+    # Changing ppn_type + pph_rate_id with is_budget_locked=False recomputes budget_dpp, ppn_amount, pph_amount
+    r_tax = client.patch(
+        f"/api/promo/master/{promo_id}",
+        headers=checker_hdr,
+        json={
+            "is_budget_locked": False,
+            "ppn_type": "PPN_MASUKAN",
+            "pph_rate_id": str(pph23.id),
+        },
+    )
+    assert r_tax.status_code == 200, r_tax.get_json()
+    d2 = r_tax.get_json()["data"]
+    # Existing budget_gross was 5,000,000 -> Rumus 2 at 11% PPN & 2% PPh: 5,000,000 / 1.09 = 4,587,155.96
+    assert d2["is_budget_locked"] is False
+    assert d2["ppn_type"] == "PPN_MASUKAN"
+    assert d2["budget_dpp"] == 4587155.96
+    assert d2["ppn_amount"] > 0
+    assert d2["pph_amount"] > 0
+
+
+def test_finding4_staging_always_zero_pph_despite_non_zero_default(promo_tax_env):
+    import io
+    from openpyxl import Workbook
+    from app.models.import_model import ImportBatch, ImportRow
+    from app.services.import_engine import create_staging_batch
+
+    env = promo_tax_env
+    div = env["div"]
+    maker = env["maker"]
+
+    pph0 = PphRate.query.filter_by(name="Tanpa PPh (0%)").first()
+    pph23 = PphRate.query.filter_by(name="PPh 23 (2%)").first()
+    assert pph0 is not None and pph23 is not None
+
+    # Temporarily make PPh 23 (2%) the global default
+    pph0.is_default = False
+    pph23.is_default = True
+    db.session.commit()
+
+    try:
+        wb_fcid = Workbook()
+        ws_f = wb_fcid.active
+        ws_f.append(["Activity Type", "Promo Id", "Promo Name", "Promo Status", "Promo Mechanism", "Start Date", "End Date", "Promo Claim Amount", "Promo Claim Balance"])
+        ws_f.append(["ON_INVOICE", f"FCID-Z-{uuid.uuid4().hex[:6]}", "FCID Zero Test", "Approved", "ON_INVOICE", "2026-09-01", "2026-09-30", 1000000, 1000000])
+        f_buf = io.BytesIO()
+        wb_fcid.save(f_buf)
+
+        batch = create_staging_batch(
+            division_id=div.id,
+            user_id=maker.id,
+            filename="fcid_zero_test.xlsx",
+            file_bytes=f_buf.getvalue(),
+            forced_file_type="PROMO_FCID",
+        )
+        rows = ImportRow.query.filter_by(batch_id=batch.id).all()
+        assert len(rows) == 1
+        assert rows[0].parsed_data["ppn_type"] == "PPN_KELUARAN"
+        assert rows[0].parsed_data["pph_rate"] == 0.0
+        assert rows[0].parsed_data["pph_amount"] == 0.0
+        assert rows[0].parsed_data["pph_rate_id"] == str(pph0.id)
+
+        ImportRow.query.filter_by(batch_id=batch.id).delete()
+        ImportBatch.query.filter_by(id=batch.id).delete()
+        db.session.commit()
+    finally:
+        pph23.is_default = False
+        pph0.is_default = True
+        db.session.commit()
+
+
+def test_finding5_patch_entri_allows_historical_inactive_pph(promo_tax_env):
+    env = promo_tax_env
+    client = env["client"]
+    div = env["div"]
+    maker_hdr = env["maker_hdr"]
+
+    custom_pph = PphRate(
+        name=f"PPh Custom Hist {uuid.uuid4().hex[:6]}",
+        rate=Decimal("1.50"),
+        is_active=True,
+        sort_order=99,
+        is_default=False,
+    )
+    other_inactive = PphRate(
+        name=f"PPh Other Inactive {uuid.uuid4().hex[:6]}",
+        rate=Decimal("4.00"),
+        is_active=False,
+        sort_order=100,
+        is_default=False,
+    )
+    db.session.add_all([custom_pph, other_inactive])
+    db.session.commit()
+
+    try:
+        r_create = client.post(
+            "/api/promo/entri/manual",
+            headers=maker_hdr,
+            json={
+                "division_id": str(div.id),
+                "kode_promo": f"F5-{uuid.uuid4().hex[:6]}",
+                "nama_promo": "Finding 5 Hist PPh",
+                "jenis_promo": "CASH",
+                "nominal": 2000000,
+                "pph_rate_id": str(custom_pph.id),
+                "submit_now": False,
+            },
+        )
+        assert r_create.status_code == 201, r_create.get_json()
+        entri_id = r_create.get_json()["data"]["entri_id"]
+
+        # Deactivate custom_pph after entry creation
+        custom_pph.is_active = False
+        db.session.commit()
+
+        # Non-tax edit (no_dokumen / nominal) keeping historical pph_rate_id must succeed
+        r_patch_ok = client.patch(
+            f"/api/promo/entri/{entri_id}",
+            headers=maker_hdr,
+            json={"no_dokumen": "KW-HIST-001", "nominal": 2500000},
+        )
+        assert r_patch_ok.status_code == 200, r_patch_ok.get_json()
+        entri_db = db.session.get(PromoEntri, uuid.UUID(entri_id))
+        assert entri_db.pph_rate_id == custom_pph.id
+        assert float(entri_db.pph_rate) == 1.5
+
+        # Switching to a DIFFERENT inactive PPh rate must still be rejected 422
+        r_patch_bad = client.patch(
+            f"/api/promo/entri/{entri_id}",
+            headers=maker_hdr,
+            json={"pph_rate_id": str(other_inactive.id)},
+        )
+        assert r_patch_bad.status_code == 422
+    finally:
+        PromoAudit.query.filter_by(division_id=div.id).delete()
+        PromoEntri.query.filter_by(division_id=div.id).delete()
+        Promo.query.filter_by(division_id=div.id).delete()
+        PphRate.query.filter(PphRate.id.in_([custom_pph.id, other_inactive.id])).delete()
+        db.session.commit()

@@ -178,6 +178,19 @@ def get_default_pph_rate() -> Optional[PphRate]:
     return fallback if isinstance(fallback, PphRate) else None
 
 
+def get_zero_pph_rate() -> Optional[PphRate]:
+    """Return active 0% PPh rate for Excel staging defaults."""
+    row = (
+        PphRate.query.filter(
+            PphRate.is_active.is_(True),
+            PphRate.rate == Decimal("0.00"),
+        )
+        .order_by(PphRate.sort_order.asc(), PphRate.created_at.asc())
+        .first()
+    )
+    return row if isinstance(row, PphRate) else None
+
+
 def create_pph_rate(data: Dict[str, Any], user_id: Optional[uuid.UUID] = None) -> PphRate:
     name = (data.get("name") or "").strip()
     if not name:

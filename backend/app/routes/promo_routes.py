@@ -22,6 +22,7 @@ from app.services.budget_service import (
     ACTIVE_STATUSES,
     BUDGET_TOLERANCE,
     budget_summary,
+    estimate_entri_dpp_for_budget,
     get_budget_usage,
     get_claim_usage_for_promos,
     get_entri_usage_breakdown,
@@ -379,24 +380,31 @@ def update_master(promo_id):
     bg_val = payload.get("budget_gross")
     has_pos_dpp = has_dpp_key and bd_val is not None and bd_val != "" and float(bd_val) > 0
     has_pos_gross = has_gross_key and bg_val is not None and bg_val != "" and float(bg_val) > 0
+    tax_changed = (
+        "is_ppn_included" in payload
+        or "ppn_type" in payload
+        or "pph_rate_id" in payload
+    )
+    explicit_lock = (
+        bool(payload["is_budget_locked"])
+        if ("is_budget_locked" in payload and payload.get("is_budget_locked") is not None)
+        else None
+    )
 
-    if "is_budget_locked" in payload and payload["is_budget_locked"] is False:
-        promo.is_budget_locked = False
-        sync_auto_promo_budget(promo.id)
-    elif has_pos_dpp and not has_pos_gross:
+    if has_pos_dpp and not has_pos_gross:
         bd = calculate_claim_from_dpp(bd_val, cur_ppn_type, ppn_rate_dec, pph_rate_dec)
         promo.budget_dpp = float(bd.dpp)
         promo.budget_gross = float(bd.dpp if cur_ppn_type == "PPN_KELUARAN" else bd.claim_total)
         promo.ppn_amount = float(bd.ppn_included_info)
         promo.pph_amount = float(bd.pph_amount)
-        promo.is_budget_locked = True
+        promo.is_budget_locked = True if explicit_lock is None else explicit_lock
     elif has_pos_gross:
         bd = calculate_tax_breakdown(bg_val, cur_ppn_type, ppn_rate_dec, pph_rate_dec)
         promo.budget_gross = float(bd.input_amount)
         promo.budget_dpp = float(quantize_money(bd_val) if has_pos_dpp else bd.dpp)
         promo.ppn_amount = float(bd.ppn_included_info)
         promo.pph_amount = float(bd.pph_amount)
-        promo.is_budget_locked = True
+        promo.is_budget_locked = True if explicit_lock is None else explicit_lock
     elif has_gross_key or has_dpp_key:
         promo.budget_gross = None
         promo.budget_dpp = None
@@ -405,15 +413,23 @@ def update_master(promo_id):
         promo.is_budget_locked = bool(payload.get("is_budget_locked", False))
         if not promo.is_budget_locked:
             sync_auto_promo_budget(promo.id)
-    elif (
-        ("is_ppn_included" in payload or "ppn_type" in payload or "pph_rate_id" in payload)
-        and promo.budget_gross is not None
-        and float(promo.budget_gross) > 0
-    ):
-        bd = calculate_tax_breakdown(promo.budget_gross, cur_ppn_type, ppn_rate_dec, pph_rate_dec)
-        promo.budget_dpp = float(bd.dpp)
-        promo.ppn_amount = float(bd.ppn_included_info)
-        promo.pph_amount = float(bd.pph_amount)
+    else:
+        if explicit_lock is not None:
+            promo.is_budget_locked = explicit_lock
+        if tax_changed and promo.budget_gross is not None and float(promo.budget_gross) > 0:
+            bd = calculate_tax_breakdown(promo.budget_gross, cur_ppn_type, ppn_rate_dec, pph_rate_dec)
+            promo.budget_gross = float(bd.input_amount)
+            promo.budget_dpp = float(bd.dpp)
+            promo.ppn_amount = float(bd.ppn_included_info)
+            promo.pph_amount = float(bd.pph_amount)
+        elif tax_changed and promo.budget_dpp is not None and float(promo.budget_dpp) > 0:
+            bd = calculate_claim_from_dpp(promo.budget_dpp, cur_ppn_type, ppn_rate_dec, pph_rate_dec)
+            promo.budget_dpp = float(bd.dpp)
+            promo.budget_gross = float(bd.dpp if cur_ppn_type == "PPN_KELUARAN" else bd.claim_total)
+            promo.ppn_amount = float(bd.ppn_included_info)
+            promo.pph_amount = float(bd.pph_amount)
+        elif explicit_lock is False:
+            sync_auto_promo_budget(promo.id)
 
     sync_promo_visibility([promo.id])
     PromoService.log_audit("promo", promo.id, "UPDATE", g.user.id, promo.division_id)
@@ -512,7 +528,14 @@ def submit_manual_entry():
                 raise UnprocessableEntity("Nominal PPh tidak boleh negatif.")
             tax_fields["pph_amount"] = pph_amount_val
 
-    validate_entri_budget(promo_id, quantize_money(tax_fields["dpp_amount"]))
+    dpp_to_validate = estimate_entri_dpp_for_budget(
+        promo_obj,
+        nominal_dec,
+        tax_fields["ppn_type"],
+        tax_fields["dpp_amount"],
+        Decimal(str(tax_fields["pph_rate"])),
+    )
+    validate_entri_budget(promo_id, dpp_to_validate)
 
     new_entri = PromoEntri(
         promo_id=promo_id,
@@ -615,6 +638,7 @@ def update_entri(entri_id):
         raw_ppn_type=None if jenis_promo == "OFF_INVOICE" else raw_ppn_type,
         raw_pph_rate_id=raw_pph_rate_id,
         ppn_rate_override=Decimal(str(entri.ppn_rate)) if entri.ppn_rate is not None else None,
+        allow_inactive_pph_id=entri.pph_rate_id,
     )
     entri.ppn_type = tax_fields["ppn_type"]
     entri.is_ppn_included = tax_fields["is_ppn_included"]
@@ -635,9 +659,16 @@ def update_entri(entri_id):
 
     submit_now = bool(payload.get("submit_now") or payload.get("status") == "SUBMITTED")
 
+    dpp_to_validate = estimate_entri_dpp_for_budget(
+        promo_obj,
+        quantize_money(entri.nominal),
+        entri.ppn_type,
+        entri.dpp_amount,
+        Decimal(str(entri.pph_rate)) if entri.pph_rate is not None else None,
+    )
     validate_entri_budget(
         entri.promo_id,
-        quantize_money(entri.dpp_amount if entri.dpp_amount is not None else entri.nominal),
+        dpp_to_validate,
         exclude_entri_id=entri.id,
     )
     if submit_now:
@@ -671,9 +702,17 @@ def submit_entri(entri_id):
     if entri.pph_amount is None:
         entri.pph_amount = 0.0
 
+    promo_obj = db.session.get(Promo, entri.promo_id)
+    dpp_to_validate = estimate_entri_dpp_for_budget(
+        promo_obj,
+        quantize_money(entri.nominal),
+        entri.ppn_type,
+        entri.dpp_amount,
+        Decimal(str(entri.pph_rate)) if entri.pph_rate is not None else None,
+    )
     validate_entri_budget(
         entri.promo_id,
-        quantize_money(entri.dpp_amount if entri.dpp_amount is not None else entri.nominal),
+        dpp_to_validate,
         exclude_entri_id=entri.id,
     )
 
@@ -778,14 +817,34 @@ def approve_entri(entri_id):
 
     if promo_master:
         was_newly_formed = promo_master.status == "DRAFT" and not getattr(promo_master, "is_budget_locked", False)
+        tax_synced = False
         if getattr(promo_master, "ppn_type", None) is None or was_newly_formed:
             promo_master.ppn_type = target_ppn_type
             promo_master.is_ppn_included = target_ppn_type != "PPN_KELUARAN"
+            promo_master.ppn_rate = float(ppn_rate_dec)
             promo_master.pph_rate_id = pph_id
             promo_master.pph_rate = float(pph_rate_dec)
+            tax_synced = True
         if promo_master.status == "DRAFT":
             promo_master.status = "APPROVED"
         db.session.flush()
+        if getattr(promo_master, "is_budget_locked", False) and tax_synced:
+            if promo_master.budget_gross is not None and float(promo_master.budget_gross) > 0:
+                p_bd = calculate_tax_breakdown(
+                    promo_master.budget_gross, target_ppn_type, ppn_rate_dec, pph_rate_dec
+                )
+                promo_master.budget_dpp = float(p_bd.dpp)
+                promo_master.ppn_amount = float(p_bd.ppn_included_info)
+                promo_master.pph_amount = float(p_bd.pph_amount)
+            elif promo_master.budget_dpp is not None and float(promo_master.budget_dpp) > 0:
+                p_bd = calculate_claim_from_dpp(
+                    promo_master.budget_dpp, target_ppn_type, ppn_rate_dec, pph_rate_dec
+                )
+                promo_master.budget_gross = float(
+                    p_bd.dpp if target_ppn_type == "PPN_KELUARAN" else p_bd.claim_total
+                )
+                promo_master.ppn_amount = float(p_bd.ppn_included_info)
+                promo_master.pph_amount = float(p_bd.pph_amount)
         sync_auto_promo_budget(promo_master.id)
         sync_promo_visibility([promo_master.id])
 

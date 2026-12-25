@@ -45,9 +45,9 @@ from app.services.promo_service import (
     resolve_ppn_type_input,
 )
 from app.services.setting_service import (
-    get_default_pph_rate,
     get_effective_ppn_rate,
     get_toleransi_cn,
+    get_zero_pph_rate,
 )
 from app.utils.money import (
     calculate_dpp,
@@ -221,7 +221,7 @@ def create_staging_batch(
     if "master_promos" in parsed_payload:
         locked_promos = _existing_locked_promo_map(division_id)
         effective_ppn = get_effective_ppn_rate(division_id)
-        default_pph = get_default_pph_rate()
+        default_pph = get_zero_pph_rate()
         default_pph_id = default_pph.id if isinstance(default_pph, PphRate) else None
         default_pph_rate = quantize_money(default_pph.rate) if isinstance(default_pph, PphRate) else Decimal("0.00")
         default_pph_name = default_pph.name if isinstance(default_pph, PphRate) else "Tanpa PPh (0%)"
@@ -333,7 +333,7 @@ def create_staging_batch(
         existing_docs = _existing_active_doc_norms(division_id)
         seen_docs: set[str] = set()
         effective_ppn = get_effective_ppn_rate(division_id)
-        default_pph = get_default_pph_rate()
+        default_pph = get_zero_pph_rate()
         default_pph_id = default_pph.id if isinstance(default_pph, PphRate) else None
         default_pph_rate = quantize_money(default_pph.rate) if isinstance(default_pph, PphRate) else Decimal("0.00")
         default_pph_name = default_pph.name if isinstance(default_pph, PphRate) else "Tanpa PPh (0%)"
@@ -1033,6 +1033,7 @@ def post_staging_batch(
                     "is_ppn_included": row_ppn_type != "PPN_KELUARAN",
                     "_force_ppn_rate": float(row_ppn_rate),
                     "pph_rate_id": data.get("pph_rate_id"),
+                    "_pph_fallback_default": False,
                     "budget_gross": budget_val,
                     "budget_dpp": data.get("budget_dpp") if data.get("budget_dpp") is not None else budget_val,
                     "budget_soft": budget_soft_val,
@@ -1074,7 +1075,7 @@ def post_staging_batch(
                     else get_effective_ppn_rate(batch.division_id)
                 )
                 pph_id, pph_rate_dec = resolve_pph_choice(
-                    data.get("pph_rate_id"), fallback_default=True
+                    data.get("pph_rate_id"), fallback_default=False
                 )
                 existing.ppn_type = row_ppn_type
                 existing.is_ppn_included = row_ppn_type != "PPN_KELUARAN"
@@ -1420,7 +1421,7 @@ def post_staging_batch(
                     else default_ppn_rate
                 )
                 pph_id, pph_rate_dec = resolve_pph_choice(
-                    p_data.get("pph_rate_id"), fallback_default=True
+                    p_data.get("pph_rate_id"), fallback_default=False
                 )
                 bd = calculate_tax_breakdown(
                     nominal_dec, row_ppn_type, row_ppn_rate, pph_rate_dec
@@ -1999,7 +2000,12 @@ def update_staging_row_item(
             else cur_p.get("pph_rate_id")
         )
         resolved_ppn_type = resolve_ppn_type_input(raw_ppn_type, default="PPN_KELUARAN")
-        pph_id, pph_rate_dec = resolve_pph_choice(raw_pph_id, fallback_default=True)
+        if raw_pph_id in (None, ""):
+            zero_pph = get_zero_pph_rate()
+            pph_id = zero_pph.id if isinstance(zero_pph, PphRate) else None
+            pph_rate_dec = quantize_money(zero_pph.rate) if isinstance(zero_pph, PphRate) else Decimal("0.00")
+        else:
+            pph_id, pph_rate_dec = resolve_pph_choice(raw_pph_id, fallback_default=False)
         pph_obj = db.session.get(PphRate, pph_id) if pph_id else None
         effective_ppn = (
             quantize_money(cur_p["ppn_rate"])
@@ -2092,11 +2098,16 @@ def bulk_update_staging_tax(
         else None
     )
     if has_pph_id:
-        pph_id, pph_rate_dec = resolve_pph_choice(
-            payload.get("pph_rate_id"), fallback_default=True
-        )
-        pph_obj = db.session.get(PphRate, pph_id) if pph_id else None
-        pph_name = pph_obj.name if isinstance(pph_obj, PphRate) else None
+        raw_pph_payload = payload.get("pph_rate_id")
+        if raw_pph_payload in (None, ""):
+            zero_pph = get_zero_pph_rate()
+            pph_id = zero_pph.id if isinstance(zero_pph, PphRate) else None
+            pph_rate_dec = quantize_money(zero_pph.rate) if isinstance(zero_pph, PphRate) else Decimal("0.00")
+            pph_name = zero_pph.name if isinstance(zero_pph, PphRate) else "Tanpa PPh (0%)"
+        else:
+            pph_id, pph_rate_dec = resolve_pph_choice(raw_pph_payload, fallback_default=False)
+            pph_obj = db.session.get(PphRate, pph_id) if pph_id else None
+            pph_name = pph_obj.name if isinstance(pph_obj, PphRate) else None
     else:
         pph_id, pph_rate_dec, pph_name = None, Decimal("0.00"), None
 
@@ -2126,7 +2137,7 @@ def bulk_update_staging_tax(
             row_pph_id, row_pph_rate, row_pph_name = pph_id, pph_rate_dec, pph_name
         else:
             row_pph_id, row_pph_rate = resolve_pph_choice(
-                cur_p.get("pph_rate_id"), fallback_default=True
+                cur_p.get("pph_rate_id"), fallback_default=False
             )
             row_pph_name = cur_p.get("pph_name")
 

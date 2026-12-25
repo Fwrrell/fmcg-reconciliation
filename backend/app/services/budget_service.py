@@ -186,6 +186,35 @@ def get_entri_usage_breakdown(
     return result
 
 
+def estimate_entri_dpp_for_budget(
+    promo: Optional[Promo],
+    nominal_dec: Decimal,
+    entri_ppn_type: Optional[str] = None,
+    entri_dpp_amount: Any = None,
+    pph_rate_dec: Optional[Decimal] = None,
+) -> Decimal:
+    """Return canonical DPP for budget checks, estimating tentative DPP for pre-curated OFF_INVOICE."""
+    nom = quantize_money(nominal_dec)
+    if entri_ppn_type is None and promo is not None:
+        parent_ppn_type = getattr(promo, "ppn_type", None)
+        if parent_ppn_type in ("PPN_MASUKAN", "PPN_DIRECT") and nom > Decimal("0.00"):
+            promo_ppn_rate = (
+                quantize_money(promo.ppn_rate)
+                if getattr(promo, "ppn_rate", None) is not None
+                else get_effective_ppn_rate(promo.division_id)
+            )
+            eff_pph = (
+                quantize_money(pph_rate_dec)
+                if pph_rate_dec is not None
+                else quantize_money(getattr(promo, "pph_rate", 0) or 0)
+            )
+            return calculate_tax_breakdown(nom, parent_ppn_type, promo_ppn_rate, eff_pph).dpp
+
+    if entri_dpp_amount is not None:
+        return quantize_money(entri_dpp_amount)
+    return nom
+
+
 def get_unrolled_entri_usage(
     promo_ids: List[uuid.UUID],
     exclude_entri_id: Optional[uuid.UUID] = None,
@@ -210,6 +239,10 @@ def get_unrolled_entri_usage(
     if not entries:
         return {}
 
+    promo_map = {
+        p.id: p
+        for p in db.session.query(Promo).filter(Promo.id.in_(ids)).all()
+    }
     realized_map = get_entri_realisasi_usage([e.id for e in entries])
     usage: Dict[uuid.UUID, Decimal] = {}
     for entry in entries:
@@ -221,10 +254,18 @@ def get_unrolled_entri_usage(
         )
         entry_nom = Decimal(str(entry.nominal or 0))
         remaining_nom = max(Decimal("0.00"), entry_nom - realized - excluded_part)
-        entry_dpp = (
-            Decimal(str(entry.dpp_amount))
-            if getattr(entry, "dpp_amount", None) is not None
-            else entry_nom
+        promo_obj = promo_map.get(entry.promo_id)
+        eff_pph = (
+            Decimal(str(entry.pph_rate))
+            if getattr(entry, "pph_rate", None) is not None
+            else Decimal(str(getattr(promo_obj, "pph_rate", 0) or 0))
+        )
+        entry_dpp = estimate_entri_dpp_for_budget(
+            promo_obj,
+            entry_nom,
+            getattr(entry, "ppn_type", None),
+            getattr(entry, "dpp_amount", None),
+            eff_pph,
         )
         if entry_nom > Decimal("0") and entry_dpp != entry_nom:
             unrolled = quantize_money(remaining_nom * entry_dpp / entry_nom)
@@ -595,7 +636,7 @@ def validate_entri_budget(
 
 
 def sync_auto_promo_budget(promo_id: Optional[uuid.UUID]) -> None:
-    """Recalculate budget_dpp and budget_gross directly from active entries without round-trip drift."""
+    """Recalculate budget_dpp, budget_gross, ppn_amount, and pph_amount from active entries."""
     if not promo_id:
         return
     promo = db.session.get(Promo, promo_id)
@@ -609,6 +650,8 @@ def sync_auto_promo_budget(promo_id: Optional[uuid.UUID]) -> None:
                 0,
             ).label("dpp_sum"),
             func.coalesce(func.sum(PromoEntri.nominal), 0).label("gross_sum"),
+            func.coalesce(func.sum(func.coalesce(PromoEntri.ppn_amount, 0)), 0).label("ppn_sum"),
+            func.coalesce(func.sum(func.coalesce(PromoEntri.pph_amount, 0)), 0).label("pph_sum"),
         )
         .filter(
             PromoEntri.promo_id == promo_id,
@@ -618,28 +661,33 @@ def sync_auto_promo_budget(promo_id: Optional[uuid.UUID]) -> None:
     )
     entri_dpp_total = quantize_money(Decimal(str(entri_row.dpp_sum if entri_row else 0)))
     entri_gross_total = quantize_money(Decimal(str(entri_row.gross_sum if entri_row else 0)))
+    entri_ppn_total = quantize_money(Decimal(str(entri_row.ppn_sum if entri_row else 0)))
+    entri_pph_total = quantize_money(Decimal(str(entri_row.pph_sum if entri_row else 0)))
     active_usage = get_budget_usage([promo_id]).get(promo_id, Decimal("0.00"))
     target_dpp = quantize_money(max(entri_dpp_total, active_usage))
 
     if target_dpp > Decimal("0.00"):
         promo.budget_dpp = float(target_dpp)
         if entri_gross_total > Decimal("0.00") and target_dpp <= entri_dpp_total:
-            # Sum exact entry nominals directly so PPN_DIRECT keeps exact input amounts without ±Rp 0.01 drift.
+            # Sum exact entry nominals and tax amounts directly to avoid round-trip drift.
             promo.budget_gross = float(entri_gross_total)
+            promo.ppn_amount = float(entri_ppn_total)
+            promo.pph_amount = float(entri_pph_total)
         else:
             p_ppn_type = getattr(promo, "ppn_type", None) or (
                 "PPN_MASUKAN" if bool(promo.is_ppn_included) else "PPN_KELUARAN"
             )
-            if p_ppn_type == "PPN_KELUARAN":
-                promo.budget_gross = float(target_dpp)
-            else:
-                p_ppn_rate = Decimal(str(promo.ppn_rate if promo.ppn_rate is not None else "11.00"))
-                p_pph_rate = Decimal(str(getattr(promo, "pph_rate", None) or "0.00"))
-                bd = calculate_claim_from_dpp(target_dpp, p_ppn_type, p_ppn_rate, p_pph_rate)
-                promo.budget_gross = float(bd.claim_total)
+            p_ppn_rate = Decimal(str(promo.ppn_rate if promo.ppn_rate is not None else "11.00"))
+            p_pph_rate = Decimal(str(getattr(promo, "pph_rate", None) or "0.00"))
+            bd = calculate_claim_from_dpp(target_dpp, p_ppn_type, p_ppn_rate, p_pph_rate)
+            promo.budget_gross = float(bd.dpp if p_ppn_type == "PPN_KELUARAN" else bd.claim_total)
+            promo.ppn_amount = float(bd.ppn_included_info)
+            promo.pph_amount = float(bd.pph_amount)
     else:
         promo.budget_gross = None
         promo.budget_dpp = None
+        promo.ppn_amount = None
+        promo.pph_amount = None
 
 
 def get_claim_budget_errors(

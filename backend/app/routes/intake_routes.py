@@ -1,3 +1,4 @@
+from decimal import Decimal
 import os
 from datetime import datetime, timezone
 
@@ -11,6 +12,7 @@ from app.models.intake import IntakeItem, IntakeJob
 from app.models.promo import Promo, PromoEntri
 from app.parsers.values import parse_amount
 from app.services.budget_service import (
+    estimate_entri_dpp_for_budget,
     sync_auto_promo_budget,
     sync_promo_visibility,
     validate_entri_budget,
@@ -84,6 +86,7 @@ def _apply_draft_to_entri(entri, draft):
         nominal_dec=quantize_money(entri.nominal),
         raw_ppn_type=None if jenis_promo == "OFF_INVOICE" else (draft.get("ppn_type") or entri.ppn_type),
         raw_pph_rate_id=draft.get("pph_rate_id") if "pph_rate_id" in draft else entri.pph_rate_id,
+        allow_inactive_pph_id=entri.pph_rate_id,
     )
     entri.ppn_type = tax_fields["ppn_type"]
     entri.is_ppn_included = tax_fields["is_ppn_included"]
@@ -237,13 +240,17 @@ def submit_all_job(job_id):
                     existing = db.session.get(PromoEntri, item.promo_entri_id)
                     if existing and existing.status == "DRAFT":
                         _apply_draft_to_entri(existing, item.draft or {})
+                        promo_obj = db.session.get(Promo, existing.promo_id)
+                        dpp_to_validate = estimate_entri_dpp_for_budget(
+                            promo_obj,
+                            quantize_money(existing.nominal),
+                            existing.ppn_type,
+                            existing.dpp_amount,
+                            Decimal(str(existing.pph_rate)) if existing.pph_rate is not None else None,
+                        )
                         validate_entri_budget(
                             existing.promo_id,
-                            quantize_money(
-                                existing.dpp_amount
-                                if existing.dpp_amount is not None
-                                else existing.nominal
-                            ),
+                            dpp_to_validate,
                             exclude_entri_id=existing.id,
                         )
                         existing.status = "SUBMITTED"
@@ -320,13 +327,17 @@ def save_job_drafts(job_id):
                     existing = db.session.get(PromoEntri, item.promo_entri_id)
                     if existing and existing.status == "DRAFT":
                         _apply_draft_to_entri(existing, draft)
+                        promo_obj = db.session.get(Promo, existing.promo_id)
+                        dpp_to_validate = estimate_entri_dpp_for_budget(
+                            promo_obj,
+                            quantize_money(existing.nominal),
+                            existing.ppn_type,
+                            existing.dpp_amount,
+                            Decimal(str(existing.pph_rate)) if existing.pph_rate is not None else None,
+                        )
                         validate_entri_budget(
                             existing.promo_id,
-                            quantize_money(
-                                existing.dpp_amount
-                                if existing.dpp_amount is not None
-                                else existing.nominal
-                            ),
+                            dpp_to_validate,
                             exclude_entri_id=existing.id,
                         )
                         affected_promo_ids.append(existing.promo_id)

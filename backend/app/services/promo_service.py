@@ -13,6 +13,7 @@ from app.models.realisasi import Realisasi, RealisasiBaris, RealisasiProgram
 from app.models.setting import PphRate
 from app.services.budget_service import (
     budget_summary,
+    estimate_entri_dpp_for_budget,
     get_budget_usage,
     get_claim_usage_for_promos,
     get_promo_entri_stats,
@@ -99,6 +100,7 @@ def compute_entri_tax_fields(
     raw_pph_rate_id=None,
     ppn_rate_override: Optional[Decimal] = None,
     force_ppn_type_when_off_invoice: bool = False,
+    allow_inactive_pph_id: Optional[uuid.UUID] = None,
 ) -> dict:
     """Compute centralized tax snapshot fields for PromoEntri.
 
@@ -109,7 +111,11 @@ def compute_entri_tax_fields(
         if ppn_rate_override is not None
         else get_effective_ppn_rate(division_id)
     )
-    pph_id, pph_rate_dec = resolve_pph_choice(raw_pph_rate_id, fallback_default=True)
+    pph_id, pph_rate_dec = resolve_pph_choice(
+        raw_pph_rate_id,
+        fallback_default=True,
+        allow_inactive_id=allow_inactive_pph_id,
+    )
 
     if jenis_promo == "OFF_INVOICE" and not force_ppn_type_when_off_invoice and raw_ppn_type in (None, ""):
         pph_amt = quantize_money(nominal_dec * pph_rate_dec / Decimal("100"))
@@ -215,8 +221,9 @@ class PromoService:
             ppn_rate_dec = get_effective_ppn_rate(division_id)
         ppn_rate = float(ppn_rate_dec)
 
+        pph_fallback_default = bool(data.get("_pph_fallback_default", True))
         pph_rate_id, pph_rate_dec = resolve_pph_choice(
-            data.get("pph_rate_id"), fallback_default=True
+            data.get("pph_rate_id"), fallback_default=pph_fallback_default
         )
         pph_rate = float(pph_rate_dec)
 
@@ -407,7 +414,14 @@ class PromoService:
                 raise ValueError("Nominal PPh tidak boleh negatif.")
             tax_fields["pph_amount"] = float(pph_amt_dec)
 
-        validate_entri_budget(promo.id, quantize_money(tax_fields["dpp_amount"]))
+        dpp_to_validate = estimate_entri_dpp_for_budget(
+            promo,
+            nominal_dec,
+            tax_fields["ppn_type"],
+            tax_fields["dpp_amount"],
+            Decimal(str(tax_fields["pph_rate"])),
+        )
+        validate_entri_budget(promo.id, dpp_to_validate)
 
         entri = PromoEntri(
             promo_id=promo.id,
