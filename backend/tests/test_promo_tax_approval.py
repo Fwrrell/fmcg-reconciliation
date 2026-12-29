@@ -630,3 +630,206 @@ def test_finding5_patch_entri_allows_historical_inactive_pph(promo_tax_env):
         Promo.query.filter_by(division_id=div.id).delete()
         PphRate.query.filter(PphRate.id.in_([custom_pph.id, other_inactive.id])).delete()
         db.session.commit()
+
+
+def test_tanpa_ppn_master_and_ffi_sell_out_division_scoping(promo_tax_env):
+    import io
+    import openpyxl
+    from app.models.import_model import ImportBatch, ImportRow
+    from app.models.user import Division, UserDivision
+    from app.services.auth_service import create_access_token
+    from app.services.import_engine import create_staging_batch
+
+    env = promo_tax_env
+    client = env["client"]
+    div = env["div"]
+    maker = env["maker"]
+    checker = env["checker"]
+    maker_hdr = env["maker_hdr"]
+    checker_hdr = env["checker_hdr"]
+
+    pph23 = PphRate.query.filter_by(name="PPh 23 (2%)").first()
+    assert pph23 is not None
+
+    # 1. TANPA_PPN on non-FFI division: is_ppn_included=False, ppn_amount=0, budget_gross == budget_dpp
+    kode_tanpa = f"TANPA-{uuid.uuid4().hex[:6]}"
+    r_tanpa = client.post(
+        "/api/promo/master",
+        headers=checker_hdr,
+        json={
+            "division_id": str(div.id),
+            "kode_promo": kode_tanpa,
+            "nama_promo": "Promo Non-PKP",
+            "jenis_promo": "CASH",
+            "periode_type": "MONTH",
+            "periode_month": "2026-12",
+            "ppn_type": "TANPA_PPN",
+            "pph_rate_id": str(pph23.id),
+            "budget_dpp": 5000000,
+        },
+    )
+    assert r_tanpa.status_code == 201, r_tanpa.get_json()
+    d_tanpa = r_tanpa.get_json()["data"]
+    assert d_tanpa["ppn_type"] == "TANPA_PPN"
+    assert d_tanpa["is_ppn_included"] is False
+    assert float(d_tanpa["budget_dpp"]) == 5000000.0
+    assert float(d_tanpa["budget_gross"]) == 5000000.0
+    assert float(d_tanpa["ppn_amount"]) == 0.0
+    assert float(d_tanpa["pph_amount"]) == 100000.0
+
+    # 2. PPN_MASUKAN_SELL_OUT_FFI must be blocked 422 on non-FFI division
+    r_block_master = client.post(
+        "/api/promo/master",
+        headers=checker_hdr,
+        json={
+            "division_id": str(div.id),
+            "kode_promo": f"BLK-M-{uuid.uuid4().hex[:6]}",
+            "nama_promo": "Blocked Sell Out",
+            "jenis_promo": "ON_INVOICE",
+            "ppn_type": "PPN_MASUKAN_SELL_OUT_FFI",
+            "budget_gross": 1000000,
+        },
+    )
+    assert r_block_master.status_code == 422
+
+    r_block_entri = client.post(
+        "/api/promo/entri/manual",
+        headers=maker_hdr,
+        json={
+            "division_id": str(div.id),
+            "kode_promo": f"BLK-E-{uuid.uuid4().hex[:6]}",
+            "nama_promo": "Blocked Entri",
+            "jenis_promo": "CASH",
+            "nominal": 1000000,
+            "ppn_type": "PPN_MASUKAN_SELL_OUT_FFI",
+        },
+    )
+    assert r_block_entri.status_code == 422
+
+    # OFF_INVOICE approve with PPN_MASUKAN_SELL_OUT_FFI on non-FFI -> blocked 422
+    r_off = client.post(
+        "/api/promo/entri/manual",
+        headers=maker_hdr,
+        json={
+            "division_id": str(div.id),
+            "kode_promo": f"BLK-OFF-{uuid.uuid4().hex[:6]}",
+            "nama_promo": "Off Inv Non-FFI",
+            "jenis_promo": "OFF_INVOICE",
+            "nominal": 1000000,
+            "submit_now": True,
+        },
+    )
+    assert r_off.status_code == 201
+    off_entri_id = r_off.get_json()["data"]["entri_id"]
+    r_block_app = client.post(
+        f"/api/promo/entri/{off_entri_id}/approve",
+        headers=checker_hdr,
+        json={"ppn_type": "PPN_MASUKAN_SELL_OUT_FFI"},
+    )
+    assert r_block_app.status_code == 422
+
+    # Staging bulk-tax with PPN_MASUKAN_SELL_OUT_FFI on non-FFI -> blocked 422
+    wb_non = openpyxl.Workbook()
+    ws_non = wb_non.active
+    ws_non.append(["promo_id", "promo_claim_amount"])
+    ws_non.append([f"BLK-IMP-{uuid.uuid4().hex[:6]}", 1000000])
+    non_buf = io.BytesIO()
+    wb_non.save(non_buf)
+    batch_non = create_staging_batch(
+        division_id=div.id,
+        user_id=maker.id,
+        filename="nonffi_sellout.xlsx",
+        file_bytes=non_buf.getvalue(),
+        forced_file_type="PROMO_FCID",
+    )
+    r_block_bulk = client.patch(
+        f"/api/imports/{batch_non.id}/rows/bulk-tax",
+        headers=maker_hdr,
+        json={"ppn_type": "PPN_MASUKAN_SELL_OUT_FFI"},
+    )
+    assert r_block_bulk.status_code == 422
+
+    # 3. FFI division MUST allow PPN_MASUKAN_SELL_OUT_FFI with is_ppn_included=False
+    ffi_div = Division.query.filter_by(code="FFI").first()
+    assert ffi_div is not None
+    ffi_memberships = [
+        UserDivision(user_id=maker.id, division_id=ffi_div.id, role="STAFF"),
+        UserDivision(user_id=checker.id, division_id=ffi_div.id, role="ADMIN"),
+    ]
+    db.session.add_all(ffi_memberships)
+    maker.last_division_id = ffi_div.id
+    checker.last_division_id = ffi_div.id
+    db.session.commit()
+    ffi_checker_hdr = {
+        "Authorization": f"Bearer {create_access_token(checker, ffi_div.id)}",
+        "X-Division-Id": str(ffi_div.id),
+    }
+    ffi_maker_hdr = {
+        "Authorization": f"Bearer {create_access_token(maker, ffi_div.id)}",
+        "X-Division-Id": str(ffi_div.id),
+    }
+
+    try:
+        kode_ffi = f"FFI-SO-{uuid.uuid4().hex[:6]}"
+        r_ffi_master = client.post(
+            "/api/promo/master",
+            headers=ffi_checker_hdr,
+            json={
+                "division_id": str(ffi_div.id),
+                "kode_promo": kode_ffi,
+                "nama_promo": "Sell Out FFI Promo",
+                "jenis_promo": "ON_INVOICE",
+                "periode_type": "MONTH",
+                "periode_month": "2026-12",
+                "ppn_type": "PPN_MASUKAN_SELL_OUT_FFI",
+                "pph_rate_id": str(pph23.id),
+                "budget_gross": 10000000,
+            },
+        )
+        assert r_ffi_master.status_code == 201, r_ffi_master.get_json()
+        d_ffi = r_ffi_master.get_json()["data"]
+        assert d_ffi["ppn_type"] == "PPN_MASUKAN_SELL_OUT_FFI"
+        assert d_ffi["is_ppn_included"] is False
+        assert float(d_ffi["budget_dpp"]) == 10000000.0
+        assert float(d_ffi["budget_gross"]) == 10000000.0
+
+        r_ffi_off = client.post(
+            "/api/promo/entri/manual",
+            headers=ffi_maker_hdr,
+            json={
+                "division_id": str(ffi_div.id),
+                "kode_promo": f"FFI-OFF-{uuid.uuid4().hex[:6]}",
+                "nama_promo": "Off Inv FFI",
+                "jenis_promo": "OFF_INVOICE",
+                "nominal": 2000000,
+                "submit_now": True,
+            },
+        )
+        assert r_ffi_off.status_code == 201
+        ffi_entri_id = r_ffi_off.get_json()["data"]["entri_id"]
+        r_ffi_app = client.post(
+            f"/api/promo/entri/{ffi_entri_id}/approve",
+            headers=ffi_checker_hdr,
+            json={"ppn_type": "PPN_MASUKAN_SELL_OUT_FFI", "pph_rate_id": str(pph23.id)},
+        )
+        assert r_ffi_app.status_code == 200, r_ffi_app.get_json()
+        approved_ffi_entri = db.session.get(PromoEntri, uuid.UUID(ffi_entri_id))
+        assert approved_ffi_entri.ppn_type == "PPN_MASUKAN_SELL_OUT_FFI"
+        assert approved_ffi_entri.is_ppn_included is False
+    finally:
+        ImportRow.query.filter_by(batch_id=batch_non.id).delete()
+        ImportBatch.query.filter_by(id=batch_non.id).delete()
+        PromoAudit.query.filter_by(division_id=div.id).delete()
+        PromoEntri.query.filter_by(division_id=div.id).delete()
+        Promo.query.filter_by(division_id=div.id).delete()
+        PromoAudit.query.filter_by(division_id=ffi_div.id, actor_id=maker.id).delete()
+        PromoAudit.query.filter_by(division_id=ffi_div.id, actor_id=checker.id).delete()
+        PromoEntri.query.filter_by(division_id=ffi_div.id, created_by=maker.id).delete()
+        Promo.query.filter(Promo.division_id == ffi_div.id, Promo.created_by.in_([maker.id, checker.id])).delete(synchronize_session=False)
+        maker.last_division_id = div.id
+        checker.last_division_id = div.id
+        UserDivision.query.filter(
+            UserDivision.division_id == ffi_div.id,
+            UserDivision.user_id.in_([maker.id, checker.id]),
+        ).delete(synchronize_session=False)
+        db.session.commit()

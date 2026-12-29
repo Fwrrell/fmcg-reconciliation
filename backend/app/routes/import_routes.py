@@ -375,6 +375,8 @@ def update_staging_row(batch_id, row_id):
     payload = request.get_json() or {}
     try:
         update_staging_row_item(batch, row, payload)
+    except ApiError:
+        raise
     except ValueError as e:
         raise BadRequest(str(e))
 
@@ -411,6 +413,8 @@ def bulk_update_staging_rows_tax(batch_id):
     payload = request.get_json() or {}
     try:
         res = bulk_update_staging_tax(batch, payload)
+    except ApiError:
+        raise
     except ValueError as e:
         raise BadRequest(str(e))
 

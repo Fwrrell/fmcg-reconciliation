@@ -14,7 +14,7 @@ import {
   type PromoEntryRow,
   type PromoEntryDetail,
 } from "@/services/promo";
-import { getTaxOptions, type PphRateItem } from "@/services/admin";
+import { getTaxOptions, type PphRateItem, type TaxOptionPpnType } from "@/services/admin";
 import { PPN_TYPE_LABEL, PPN_TYPE_OPTIONS, computeTaxBreakdown, formatRupiah } from "@/lib/promo";
 import type { PpnType } from "@/types/promo";
 import { useAuthStore } from "@/store/useAuthStore";
@@ -44,6 +44,13 @@ export default function EntriDetailPage() {
   const [curatePpnType, setCuratePpnType] = useState<PpnType | "">("");
   const [curatePphRateId, setCuratePphRateId] = useState<string>("");
   const [pphRates, setPphRates] = useState<PphRateItem[]>([]);
+  const [ppnTypes, setPpnTypes] = useState<TaxOptionPpnType[]>(
+    PPN_TYPE_OPTIONS.map((o) => ({
+      value: o.value,
+      label: o.label,
+      is_ppn_included: o.value === "PPN_MASUKAN" || o.value === "PPN_DIRECT",
+    })),
+  );
   const [effectivePpnRate, setEffectivePpnRate] = useState<number>(11);
 
   const {
@@ -79,6 +86,9 @@ export default function EntriDetailPage() {
       .then((opts) => {
         if (cancelled) return;
         setPphRates(opts.pph_rates);
+        if (opts.ppn_types?.length) {
+          setPpnTypes(opts.ppn_types);
+        }
         setEffectivePpnRate(opts.effective_ppn_rate);
       })
       .catch(() => undefined);
@@ -456,7 +466,7 @@ export default function EntriDetailPage() {
                         className="h-9 w-full rounded-lg border border-line bg-panel px-2.5 text-xs text-ink-12"
                       >
                         <option value="">-- Pilih Jenis PPN --</option>
-                        {PPN_TYPE_OPTIONS.map((opt) => (
+                        {ppnTypes.map((opt) => (
                           <option key={opt.value} value={opt.value}>
                             {opt.label}
                           </option>

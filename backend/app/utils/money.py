@@ -1,13 +1,46 @@
 import re
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Dict, Literal
+from typing import Dict, Literal, Optional
 
 _TWO_PLACES = Decimal("0.01")
 _HUNDRED = Decimal("100")
 
-PpnType = Literal["PPN_KELUARAN", "PPN_MASUKAN", "PPN_DIRECT"]
-ALLOWED_PPN_TYPES = ("PPN_KELUARAN", "PPN_MASUKAN", "PPN_DIRECT")
+PpnType = Literal[
+    "PPN_KELUARAN",
+    "PPN_MASUKAN",
+    "PPN_DIRECT",
+    "TANPA_PPN",
+    "PPN_MASUKAN_SELL_OUT_FFI",
+]
+ALLOWED_PPN_TYPES = (
+    "PPN_KELUARAN",
+    "PPN_MASUKAN",
+    "PPN_DIRECT",
+    "TANPA_PPN",
+    "PPN_MASUKAN_SELL_OUT_FFI",
+)
+PPN_INCLUSIVE_TYPES = ("PPN_MASUKAN", "PPN_DIRECT")
+PPN_TYPE_LABELS: Dict[str, str] = {
+    "PPN_KELUARAN": "PPN Keluaran",
+    "PPN_MASUKAN": "PPN Masukan",
+    "PPN_DIRECT": "PPN Direct",
+    "TANPA_PPN": "Tanpa PPN",
+    "PPN_MASUKAN_SELL_OUT_FFI": "PPN Masukan Sell Out FFI",
+}
+
+
+def is_ppn_inclusive_type(ppn_type: Optional[str]) -> bool:
+    """Return True only when input/kwitansi amounts already include PPN."""
+    return ppn_type in PPN_INCLUSIVE_TYPES
+
+
+def format_ppn_type_label(ppn_type: Optional[str]) -> str:
+    if not ppn_type:
+        return ""
+    if ppn_type == "MIXED":
+        return "MIXED"
+    return PPN_TYPE_LABELS.get(ppn_type, ppn_type)
 
 
 @dataclass(frozen=True)
@@ -91,7 +124,23 @@ def calculate_tax_breakdown(
     """Compute DPP, PPN info, PPN claim, PPh, and Claim total from an input/kwitansi amount."""
     amt, ppn_r, pph_r = _validate_tax_inputs(amount, ppn_type, ppn_rate, pph_rate)
 
-    if ppn_type == "PPN_KELUARAN":
+    if ppn_type == "TANPA_PPN":
+        dpp = amt
+        pph_val = quantize_money(dpp * pph_r / _HUNDRED)
+        claim_total = quantize_money(dpp - pph_val)
+        return TaxBreakdown(
+            input_amount=amt,
+            ppn_type=ppn_type,
+            ppn_rate=Decimal("0.00"),
+            pph_rate=pph_r,
+            dpp=dpp,
+            ppn_included_info=Decimal("0.00"),
+            ppn_claim=Decimal("0.00"),
+            pph_amount=pph_val,
+            claim_total=claim_total,
+        )
+
+    if ppn_type in ("PPN_KELUARAN", "PPN_MASUKAN_SELL_OUT_FFI"):
         dpp = amt
         ppn_val = quantize_money(dpp * ppn_r / _HUNDRED)
         pph_val = quantize_money(dpp * pph_r / _HUNDRED)
@@ -151,6 +200,22 @@ def calculate_claim_from_dpp(
 ) -> TaxBreakdown:
     """Compute Claim tax components from a pure DPP program amount."""
     dpp, ppn_r, pph_r = _validate_tax_inputs(dpp_amount, ppn_type, ppn_rate, pph_rate)
+
+    if ppn_type == "TANPA_PPN":
+        pph_val = quantize_money(dpp * pph_r / _HUNDRED)
+        claim_total = quantize_money(dpp - pph_val)
+        return TaxBreakdown(
+            input_amount=dpp,
+            ppn_type=ppn_type,
+            ppn_rate=Decimal("0.00"),
+            pph_rate=pph_r,
+            dpp=dpp,
+            ppn_included_info=Decimal("0.00"),
+            ppn_claim=Decimal("0.00"),
+            pph_amount=pph_val,
+            claim_total=claim_total,
+        )
+
     ppn_info = quantize_money(dpp * ppn_r / _HUNDRED)
     pph_val = quantize_money(dpp * pph_r / _HUNDRED)
 
@@ -181,6 +246,11 @@ def calculate_claim_from_dpp(
         pph_amount=pph_val,
         claim_total=claim_total,
     )
+
+
+def budget_gross_from_tax_breakdown(bd: TaxBreakdown) -> Decimal:
+    """Return canonical budget_gross matching the Promo tax type's input convention."""
+    return bd.claim_total if is_ppn_inclusive_type(bd.ppn_type) else bd.dpp
 
 
 def calculate_dpp(

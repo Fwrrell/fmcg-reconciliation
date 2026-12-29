@@ -8,10 +8,17 @@ from app.models.promo import Promo
 from app.models.setting import DivisionSetting, GlobalSetting, PphRate
 from app.models.user import AppUser, Division, UserDivision
 from app.services.password_service import hash_password
-from app.services.setting_service import get_effective_ppn_rate, get_global_ppn_rate
+from app.services.setting_service import (
+    get_effective_ppn_rate,
+    get_global_ppn_rate,
+    is_ffi_division,
+    validate_ppn_type_for_division,
+)
 from app.utils.money import (
+    budget_gross_from_tax_breakdown,
     calculate_claim_from_dpp,
     calculate_tax_breakdown,
+    is_ppn_inclusive_type,
     normalize_promo_code,
 )
 
@@ -301,3 +308,119 @@ def test_tax_settings_global_division_override_and_pph_crud(tax_admin_env):
     opt_data = r_opt.get_json()["data"]
     assert opt_data["effective_ppn_rate"] == 12.0
     assert all(item["id"] != str(pph_id) for item in opt_data["pph_rates"])
+    # Non-FFI division does NOT expose PPN_MASUKAN_SELL_OUT_FFI, but DOES expose TANPA_PPN
+    ppn_vals = [item["value"] for item in opt_data["ppn_types"]]
+    assert "TANPA_PPN" in ppn_vals
+    assert "PPN_MASUKAN_SELL_OUT_FFI" not in ppn_vals
+
+
+def test_calculate_tax_breakdown_tanpa_ppn_zero_and_with_pph():
+    assert is_ppn_inclusive_type("TANPA_PPN") is False
+
+    res_no_pph = calculate_tax_breakdown(
+        Decimal("10000000.00"),
+        "TANPA_PPN",
+        ppn_rate=Decimal("11.00"),
+        pph_rate=Decimal("0.00"),
+    )
+    assert res_no_pph.dpp == Decimal("10000000.00")
+    assert res_no_pph.ppn_included_info == Decimal("0.00")
+    assert res_no_pph.ppn_claim == Decimal("0.00")
+    assert res_no_pph.pph_amount == Decimal("0.00")
+    assert res_no_pph.claim_total == Decimal("10000000.00")
+    assert budget_gross_from_tax_breakdown(res_no_pph) == Decimal("10000000.00")
+
+    res_with_pph = calculate_tax_breakdown(
+        Decimal("10000000.00"),
+        "TANPA_PPN",
+        ppn_rate=Decimal("11.00"),
+        pph_rate=Decimal("2.00"),
+    )
+    assert res_with_pph.dpp == Decimal("10000000.00")
+    assert res_with_pph.ppn_included_info == Decimal("0.00")
+    assert res_with_pph.ppn_claim == Decimal("0.00")
+    assert res_with_pph.pph_amount == Decimal("200000.00")
+    assert res_with_pph.claim_total == Decimal("9800000.00")
+
+    from_dpp = calculate_claim_from_dpp(
+        Decimal("10000000.00"),
+        "TANPA_PPN",
+        ppn_rate=Decimal("11.00"),
+        pph_rate=Decimal("2.00"),
+    )
+    assert from_dpp == res_with_pph
+    assert budget_gross_from_tax_breakdown(from_dpp) == Decimal("10000000.00")
+
+
+def test_calculate_tax_breakdown_ppn_masukan_sell_out_ffi_matches_keluaran():
+    assert is_ppn_inclusive_type("PPN_MASUKAN_SELL_OUT_FFI") is False
+
+    kel = calculate_tax_breakdown(
+        Decimal("10000000.00"),
+        "PPN_KELUARAN",
+        ppn_rate=Decimal("11.00"),
+        pph_rate=Decimal("2.00"),
+    )
+    sell_out = calculate_tax_breakdown(
+        Decimal("10000000.00"),
+        "PPN_MASUKAN_SELL_OUT_FFI",
+        ppn_rate=Decimal("11.00"),
+        pph_rate=Decimal("2.00"),
+    )
+    assert sell_out.dpp == kel.dpp == Decimal("10000000.00")
+    assert sell_out.ppn_included_info == kel.ppn_included_info == Decimal("1100000.00")
+    assert sell_out.ppn_claim == kel.ppn_claim == Decimal("1100000.00")
+    assert sell_out.pph_amount == kel.pph_amount == Decimal("200000.00")
+    assert sell_out.claim_total == kel.claim_total == Decimal("10900000.00")
+    assert budget_gross_from_tax_breakdown(sell_out) == Decimal("10000000.00")
+
+    from_dpp_sell_out = calculate_claim_from_dpp(
+        Decimal("10000000.00"),
+        "PPN_MASUKAN_SELL_OUT_FFI",
+        ppn_rate=Decimal("11.00"),
+        pph_rate=Decimal("2.00"),
+    )
+    assert from_dpp_sell_out.claim_total == Decimal("10900000.00")
+    assert budget_gross_from_tax_breakdown(from_dpp_sell_out) == Decimal("10000000.00")
+
+
+def test_tax_options_division_scoping_ffi_vs_non_ffi(tax_admin_env):
+    from app.core.errors import ApiError
+
+    client = tax_admin_env["client"]
+    sa_headers = tax_admin_env["sa_headers"]
+    ffi_div = Division.query.filter_by(code="FFI").first()
+    horeca_div = Division.query.filter_by(code="FFI_HORECA").first()
+    non_ffi_div = tax_admin_env["div"]
+    assert ffi_div is not None
+
+    assert is_ffi_division(ffi_div) is True
+    assert is_ffi_division(non_ffi_div) is False
+    if horeca_div is not None:
+        assert is_ffi_division(horeca_div) is False
+
+    r_ffi = client.get(
+        f"/api/tax/options?division_id={ffi_div.id}", headers=sa_headers
+    )
+    assert r_ffi.status_code == 200
+    ffi_vals = [x["value"] for x in r_ffi.get_json()["data"]["ppn_types"]]
+    assert ffi_vals == [
+        "PPN_KELUARAN",
+        "PPN_MASUKAN",
+        "PPN_DIRECT",
+        "TANPA_PPN",
+        "PPN_MASUKAN_SELL_OUT_FFI",
+    ]
+
+    if horeca_div is not None:
+        r_horeca = client.get(
+            f"/api/tax/options?division_id={horeca_div.id}", headers=sa_headers
+        )
+        assert r_horeca.status_code == 200
+        horeca_vals = [x["value"] for x in r_horeca.get_json()["data"]["ppn_types"]]
+        assert "TANPA_PPN" in horeca_vals
+        assert "PPN_MASUKAN_SELL_OUT_FFI" not in horeca_vals
+
+    with pytest.raises(ApiError) as exc_info:
+        validate_ppn_type_for_division("PPN_MASUKAN_SELL_OUT_FFI", non_ffi_div)
+    assert exc_info.value.http_status == 422

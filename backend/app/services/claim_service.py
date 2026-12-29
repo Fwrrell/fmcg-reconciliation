@@ -25,7 +25,11 @@ from app.services.budget_service import (
 )
 from app.services.promo_service import normalize_promo_code
 from app.services.setting_service import get_effective_ppn_rate
-from app.utils.money import calculate_tax_breakdown, quantize_money
+from app.utils.money import (
+    calculate_tax_breakdown,
+    is_ppn_inclusive_type,
+    quantize_money,
+)
 
 
 class ClaimService:
@@ -446,13 +450,19 @@ class ClaimService:
             for p in parsed_programs
         ])
 
+        is_header_ppn_included = (
+            any(is_ppn_inclusive_type(p["ppn_type"]) for p in parsed_programs)
+            if header_ppn_type == "MIXED"
+            else is_ppn_inclusive_type(header_ppn_type)
+        )
+
         claim = Claim(
             division_id=division_id,
             no_claim=no_claim,
             no_claim_norm=no_claim_norm,
             tgl_claim=tgl_claim,
             total_claim=total_claim,
-            is_ppn_included=(header_ppn_type != "PPN_KELUARAN"),
+            is_ppn_included=is_header_ppn_included,
             ppn_type=header_ppn_type,
             ppn_rate=header_ppn_rate,
             dpp=dpp,

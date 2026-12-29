@@ -25,6 +25,7 @@ from app.services.promo_service import (
     _to_date,
     compute_entri_tax_fields,
 )
+from app.services.setting_service import validate_ppn_type_for_division
 from app.core.errors import ApiError
 from app.utils.money import quantize_money
 from app.utils.security import require_auth, require_permission
@@ -504,6 +505,8 @@ def update_item(item_id):
     for key, value in fields.items():
         if key not in EDITABLE_DRAFT_FIELDS:
             continue
+        if key == "ppn_type" and value not in (None, ""):
+            value = validate_ppn_type_for_division(value, job.division_id if job else None)
         if key == "nominal":
             value = parse_amount(value)
         draft[key] = value

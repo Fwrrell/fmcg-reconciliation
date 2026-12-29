@@ -29,6 +29,7 @@ from app.services.password_service import check_password_policy, hash_password
 from app.services.setting_service import (
     create_pph_rate,
     delete_pph_rate,
+    get_allowed_ppn_types,
     get_division_ppn_override,
     get_effective_ppn_rate,
     get_global_ppn_rate,
@@ -858,6 +859,7 @@ def get_tax_options():
     override = get_division_ppn_override(division_id)
     effective = float(get_effective_ppn_rate(division_id))
     active_pph = list_pph_rates(include_inactive=False)
+    ppn_types = get_allowed_ppn_types(division_id)
 
     return jsonify(
         {
@@ -865,6 +867,7 @@ def get_tax_options():
                 "global_ppn_rate": global_ppn,
                 "ppn_rate_override": float(override) if override is not None else None,
                 "effective_ppn_rate": effective,
+                "ppn_types": ppn_types,
                 "pph_rates": [serialize_pph_rate(item) for item in active_pph],
             }
         }

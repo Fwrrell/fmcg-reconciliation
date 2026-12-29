@@ -6,11 +6,108 @@ from sqlalchemy import func
 from werkzeug.exceptions import BadRequest, Conflict, NotFound
 
 from app import db
+from app.core.errors import ApiError
 from app.models.promo import Promo, PromoEntri
 from app.models.claim import ClaimProgram
 from app.models.setting import DivisionSetting, GlobalSetting, PphRate
 from app.models.user import Division
-from app.utils.money import quantize_money
+from app.utils.money import ALLOWED_PPN_TYPES, quantize_money
+
+
+PPN_TYPE_CATALOG = (
+    {
+        "value": "PPN_KELUARAN",
+        "label": "PPN Keluaran (Exclude PPN / DPP)",
+        "is_ppn_included": False,
+        "description": "Nominal input bersifat exclude PPN (DPP); di Claim ditambah PPN.",
+        "ffi_only": False,
+    },
+    {
+        "value": "PPN_MASUKAN",
+        "label": "PPN Masukan (Include PPN & PPh)",
+        "is_ppn_included": True,
+        "description": "Nominal sudah termasuk PPN & PPh; dipecah mundur ke DPP.",
+        "ffi_only": False,
+    },
+    {
+        "value": "PPN_DIRECT",
+        "label": "PPN Direct (Include PPN, Tanpa PPN di Claim)",
+        "is_ppn_included": True,
+        "description": "Nominal sudah nett termasuk PPN; PPN Claim = Rp 0.",
+        "ffi_only": False,
+    },
+    {
+        "value": "TANPA_PPN",
+        "label": "Tanpa PPN (Non-PKP / Bebas PPN)",
+        "is_ppn_included": False,
+        "description": "Tidak dikenakan PPN (Rp 0); jika ada PPh, Total Claim = DPP - PPh.",
+        "ffi_only": False,
+    },
+    {
+        "value": "PPN_MASUKAN_SELL_OUT_FFI",
+        "label": "PPN Masukan Sell Out FFI",
+        "is_ppn_included": False,
+        "description": "Khusus divisi FFI. Perhitungan identik dengan PPN Keluaran (DPP + PPN - PPh).",
+        "ffi_only": True,
+    },
+)
+
+
+def _resolve_division_obj(division_or_id: Any) -> Optional[Division]:
+    if division_or_id is None:
+        return None
+    if isinstance(division_or_id, Division):
+        return division_or_id
+    if isinstance(division_or_id, uuid.UUID):
+        return db.session.get(Division, division_or_id)
+    if isinstance(division_or_id, str):
+        try:
+            return db.session.get(Division, uuid.UUID(division_or_id))
+        except ValueError:
+            return None
+    return None
+
+
+def is_ffi_division(division_or_id: Any) -> bool:
+    """Return True strictly for the canonical FFI division (not FFI_HORECA or others)."""
+    division = _resolve_division_obj(division_or_id)
+    if division is None:
+        return False
+    return (getattr(division, "code", "") or "").strip().upper() == "FFI"
+
+
+def get_allowed_ppn_types(division_or_id: Any = None) -> List[Dict[str, Any]]:
+    """Return PPN type options available for the given division."""
+    allow_ffi = is_ffi_division(division_or_id)
+    return [
+        {
+            "value": item["value"],
+            "label": item["label"],
+            "is_ppn_included": item["is_ppn_included"],
+            "description": item["description"],
+        }
+        for item in PPN_TYPE_CATALOG
+        if not item["ffi_only"] or allow_ffi
+    ]
+
+
+def validate_ppn_type_for_division(
+    ppn_type: Optional[str],
+    division_or_id: Any,
+) -> Optional[str]:
+    """Validate PPN type value and enforce division scoping (e.g. FFI-only Sell Out FFI)."""
+    if ppn_type in (None, ""):
+        return None
+    clean = str(ppn_type).strip().upper()
+    if clean not in ALLOWED_PPN_TYPES:
+        raise ApiError("INVALID_PPN_TYPE", f"Jenis PPN tidak valid: {ppn_type}", 422)
+    if clean == "PPN_MASUKAN_SELL_OUT_FFI" and not is_ffi_division(division_or_id):
+        raise ApiError(
+            "PPN_TYPE_DIVISION_FORBIDDEN",
+            "Jenis PPN PPN Masukan Sell Out FFI hanya diizinkan untuk divisi FFI.",
+            422,
+        )
+    return clean
 
 
 def get_setting(division_id, key, default=None):

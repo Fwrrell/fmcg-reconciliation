@@ -405,3 +405,144 @@ def test_claim_multi_program_mixed_tax_types_readonly(decimal_claim_env):
     data_rows = list(ws.iter_rows(min_row=2, values_only=True))
     mixed_row = next(r for r in data_rows if r[1] == f"CLM-MIX-{suffix}")
     assert mixed_row[header_row.index("Jenis PPN")] == "MIXED"
+
+
+def test_claim_tanpa_ppn_and_sell_out_ffi_and_xlsx_labels(decimal_claim_env):
+    import io as _io
+    import openpyxl as _openpyxl
+    from app.models.setting import PphRate
+
+    client = decimal_claim_env["client"]
+    headers = decimal_claim_env["headers"]
+    div = decimal_claim_env["div"]
+    staff = decimal_claim_env["staff"]
+    suffix = decimal_claim_env["suffix"]
+
+    pph23 = PphRate.query.filter_by(name="PPh 23 (2%)").first()
+    pph0 = PphRate.query.filter_by(is_default=True).first()
+    assert pph23 is not None
+
+    p_tanpa_0 = Promo(
+        division_id=div.id,
+        jenis_promo="CASH",
+        kode_promo=f"CLM-TP0-{suffix}",
+        kode_promo_norm=normalize_promo_code(f"CLM-TP0-{suffix}"),
+        nama_promo="Tanpa PPN 0%",
+        periode_type="MONTH",
+        periode_month="2026-09",
+        budget_dpp=Decimal("5000000.00"),
+        budget_gross=Decimal("5000000.00"),
+        ppn_type="TANPA_PPN",
+        is_ppn_included=False,
+        ppn_rate=Decimal("11.00"),
+        pph_rate_id=pph0.id if pph0 else None,
+        pph_rate=Decimal("0.00"),
+        is_claimable=True,
+        status="APPROVED",
+        created_by=staff.id,
+    )
+    p_tanpa_2 = Promo(
+        division_id=div.id,
+        jenis_promo="CASH",
+        kode_promo=f"CLM-TP2-{suffix}",
+        kode_promo_norm=normalize_promo_code(f"CLM-TP2-{suffix}"),
+        nama_promo="Tanpa PPN 2%",
+        periode_type="MONTH",
+        periode_month="2026-09",
+        budget_dpp=Decimal("5000000.00"),
+        budget_gross=Decimal("5000000.00"),
+        ppn_type="TANPA_PPN",
+        is_ppn_included=False,
+        ppn_rate=Decimal("11.00"),
+        pph_rate_id=pph23.id,
+        pph_rate=Decimal("2.00"),
+        is_claimable=True,
+        status="APPROVED",
+        created_by=staff.id,
+    )
+    p_sell_out = Promo(
+        division_id=div.id,
+        jenis_promo="ON_INVOICE",
+        kode_promo=f"CLM-SO-{suffix}",
+        kode_promo_norm=normalize_promo_code(f"CLM-SO-{suffix}"),
+        nama_promo="Sell Out FFI Claim",
+        periode_type="MONTH",
+        periode_month="2026-09",
+        budget_dpp=Decimal("5000000.00"),
+        budget_gross=Decimal("5000000.00"),
+        ppn_type="PPN_MASUKAN_SELL_OUT_FFI",
+        is_ppn_included=False,
+        ppn_rate=Decimal("11.00"),
+        pph_rate_id=pph23.id,
+        pph_rate=Decimal("2.00"),
+        is_claimable=True,
+        status="APPROVED",
+        created_by=staff.id,
+    )
+    db.session.add_all([p_tanpa_0, p_tanpa_2, p_sell_out])
+    db.session.commit()
+
+    r_tp0 = client.post(
+        "/api/claim",
+        headers=headers,
+        json={
+            "no_claim": f"CLM-TP0-{suffix}",
+            "tgl_claim": "2026-09-21",
+            "programs": [{"promo_id": str(p_tanpa_0.id), "nominal": 1000000, "is_primary": True}],
+        },
+    )
+    assert r_tp0.status_code == 201, r_tp0.get_json()
+    d_tp0 = r_tp0.get_json()["data"]
+    assert d_tp0["ppn_type"] == "TANPA_PPN"
+    assert d_tp0["is_ppn_included"] is False
+    assert d_tp0["ppn_amount"] == pytest.approx(0.0)
+    assert d_tp0["pph_amount"] == pytest.approx(0.0)
+    assert d_tp0["total_claim"] == pytest.approx(1000000.0)
+
+    r_tp2 = client.post(
+        "/api/claim",
+        headers=headers,
+        json={
+            "no_claim": f"CLM-TP2-{suffix}",
+            "tgl_claim": "2026-09-22",
+            "programs": [{"promo_id": str(p_tanpa_2.id), "nominal": 1000000, "is_primary": True}],
+        },
+    )
+    assert r_tp2.status_code == 201, r_tp2.get_json()
+    d_tp2 = r_tp2.get_json()["data"]
+    assert d_tp2["ppn_type"] == "TANPA_PPN"
+    assert d_tp2["is_ppn_included"] is False
+    assert d_tp2["dpp"] == pytest.approx(1000000.0)
+    assert d_tp2["ppn_amount"] == pytest.approx(0.0)
+    assert d_tp2["pph_amount"] == pytest.approx(20000.0)
+    assert d_tp2["total_claim"] == pytest.approx(980000.0)
+
+    r_so = client.post(
+        "/api/claim",
+        headers=headers,
+        json={
+            "no_claim": f"CLM-SO-{suffix}",
+            "tgl_claim": "2026-09-23",
+            "programs": [{"promo_id": str(p_sell_out.id), "nominal": 1000000, "is_primary": True}],
+        },
+    )
+    assert r_so.status_code == 201, r_so.get_json()
+    d_so = r_so.get_json()["data"]
+    assert d_so["ppn_type"] == "PPN_MASUKAN_SELL_OUT_FFI"
+    assert d_so["is_ppn_included"] is False
+    assert d_so["dpp"] == pytest.approx(1000000.0)
+    assert d_so["ppn_amount"] == pytest.approx(110000.0)
+    assert d_so["pph_amount"] == pytest.approx(20000.0)
+    assert d_so["total_claim"] == pytest.approx(1090000.0)
+
+    exp_resp = client.get("/api/claim/export.xlsx", headers=headers)
+    assert exp_resp.status_code == 200
+    wb = _openpyxl.load_workbook(_io.BytesIO(exp_resp.data))
+    ws = wb.active
+    header_row = [cell.value for cell in ws[1]]
+    ppn_col = header_row.index("Jenis PPN")
+    data_rows = list(ws.iter_rows(min_row=2, values_only=True))
+    tp_row = next(r for r in data_rows if r[1] == f"CLM-TP2-{suffix}")
+    so_row = next(r for r in data_rows if r[1] == f"CLM-SO-{suffix}")
+    assert tp_row[ppn_col] == "Tanpa PPN"
+    assert so_row[ppn_col] == "PPN Masukan Sell Out FFI"

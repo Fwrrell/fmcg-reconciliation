@@ -7,8 +7,13 @@ import {
   updateMasterPromo,
   type MasterPromoPayload,
 } from "@/services/promo";
-import { getTaxOptions, type PphRateItem } from "@/services/admin";
-import { PPN_TYPE_OPTIONS, computeTaxBreakdown, formatRupiah } from "@/lib/promo";
+import { getTaxOptions, type PphRateItem, type TaxOptionPpnType } from "@/services/admin";
+import {
+  PPN_TYPE_OPTIONS,
+  computeTaxBreakdown,
+  formatRupiah,
+  isPpnInclusiveType,
+} from "@/lib/promo";
 import { type MasterPromo, type PpnType } from "@/types/promo";
 
 export interface MasterPromoModalProps {
@@ -92,6 +97,13 @@ export function MasterPromoModal({
   const [ppnRate, setPpnRate] = useState<number>(11);
   const [pphRateId, setPphRateId] = useState<string>("");
   const [pphRates, setPphRates] = useState<PphRateItem[]>([]);
+  const [ppnTypes, setPpnTypes] = useState<TaxOptionPpnType[]>(
+    PPN_TYPE_OPTIONS.map((o) => ({
+      value: o.value,
+      label: o.label,
+      is_ppn_included: isPpnInclusiveType(o.value),
+    })),
+  );
   const [budgetGross, setBudgetGross] = useState<number | "">("");
   const [budgetDpp, setBudgetDpp] = useState<number | "">("");
   const [focusedBudget, setFocusedBudget] = useState<"gross" | "dpp" | null>(
@@ -114,10 +126,18 @@ export function MasterPromoModal({
       .then((opts) => {
         if (cancelled) return;
         setPphRates(opts.pph_rates);
+        if (opts.ppn_types?.length) {
+          setPpnTypes(opts.ppn_types);
+        }
         if (!promo) {
           setPpnRate(opts.effective_ppn_rate);
           const def = opts.pph_rates.find((r) => r.is_default) ?? opts.pph_rates[0];
           if (def) setPphRateId(def.id);
+          if (opts.ppn_types?.length) {
+            setPpnType((prev) =>
+              opts.ppn_types.some((t) => t.value === prev) ? prev : "PPN_KELUARAN",
+            );
+          }
         }
       })
       .catch(() => undefined);
@@ -224,7 +244,7 @@ export function MasterPromoModal({
     setBudgetDpp(val);
     setIsBudgetLocked(val > 0);
     const gross =
-      ppnType === "PPN_KELUARAN"
+      !isPpnInclusiveType(ppnType)
         ? val
         : Math.round(val * (1 + (ppnRate - selectedPphRate) / 100) * 100) / 100;
     setBudgetGross(gross);
@@ -546,7 +566,7 @@ export function MasterPromoModal({
                 }}
                 className="mt-1 w-full rounded-lg border border-line bg-panel p-2 text-xs text-ink-12 outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
               >
-                {PPN_TYPE_OPTIONS.map((opt) => (
+                {ppnTypes.map((opt) => (
                   <option key={opt.value} value={opt.value}>
                     {opt.label}
                   </option>
@@ -609,7 +629,11 @@ export function MasterPromoModal({
                   </div>
                   <div>
                     <span className="text-[11px] text-ink-10">
-                      {ppnType === "PPN_DIRECT" ? "PPN Info (Claim Rp 0)" : `PPN (${ppnRate}%)`}
+                      {ppnType === "PPN_DIRECT"
+                        ? "PPN Info (Claim Rp 0)"
+                        : ppnType === "TANPA_PPN"
+                          ? "PPN (Tanpa PPN / 0%)"
+                          : `PPN (${ppnRate}%)`}
                     </span>
                     <p className="font-mono font-semibold text-ink-12">{formatRupiah(bd.ppnIncludedInfo)}</p>
                   </div>

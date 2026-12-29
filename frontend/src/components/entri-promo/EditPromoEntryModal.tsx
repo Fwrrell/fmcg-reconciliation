@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
 import { SettleModal } from "@/components/easyui/settle-modal";
 import { updatePromoEntry, type PromoEntryDetail } from "@/services/promo";
-import { getTaxOptions, type PphRateItem } from "@/services/admin";
+import { getTaxOptions, type PphRateItem, type TaxOptionPpnType } from "@/services/admin";
 import { PPN_TYPE_OPTIONS, computeTaxBreakdown, formatRupiah } from "@/lib/promo";
 import type { PpnType } from "@/types/promo";
 import { useAuthStore } from "@/store/useAuthStore";
@@ -29,6 +29,13 @@ export function EditPromoEntryModal({
   const [pphRateId, setPphRateId] = useState<string>(entry.pph_rate_id || "");
   const [effectivePpnRate, setEffectivePpnRate] = useState<number>(entry.ppn_rate ?? 11);
   const [pphRates, setPphRates] = useState<PphRateItem[]>([]);
+  const [ppnTypes, setPpnTypes] = useState<TaxOptionPpnType[]>(
+    PPN_TYPE_OPTIONS.map((o) => ({
+      value: o.value,
+      label: o.label,
+      is_ppn_included: o.value === "PPN_MASUKAN" || o.value === "PPN_DIRECT",
+    })),
+  );
   const [outletName, setOutletName] = useState(entry.outlet_name || "");
   const [noDokumen, setNoDokumen] = useState(entry.no_dokumen || "");
   const [tglDokumen, setTglDokumen] = useState(entry.tgl_dokumen ? entry.tgl_dokumen.slice(0, 10) : "");
@@ -49,6 +56,9 @@ export function EditPromoEntryModal({
         if (cancelled) return;
         setEffectivePpnRate(entry.ppn_rate ?? opts.effective_ppn_rate);
         setPphRates(opts.pph_rates);
+        if (opts.ppn_types?.length) {
+          setPpnTypes(opts.ppn_types);
+        }
         if (!entry.pph_rate_id) {
           const def = opts.pph_rates.find((r) => r.is_default) ?? opts.pph_rates[0];
           if (def) setPphRateId((prev) => prev || def.id);
@@ -222,7 +232,7 @@ export function EditPromoEntryModal({
                 onChange={(e) => setPpnType(e.target.value as PpnType)}
                 className="mt-1 w-full rounded-lg border border-line bg-panel p-2 text-sm text-ink-12 outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
               >
-                {PPN_TYPE_OPTIONS.map((opt) => (
+                {ppnTypes.map((opt) => (
                   <option key={opt.value} value={opt.value}>
                     {opt.label}
                   </option>
@@ -319,7 +329,13 @@ export function EditPromoEntryModal({
               <p className="font-mono font-semibold text-ink-12">{formatRupiah(preview.dpp)}</p>
             </div>
             <div>
-              <span className="text-[11px] text-ink-10">PPN ({effectivePpnRate}%)</span>
+              <span className="text-[11px] text-ink-10">
+                {ppnType === "TANPA_PPN"
+                  ? "PPN (Tanpa PPN / 0%)"
+                  : ppnType === "PPN_DIRECT"
+                    ? "PPN Info (Claim Rp 0)"
+                    : `PPN (${effectivePpnRate}%)`}
+              </span>
               <p className="font-mono font-semibold text-ink-12">{formatRupiah(preview.ppnIncludedInfo)}</p>
             </div>
             <div>

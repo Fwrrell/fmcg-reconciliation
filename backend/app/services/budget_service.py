@@ -12,7 +12,13 @@ from app.models.promo import Promo, PromoEntri
 from app.models.realisasi import Realisasi, RealisasiBaris, RealisasiProgram
 from app.services.setting_service import get_effective_ppn_rate, get_toleransi_cn
 from app.core.errors import ApiError
-from app.utils.money import calculate_claim_from_dpp, calculate_tax_breakdown, quantize_money
+from app.utils.money import (
+    budget_gross_from_tax_breakdown,
+    calculate_claim_from_dpp,
+    calculate_tax_breakdown,
+    is_ppn_inclusive_type,
+    quantize_money,
+)
 
 ACTIVE_STATUSES = ("DRAFT", "SUBMITTED", "APPROVED")
 # Keep alias so existing imports in other modules continue to work.
@@ -197,7 +203,7 @@ def estimate_entri_dpp_for_budget(
     nom = quantize_money(nominal_dec)
     if entri_ppn_type is None and promo is not None:
         parent_ppn_type = getattr(promo, "ppn_type", None)
-        if parent_ppn_type in ("PPN_MASUKAN", "PPN_DIRECT") and nom > Decimal("0.00"):
+        if is_ppn_inclusive_type(parent_ppn_type) and nom > Decimal("0.00"):
             promo_ppn_rate = (
                 quantize_money(promo.ppn_rate)
                 if getattr(promo, "ppn_rate", None) is not None
@@ -290,7 +296,7 @@ def realisasi_amount_to_dpp(
     ppn_type = getattr(promo, "ppn_type", None) or (
         "PPN_MASUKAN" if bool(getattr(promo, "is_ppn_included", False)) else "PPN_KELUARAN"
     )
-    if ppn_type == "PPN_KELUARAN":
+    if not is_ppn_inclusive_type(ppn_type):
         return amt
 
     ppn_rate = (
@@ -750,7 +756,7 @@ def sync_auto_promo_budget(promo_id: Optional[uuid.UUID]) -> None:
             p_ppn_rate = Decimal(str(promo.ppn_rate if promo.ppn_rate is not None else "11.00"))
             p_pph_rate = Decimal(str(getattr(promo, "pph_rate", None) or "0.00"))
             bd = calculate_claim_from_dpp(target_dpp, p_ppn_type, p_ppn_rate, p_pph_rate)
-            promo.budget_gross = float(bd.dpp if p_ppn_type == "PPN_KELUARAN" else bd.claim_total)
+            promo.budget_gross = float(budget_gross_from_tax_breakdown(bd))
             promo.ppn_amount = float(bd.ppn_included_info)
             promo.pph_amount = float(bd.pph_amount)
     else:

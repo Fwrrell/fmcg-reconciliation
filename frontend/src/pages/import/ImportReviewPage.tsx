@@ -146,6 +146,9 @@ export default function ImportReviewPage() {
   });
 
   const pphRates = taxOptions?.pph_rates ?? [];
+  const ppnTypes = taxOptions?.ppn_types?.length
+    ? taxOptions.ppn_types
+    : PPN_TYPE_OPTIONS;
   const effectivePpnRate = taxOptions?.effective_ppn_rate ?? 11;
   const defaultPphRateId =
     pphRates.find((rate) => rate.is_default)?.id ?? pphRates[0]?.id ?? "";
@@ -1142,7 +1145,7 @@ export default function ImportReviewPage() {
             className="h-8 rounded-md border border-line bg-ink-1 px-2.5 text-xs text-ink-12 focus:outline-none"
           >
             <option value="">-- Jenis PPN (Opsional) --</option>
-            {PPN_TYPE_OPTIONS.map((opt) => (
+            {ppnTypes.map((opt) => (
               <option key={opt.value} value={opt.value}>
                 {opt.label}
               </option>
@@ -1654,7 +1657,7 @@ export default function ImportReviewPage() {
                               }
                               className="h-7 w-full rounded border border-line bg-ink-1 px-1.5 text-[11px] text-ink-12"
                             >
-                              {PPN_TYPE_OPTIONS.map((opt) => (
+                              {ppnTypes.map((opt) => (
                                 <option key={opt.value} value={opt.value}>
                                   {opt.label}
                                 </option>
@@ -1707,7 +1710,7 @@ export default function ImportReviewPage() {
                                 DPP: {formatRupiah(liveTax.dpp)}
                               </div>
                               <div>
-                                PPN ({rowPpnRate}%):{" "}
+                                PPN ({rowPpnType === "TANPA_PPN" ? 0 : rowPpnRate}%):{" "}
                                 {formatRupiah(liveTax.ppnIncludedInfo)} | PPh:{" "}
                                 {formatRupiah(liveTax.pphAmount)}
                               </div>

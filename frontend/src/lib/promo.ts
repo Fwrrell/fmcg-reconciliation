@@ -102,6 +102,10 @@ export interface TaxBreakdownPreview {
   claimTotal: number;
 }
 
+export function isPpnInclusiveType(ppnType: PpnType | "" | null | undefined): boolean {
+  return ppnType === "PPN_MASUKAN" || ppnType === "PPN_DIRECT";
+}
+
 export function computeTaxBreakdown(
   amount: number,
   ppnType: PpnType | "" | null | undefined,
@@ -112,7 +116,7 @@ export function computeTaxBreakdown(
   const rPpn = Number.isFinite(ppnRate) && ppnRate >= 0 ? ppnRate : 0;
   const rPph = Number.isFinite(pphRate) && pphRate >= 0 ? pphRate : 0;
 
-  if (!ppnType || amt <= 0) {
+  if (!ppnType || ppnType === "TANPA_PPN" || amt <= 0) {
     const pph = roundMoney2((amt * rPph) / 100);
     return {
       dpp: amt,
@@ -123,7 +127,7 @@ export function computeTaxBreakdown(
     };
   }
 
-  if (ppnType === "PPN_KELUARAN") {
+  if (ppnType === "PPN_KELUARAN" || ppnType === "PPN_MASUKAN_SELL_OUT_FFI") {
     const dpp = amt;
     const ppn = roundMoney2((dpp * rPpn) / 100);
     const pph = roundMoney2((dpp * rPph) / 100);
@@ -177,8 +181,7 @@ export function computeEstimatedEntryDpp(params: {
     matchedPromo,
   } = params;
   const inclusivePromoType =
-    matchedPromo?.ppn_type === "PPN_MASUKAN" ||
-    matchedPromo?.ppn_type === "PPN_DIRECT"
+    matchedPromo?.ppn_type && isPpnInclusiveType(matchedPromo.ppn_type)
       ? matchedPromo.ppn_type
       : null;
   const guardPpnType =
@@ -190,8 +193,7 @@ export function computeEstimatedEntryDpp(params: {
   const dpp = guardPpnType
     ? computeTaxBreakdown(amount, guardPpnType, guardPpnRate, guardPphRate).dpp
     : roundMoney2(amount);
-  const isInclusiveTax =
-    guardPpnType === "PPN_MASUKAN" || guardPpnType === "PPN_DIRECT";
+  const isInclusiveTax = isPpnInclusiveType(guardPpnType);
   return { dpp, isInclusiveTax };
 }
 

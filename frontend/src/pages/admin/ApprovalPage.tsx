@@ -11,7 +11,7 @@ import { Skeleton } from "@/components/easyui/skeleton";
 import { Button } from "@/components/ui/button";
 import { FormLabel, Input, Textarea } from "@/components/ui/form";
 import { PPN_TYPE_LABEL, PPN_TYPE_OPTIONS, computeTaxBreakdown, formatRupiah } from "@/lib/promo";
-import { getTaxOptions, type PphRateItem } from "@/services/admin";
+import { getTaxOptions, type PphRateItem, type TaxOptionPpnType } from "@/services/admin";
 import type { PpnType } from "@/types/promo";
 import {
   approveImportBatch,
@@ -53,6 +53,13 @@ export default function ApprovalPage() {
   const [batchReason, setBatchReason] = useState("");
   const [batchReasonError, setBatchReasonError] = useState<string | null>(null);
   const [pphRates, setPphRates] = useState<PphRateItem[]>([]);
+  const [ppnTypes, setPpnTypes] = useState<TaxOptionPpnType[]>(
+    PPN_TYPE_OPTIONS.map((o) => ({
+      value: o.value,
+      label: o.label,
+      is_ppn_included: o.value === "PPN_MASUKAN" || o.value === "PPN_DIRECT",
+    })),
+  );
   const [effectivePpnRate, setEffectivePpnRate] = useState<number>(11);
   const [taxDrafts, setTaxDrafts] = useState<
     Record<string, { ppnType: PpnType | ""; pphRateId: string }>
@@ -65,6 +72,9 @@ export default function ApprovalPage() {
       .then((opts) => {
         if (cancelled) return;
         setPphRates(opts.pph_rates);
+        if (opts.ppn_types?.length) {
+          setPpnTypes(opts.ppn_types);
+        }
         setEffectivePpnRate(opts.effective_ppn_rate);
       })
       .catch(() => undefined);
@@ -334,7 +344,7 @@ export default function ApprovalPage() {
                 className="h-7 rounded border border-neutral-200 bg-white px-2 text-[11px] text-neutral-800 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
               >
                 <option value="">-- Pilih PPN (Wajib) --</option>
-                {PPN_TYPE_OPTIONS.map((opt) => (
+                {ppnTypes.map((opt) => (
                   <option key={opt.value} value={opt.value}>
                     {opt.label}
                   </option>

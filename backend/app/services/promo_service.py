@@ -25,12 +25,15 @@ from app.services.budget_service import (
 from app.services.setting_service import (
     get_default_pph_rate,
     get_effective_ppn_rate,
+    validate_ppn_type_for_division,
 )
 from app.utils.money import (
     ALLOWED_PPN_TYPES,
+    budget_gross_from_tax_breakdown,
     calculate_claim_from_dpp,
     calculate_dpp,
     calculate_tax_breakdown,
+    is_ppn_inclusive_type,
     normalize_promo_code,
     quantize_money,
 )
@@ -131,10 +134,11 @@ def compute_entri_tax_fields(
         }
 
     ppn_type = resolve_ppn_type_input(raw_ppn_type, default="PPN_KELUARAN")
+    validate_ppn_type_for_division(ppn_type, division_id)
     bd = calculate_tax_breakdown(nominal_dec, ppn_type, ppn_rate_dec, pph_rate_dec)
     return {
         "ppn_type": ppn_type,
-        "is_ppn_included": ppn_type != "PPN_KELUARAN",
+        "is_ppn_included": is_ppn_inclusive_type(ppn_type),
         "ppn_rate": float(ppn_rate_dec),
         "dpp_amount": float(bd.dpp),
         "ppn_amount": float(bd.ppn_included_info),
@@ -213,7 +217,8 @@ class PromoService:
             is_ppn_included_fallback=data.get("is_ppn_included"),
             default="PPN_KELUARAN",
         )
-        is_ppn = ppn_type != "PPN_KELUARAN"
+        validate_ppn_type_for_division(ppn_type, division_id)
+        is_ppn = is_ppn_inclusive_type(ppn_type)
 
         if data.get("_force_ppn_rate") is not None:
             ppn_rate_dec = quantize_money(data["_force_ppn_rate"])
@@ -247,7 +252,7 @@ class PromoService:
         if has_dpp and not has_gross:
             bd = calculate_claim_from_dpp(budget_dpp, ppn_type, ppn_rate_dec, pph_rate_dec)
             budget_dpp = float(bd.dpp)
-            budget_gross = float(bd.dpp if ppn_type == "PPN_KELUARAN" else bd.claim_total)
+            budget_gross = float(budget_gross_from_tax_breakdown(bd))
             ppn_amount_val = float(bd.ppn_included_info)
             pph_amount_val = float(bd.pph_amount)
         elif has_gross:
@@ -348,6 +353,7 @@ class PromoService:
                 default="PPN_KELUARAN",
             )
         )
+        validate_ppn_type_for_division(ppn_type, data["division_id"])
         auto_payload = {
             "division_id": data["division_id"],
             "kode_promo": data.get("kode_promo"),

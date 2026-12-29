@@ -35,7 +35,7 @@ class Claim(db.Model):
     )  # dihitung: dpp + ppn_amount - pph_amount (D7)
 
     is_ppn_included: Mapped[bool | None] = mapped_column(Boolean, default=True)
-    ppn_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    ppn_type: Mapped[str | None] = mapped_column(String(40), nullable=True)
     ppn_rate: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), default=Decimal("11.00"))
     dpp: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
     ppn_amount: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
@@ -125,7 +125,7 @@ class Claim(db.Model):
             name="claim_sumber_check",
         ),
         CheckConstraint(
-            "ppn_type IS NULL OR ppn_type IN ('PPN_KELUARAN', 'PPN_MASUKAN', 'PPN_DIRECT', 'MIXED')",
+            "ppn_type IS NULL OR ppn_type IN ('PPN_KELUARAN', 'PPN_MASUKAN', 'PPN_DIRECT', 'TANPA_PPN', 'PPN_MASUKAN_SELL_OUT_FFI', 'MIXED')",
             name="claim_ppn_type_check",
         ),
     )
@@ -151,7 +151,7 @@ class ClaimProgram(db.Model):
     nominal: Mapped[Decimal] = mapped_column(
         Numeric(18, 2), nullable=False
     )
-    ppn_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    ppn_type: Mapped[str | None] = mapped_column(String(40), nullable=True)
     ppn_rate: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
     dpp: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
     ppn_amount: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
@@ -177,7 +177,7 @@ class ClaimProgram(db.Model):
         UniqueConstraint("claim_id", "promo_id", name="uq_claim_program_claim_promo"),
         CheckConstraint("nominal > 0", name="claim_program_nominal_positive"),
         CheckConstraint(
-            "ppn_type IS NULL OR ppn_type IN ('PPN_KELUARAN', 'PPN_MASUKAN', 'PPN_DIRECT')",
+            "ppn_type IS NULL OR ppn_type IN ('PPN_KELUARAN', 'PPN_MASUKAN', 'PPN_DIRECT', 'TANPA_PPN', 'PPN_MASUKAN_SELL_OUT_FFI')",
             name="claim_program_ppn_type_check",
         ),
     )

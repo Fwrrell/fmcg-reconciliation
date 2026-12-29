@@ -48,10 +48,12 @@ from app.services.setting_service import (
     get_effective_ppn_rate,
     get_toleransi_cn,
     get_zero_pph_rate,
+    validate_ppn_type_for_division,
 )
 from app.utils.money import (
     calculate_dpp,
     calculate_tax_breakdown,
+    is_ppn_inclusive_type,
     normalize_promo_code,
     quantize_money,
     selisih_cn,
@@ -486,7 +488,7 @@ def _enrich_staging_tax_fields(
 
     bd = calculate_tax_breakdown(amt_dec, ppn_type, ppn_rate, pph_rate)
     updated["ppn_type"] = ppn_type
-    updated["is_ppn_included"] = ppn_type != "PPN_KELUARAN"
+    updated["is_ppn_included"] = is_ppn_inclusive_type(ppn_type)
     updated["ppn_rate"] = float(ppn_rate)
     updated["pph_rate_id"] = str(pph_rate_id) if pph_rate_id else None
     updated["pph_rate"] = float(pph_rate)
@@ -1045,6 +1047,7 @@ def post_staging_batch(
                     is_ppn_included_fallback=data.get("is_ppn_included"),
                     default="PPN_KELUARAN",
                 )
+                validate_ppn_type_for_division(row_ppn_type, batch.division_id)
                 row_ppn_rate = (
                     quantize_money(data["ppn_rate"])
                     if data.get("ppn_rate") is not None
@@ -1059,7 +1062,7 @@ def post_staging_batch(
                     "periode_start": data.get("periode_start"),
                     "periode_end": data.get("periode_end"),
                     "ppn_type": row_ppn_type,
-                    "is_ppn_included": row_ppn_type != "PPN_KELUARAN",
+                    "is_ppn_included": is_ppn_inclusive_type(row_ppn_type),
                     "_force_ppn_rate": float(row_ppn_rate),
                     "pph_rate_id": data.get("pph_rate_id"),
                     "_pph_fallback_default": False,
@@ -1098,6 +1101,7 @@ def post_staging_batch(
                     is_ppn_included_fallback=data.get("is_ppn_included"),
                     default=getattr(existing, "ppn_type", None) or "PPN_KELUARAN",
                 )
+                validate_ppn_type_for_division(row_ppn_type, batch.division_id)
                 row_ppn_rate = (
                     quantize_money(existing.ppn_rate)
                     if getattr(existing, "ppn_rate", None) is not None
@@ -1107,7 +1111,7 @@ def post_staging_batch(
                     data.get("pph_rate_id"), fallback_default=False
                 )
                 existing.ppn_type = row_ppn_type
-                existing.is_ppn_included = row_ppn_type != "PPN_KELUARAN"
+                existing.is_ppn_included = is_ppn_inclusive_type(row_ppn_type)
                 existing.ppn_rate = float(row_ppn_rate)
                 existing.pph_rate_id = pph_id
                 existing.pph_rate = float(pph_rate_dec)
@@ -1413,6 +1417,7 @@ def post_staging_batch(
                         is_ppn_included_fallback=p_data.get("is_ppn_included"),
                         default="PPN_KELUARAN",
                     )
+                    validate_ppn_type_for_division(row_ppn_type, batch.division_id)
                     row_ppn_rate = (
                         quantize_money(p_data["ppn_rate"])
                         if p_data.get("ppn_rate") is not None
@@ -1436,7 +1441,7 @@ def post_staging_batch(
                         periode_month=p_data.get("periode_month"),
                         budget_gross=None,
                         budget_dpp=None,
-                        is_ppn_included=(initial_promo_ppn_type != "PPN_KELUARAN"),
+                        is_ppn_included=is_ppn_inclusive_type(initial_promo_ppn_type),
                         ppn_type=initial_promo_ppn_type,
                         ppn_rate=float(row_ppn_rate),
                         pph_rate_id=pph_id,
@@ -1509,6 +1514,7 @@ def post_staging_batch(
                     is_ppn_included_fallback=p_data.get("is_ppn_included"),
                     default="PPN_KELUARAN",
                 )
+                validate_ppn_type_for_division(row_ppn_type, batch.division_id)
                 row_ppn_rate = (
                     quantize_money(p_data["ppn_rate"])
                     if p_data.get("ppn_rate") is not None
@@ -1527,7 +1533,7 @@ def post_staging_batch(
                     no_dokumen=p_data.get("no_dokumen"),
                     periode_month=p_data.get("periode_month"),
                     nominal=float(nominal_dec),
-                    is_ppn_included=(row_ppn_type != "PPN_KELUARAN"),
+                    is_ppn_included=is_ppn_inclusive_type(row_ppn_type),
                     ppn_type=row_ppn_type,
                     ppn_rate=float(row_ppn_rate),
                     dpp_amount=float(bd.dpp),
@@ -2104,6 +2110,7 @@ def update_staging_row_item(
             else cur_p.get("pph_rate_id")
         )
         resolved_ppn_type = resolve_ppn_type_input(raw_ppn_type, default="PPN_KELUARAN")
+        validate_ppn_type_for_division(resolved_ppn_type, batch.division_id)
         if raw_pph_id in (None, ""):
             zero_pph = get_zero_pph_rate()
             pph_id = zero_pph.id if isinstance(zero_pph, PphRate) else None
@@ -2202,6 +2209,8 @@ def bulk_update_staging_tax(
         if has_ppn_type
         else None
     )
+    if target_ppn_type:
+        validate_ppn_type_for_division(target_ppn_type, batch.division_id)
     if has_pph_id:
         raw_pph_payload = payload.get("pph_rate_id")
         if raw_pph_payload in (None, ""):

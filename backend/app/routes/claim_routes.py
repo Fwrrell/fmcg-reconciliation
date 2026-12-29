@@ -10,6 +10,7 @@ from app.services.allocation_service import AllocationService
 from app.services.claim_service import ClaimService
 from app.models.claim import Claim, ClaimProgram
 from app.models.promo import Promo
+from app.utils.money import format_ppn_type_label
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 
@@ -86,7 +87,7 @@ def export_claims():
             c.tgl_claim.isoformat() if c.tgl_claim else "",
             c.no_claim,
             c.tgl_claim.strftime("%Y-%m") if c.tgl_claim else "",
-            getattr(c, "ppn_type", None) or "",
+            format_ppn_type_label(getattr(c, "ppn_type", None)),
             float(c.ppn_rate) if getattr(c, "ppn_rate", None) is not None else "",
             float(c.pph_rate) if getattr(c, "pph_rate", None) is not None else "",
             float(c.dpp) if c.dpp is not None else "",

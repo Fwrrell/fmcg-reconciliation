@@ -194,7 +194,7 @@ export default function ClaimDetailPage() {
               {r.ppn_type ? PPN_TYPE_LABEL[r.ppn_type] || r.ppn_type : "-"}
             </div>
             <div className="text-[11px] text-neutral-500">
-              PPN {r.ppn_rate ?? 0}% | PPh {r.pph_rate ?? 0}%
+              PPN {r.ppn_type === "TANPA_PPN" ? 0 : (r.ppn_rate ?? 0)}% | PPh {r.pph_rate ?? 0}%
             </div>
           </div>
         ),
@@ -223,6 +223,11 @@ export default function ClaimDetailPage() {
             {r.ppn_type === "PPN_DIRECT" && (
               <div className="text-[10px] text-amber-600 dark:text-amber-400">
                 PPN Direct (Rp 0)
+              </div>
+            )}
+            {r.ppn_type === "TANPA_PPN" && (
+              <div className="text-[10px] text-neutral-500">
+                Tanpa PPN (Rp 0)
               </div>
             )}
           </div>
@@ -570,7 +575,11 @@ export default function ClaimDetailPage() {
               ? "Agregasi Multi-Program (MIXED)"
               : claim.ppn_type === "PPN_DIRECT"
                 ? "PPN Direct (PPN Claim = Rp 0)"
-                : "DPP + PPN - PPh (Read-Only)"}
+                : claim.ppn_type === "TANPA_PPN"
+                  ? "Tanpa PPN (DPP - PPh, Non-PPN)"
+                  : claim.ppn_type === "PPN_MASUKAN_SELL_OUT_FFI"
+                    ? "PPN Masukan Sell Out FFI (DPP + PPN - PPh)"
+                    : "DPP + PPN - PPh (Read-Only)"}
           </div>
         </div>
 

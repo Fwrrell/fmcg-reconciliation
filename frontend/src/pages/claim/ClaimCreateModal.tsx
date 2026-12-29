@@ -72,6 +72,7 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
     let pph = 0;
     let totalClaim = 0;
     let hasDirect = false;
+    let hasTanpaPpn = false;
     for (const item of programTaxRows) {
       if (item.nominal <= 0 || !item.promo) continue;
       dpp += item.breakdown.dpp;
@@ -79,6 +80,7 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
       pph += item.breakdown.pphAmount;
       totalClaim += item.breakdown.claimTotal;
       if (item.ppnType === "PPN_DIRECT") hasDirect = true;
+      if (item.ppnType === "TANPA_PPN") hasTanpaPpn = true;
     }
     return {
       dpp: roundMoney(dpp),
@@ -86,6 +88,7 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
       pph: roundMoney(pph),
       totalClaim: roundMoney(totalClaim),
       hasDirect,
+      hasTanpaPpn,
     };
   }, [programTaxRows]);
 
@@ -319,7 +322,7 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
                               {PPN_TYPE_LABEL[taxRow.ppnType] || taxRow.ppnType}
                             </span>
                             <span>
-                              PPN {taxRow.ppnRate}% | PPh {taxRow.pphRate}%
+                              PPN {taxRow.ppnType === "TANPA_PPN" ? 0 : taxRow.ppnRate}% | PPh {taxRow.pphRate}%
                             </span>
                           </div>
                           {taxRow.nominal > 0 && (
@@ -380,6 +383,11 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
             {aggregated.hasDirect && (
               <p className="mt-2.5 text-[11px] text-amber-700 dark:text-amber-300">
                 Baris bertipe PPN Direct dihitung dengan PPN Claim Rp 0 (sudah termasuk di nilai kwitansi), sementara pengurangan kuota program memakai DPP murni.
+              </p>
+            )}
+            {aggregated.hasTanpaPpn && (
+              <p className="mt-1.5 text-[11px] text-ink-10">
+                Baris bertipe Tanpa PPN tidak dikenakan PPN (PPN Claim Rp 0; Total Claim = DPP - PPh).
               </p>
             )}
           </div>

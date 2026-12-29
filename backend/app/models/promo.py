@@ -37,7 +37,7 @@ class Promo(db.Model):
     budget_gross: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
     is_ppn_included: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     ppn_type: Mapped[str] = mapped_column(
-        String(20), default="PPN_KELUARAN", server_default="PPN_KELUARAN", nullable=False
+        String(40), default="PPN_KELUARAN", server_default="PPN_KELUARAN", nullable=False
     )
     ppn_rate: Mapped[float] = mapped_column(Numeric(5, 2), default=11.0, nullable=False)
     budget_dpp: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
@@ -86,7 +86,7 @@ class Promo(db.Model):
             name="promo_max_entri_check",
         ),
         CheckConstraint(
-            "ppn_type IN ('PPN_KELUARAN', 'PPN_MASUKAN', 'PPN_DIRECT')",
+            "ppn_type IN ('PPN_KELUARAN', 'PPN_MASUKAN', 'PPN_DIRECT', 'TANPA_PPN', 'PPN_MASUKAN_SELL_OUT_FFI')",
             name="promo_ppn_type_check",
         ),
     )
@@ -142,7 +142,7 @@ class PromoEntri(db.Model):
 
     nominal: Mapped[float] = mapped_column(Numeric(18, 2), nullable=False)
     is_ppn_included: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
-    ppn_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    ppn_type: Mapped[str | None] = mapped_column(String(40), nullable=True)
     ppn_rate: Mapped[float | None] = mapped_column(Numeric(5, 2), nullable=True)
     dpp_amount: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
     ppn_amount: Mapped[float | None] = mapped_column(Numeric(18, 2), nullable=True)
@@ -201,7 +201,7 @@ class PromoEntri(db.Model):
             name="entri_source_check",
         ),
         CheckConstraint(
-            "ppn_type IS NULL OR ppn_type IN ('PPN_KELUARAN', 'PPN_MASUKAN', 'PPN_DIRECT')",
+            "ppn_type IS NULL OR ppn_type IN ('PPN_KELUARAN', 'PPN_MASUKAN', 'PPN_DIRECT', 'TANPA_PPN', 'PPN_MASUKAN_SELL_OUT_FFI')",
             name="entri_ppn_type_check",
         ),
     )

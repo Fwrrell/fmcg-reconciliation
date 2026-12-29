@@ -14,18 +14,26 @@ export const PROMO_TYPE_LABEL: Record<string, string> = {
   REMOVAL: "Removal",
 };
 
-export type PpnType = "PPN_KELUARAN" | "PPN_MASUKAN" | "PPN_DIRECT";
+export type PpnType =
+  | "PPN_KELUARAN"
+  | "PPN_MASUKAN"
+  | "PPN_DIRECT"
+  | "TANPA_PPN"
+  | "PPN_MASUKAN_SELL_OUT_FFI";
 
 export const PPN_TYPE_OPTIONS: { value: PpnType; label: string }[] = [
   { value: "PPN_KELUARAN", label: "PPN Keluaran (Exclude PPN / DPP)" },
   { value: "PPN_MASUKAN", label: "PPN Masukan (Include PPN & PPh)" },
   { value: "PPN_DIRECT", label: "PPN Direct (Include PPN, Tanpa PPN di Claim)" },
+  { value: "TANPA_PPN", label: "Tanpa PPN (Non-PKP / Bebas PPN)" },
 ];
 
 export const PPN_TYPE_LABEL: Record<string, string> = {
   PPN_KELUARAN: "PPN Keluaran",
   PPN_MASUKAN: "PPN Masukan",
   PPN_DIRECT: "PPN Direct",
+  TANPA_PPN: "Tanpa PPN",
+  PPN_MASUKAN_SELL_OUT_FFI: "PPN Masukan Sell Out FFI",
 };
 
 export type PromoType = (typeof PROMO_TYPES)[number]["value"];

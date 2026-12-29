@@ -1,4 +1,5 @@
 import { api } from "@/services/api";
+import type { PpnType } from "@/types/promo";
 
 export interface DivisionItem {
   id: string;
@@ -27,10 +28,18 @@ export interface AdminTaxSettings {
   divisions: DivisionItem[];
 }
 
+export interface TaxOptionPpnType {
+  value: PpnType;
+  label: string;
+  is_ppn_included: boolean;
+  description?: string;
+}
+
 export interface TaxOptionsResponse {
   global_ppn_rate: number;
   ppn_rate_override: number | null;
   effective_ppn_rate: number;
+  ppn_types: TaxOptionPpnType[];
   pph_rates: PphRateItem[];
 }
 

@@ -42,12 +42,17 @@ from app.services.promo_service import (
     resolve_pph_choice,
     resolve_ppn_type_input,
 )
-from app.services.setting_service import get_effective_ppn_rate
+from app.services.setting_service import (
+    get_effective_ppn_rate,
+    validate_ppn_type_for_division,
+)
 from app.utils.money import (
     ALLOWED_PPN_TYPES,
+    budget_gross_from_tax_breakdown,
     calculate_claim_from_dpp,
     calculate_dpp,
     calculate_tax_breakdown,
+    is_ppn_inclusive_type,
     normalize_promo_code,
     quantize_money,
 )
@@ -342,8 +347,12 @@ def update_master(promo_id):
     if "is_claimable" in payload:
         promo.is_claimable = bool(payload["is_claimable"])
     if "ppn_type" in payload:
-        promo.ppn_type = resolve_ppn_type_input(payload.get("ppn_type"), default=promo.ppn_type or "PPN_KELUARAN")
-        promo.is_ppn_included = promo.ppn_type != "PPN_KELUARAN"
+        next_ppn_type = resolve_ppn_type_input(
+            payload.get("ppn_type"), default=promo.ppn_type or "PPN_KELUARAN"
+        )
+        validate_ppn_type_for_division(next_ppn_type, promo.division_id)
+        promo.ppn_type = next_ppn_type
+        promo.is_ppn_included = is_ppn_inclusive_type(promo.ppn_type)
     elif "is_ppn_included" in payload:
         promo.is_ppn_included = bool(payload["is_ppn_included"])
         promo.ppn_type = "PPN_MASUKAN" if promo.is_ppn_included else "PPN_KELUARAN"
@@ -413,7 +422,7 @@ def update_master(promo_id):
     if has_pos_dpp and not has_pos_gross:
         bd = calculate_claim_from_dpp(bd_val, cur_ppn_type, ppn_rate_dec, pph_rate_dec)
         promo.budget_dpp = float(bd.dpp)
-        promo.budget_gross = float(bd.dpp if cur_ppn_type == "PPN_KELUARAN" else bd.claim_total)
+        promo.budget_gross = float(budget_gross_from_tax_breakdown(bd))
         promo.ppn_amount = float(bd.ppn_included_info)
         promo.pph_amount = float(bd.pph_amount)
         promo.is_budget_locked = True if explicit_lock is None else explicit_lock
@@ -444,7 +453,7 @@ def update_master(promo_id):
         elif tax_changed and promo.budget_dpp is not None and float(promo.budget_dpp) > 0:
             bd = calculate_claim_from_dpp(promo.budget_dpp, cur_ppn_type, ppn_rate_dec, pph_rate_dec)
             promo.budget_dpp = float(bd.dpp)
-            promo.budget_gross = float(bd.dpp if cur_ppn_type == "PPN_KELUARAN" else bd.claim_total)
+            promo.budget_gross = float(budget_gross_from_tax_breakdown(bd))
             promo.ppn_amount = float(bd.ppn_included_info)
             promo.pph_amount = float(bd.pph_amount)
         elif explicit_lock is False:
@@ -792,6 +801,7 @@ def approve_entri(entri_id):
         raw_ppn_type,
         default=(promo_master.ppn_type if promo_master and promo_master.ppn_type else "PPN_KELUARAN"),
     )
+    validate_ppn_type_for_division(target_ppn_type, entri.division_id)
 
     if "pph_rate_id" in payload:
         pph_id, pph_rate_dec = resolve_pph_choice(
@@ -814,7 +824,7 @@ def approve_entri(entri_id):
     bd = calculate_tax_breakdown(entri.nominal, target_ppn_type, ppn_rate_dec, pph_rate_dec)
 
     entri.ppn_type = target_ppn_type
-    entri.is_ppn_included = target_ppn_type != "PPN_KELUARAN"
+    entri.is_ppn_included = is_ppn_inclusive_type(target_ppn_type)
     entri.ppn_rate = float(ppn_rate_dec)
     entri.dpp_amount = float(bd.dpp)
     entri.ppn_amount = float(bd.ppn_included_info)
@@ -853,7 +863,7 @@ def approve_entri(entri_id):
         tax_synced = False
         if getattr(promo_master, "ppn_type", None) is None or was_newly_formed or is_kwitansi_auto_promo:
             promo_master.ppn_type = target_ppn_type
-            promo_master.is_ppn_included = target_ppn_type != "PPN_KELUARAN"
+            promo_master.is_ppn_included = is_ppn_inclusive_type(target_ppn_type)
             promo_master.ppn_rate = float(ppn_rate_dec)
             promo_master.pph_rate_id = pph_id
             promo_master.pph_rate = float(pph_rate_dec)
@@ -874,7 +884,7 @@ def approve_entri(entri_id):
                     promo_master.budget_dpp, target_ppn_type, ppn_rate_dec, pph_rate_dec
                 )
                 promo_master.budget_gross = float(
-                    p_bd.dpp if target_ppn_type == "PPN_KELUARAN" else p_bd.claim_total
+                    budget_gross_from_tax_breakdown(p_bd)
                 )
                 promo_master.ppn_amount = float(p_bd.ppn_included_info)
                 promo_master.pph_amount = float(p_bd.pph_amount)

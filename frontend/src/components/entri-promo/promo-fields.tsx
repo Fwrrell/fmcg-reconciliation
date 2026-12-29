@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Info, PenLine, ReceiptText } from "lucide-react";
 import { checkMasterPromoCode } from "@/services/promo";
-import { getTaxOptions, type PphRateItem } from "@/services/admin";
+import { getTaxOptions, type PphRateItem, type TaxOptionPpnType } from "@/services/admin";
 import {
   FormItem,
   FormLabel,
@@ -60,6 +60,13 @@ export function PromoFields({
   const [checkResult, setCheckResult] = useState<CheckMasterPromoCodeResult | null>(null);
   const [effectivePpnRate, setEffectivePpnRate] = useState<number>(11);
   const [pphRates, setPphRates] = useState<PphRateItem[]>([]);
+  const [ppnTypes, setPpnTypes] = useState<TaxOptionPpnType[]>(
+    PPN_TYPE_OPTIONS.map((o) => ({
+      value: o.value,
+      label: o.label,
+      is_ppn_included: o.value === "PPN_MASUKAN" || o.value === "PPN_DIRECT",
+    })),
+  );
 
   useEffect(() => {
     if (!divisionId) return;
@@ -69,6 +76,12 @@ export function PromoFields({
         if (cancelled) return;
         setEffectivePpnRate(opts.effective_ppn_rate);
         setPphRates(opts.pph_rates);
+        if (opts.ppn_types?.length) {
+          setPpnTypes(opts.ppn_types);
+          if (values.ppnType && !opts.ppn_types.some((t) => t.value === values.ppnType)) {
+            onChange({ ppnType: "PPN_KELUARAN" }, "master");
+          }
+        }
         if (!values.pphRateId) {
           const def = opts.pph_rates.find((r) => r.is_default) ?? opts.pph_rates[0];
           if (def) onChange({ pphRateId: def.id }, "master");
@@ -441,7 +454,7 @@ export function PromoFields({
               <Select
                 id="promo-ppn-type"
                 value={values.ppnType || "PPN_KELUARAN"}
-                options={PPN_TYPE_OPTIONS}
+                options={ppnTypes.map((opt) => ({ value: opt.value, label: opt.label }))}
                 disabled={disabled}
                 error={Boolean(errors?.ppnType)}
                 onChange={(event) =>
@@ -499,7 +512,9 @@ export function PromoFields({
                 ? "PPN (Menunggu Approval)"
                 : effectivePpnType === "PPN_DIRECT"
                   ? "PPN Info (Claim Rp 0)"
-                  : `PPN (${effectivePpnRate}%)`}
+                  : effectivePpnType === "TANPA_PPN"
+                    ? "PPN (Tanpa PPN / 0%)"
+                    : `PPN (${effectivePpnRate}%)`}
             </dt>
             <dd className="tabular mt-0.5 text-sm font-medium text-ink-12">
               {formatRupiah(breakdown.ppnIncludedInfo)}
