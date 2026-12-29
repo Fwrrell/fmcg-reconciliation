@@ -1009,9 +1009,14 @@ export default function ImportReviewPage() {
               ) : (
                 <>
                   Semua entri valid dalam batch ini telah resmi tersimpan dalam
-                  database promo &amp; klaim ({createdPromos} master promo baru
-                  {updatedPromos > 0 ? `, ${updatedPromos} diperbarui` : ""}
-                  {skippedPromos > 0 ? `, ${skippedPromos} dilewati` : ""},{" "}
+                  database promo &amp; klaim (
+                  {(!isKwitansiBp || createdPromos > 0) && (
+                    <>
+                      {createdPromos} master promo baru
+                      {updatedPromos > 0 ? `, ${updatedPromos} diperbarui` : ""}
+                      {skippedPromos > 0 ? `, ${skippedPromos} dilewati` : ""},{" "}
+                    </>
+                  )}
                   {createdEntries} entri).
                 </>
               )}
@@ -1513,25 +1518,54 @@ export default function ImportReviewPage() {
                     </td>
                     <td className="px-3 py-2.5 font-mono font-medium text-ink-12">
                       {isKwitansiBp && canEditRows && !r.is_ignored ? (
-                        <div className="min-w-[210px]">
+                        <div className="min-w-[220px] space-y-1">
                           <SearchableSelect
                             options={masterPromoOptions}
                             value={r.resolved_promo_id ?? ""}
                             onChange={(val) =>
                               void handleAssignMasterPromo(r, val)
                             }
-                            placeholder="Pilih Master Promo..."
+                            allowEmpty
+                            emptyLabel={
+                              parsed.no_bp || parsed.kode_promo
+                                ? `Auto-create (${String(parsed.no_bp || parsed.kode_promo)})`
+                                : "Pilih Master Promo..."
+                            }
+                            placeholder={
+                              parsed.no_bp || parsed.kode_promo
+                                ? `Auto-create (${String(parsed.no_bp || parsed.kode_promo)})`
+                                : "Pilih Master Promo..."
+                            }
                             searchPlaceholder="Cari kode / nama promo..."
                             emptyText="Master Promo tidak ditemukan."
                             disabled={rowUpdatingId === r.id}
                           />
+                          {!r.resolved_promo_id && parsed.will_auto_create_promo && (
+                            <div className="inline-flex items-center rounded border border-sky-300/60 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:text-sky-300">
+                              Auto-create Master:{" "}
+                              {String(parsed.no_bp || parsed.kode_promo)}
+                            </div>
+                          )}
+                        </div>
+                      ) : isKwitansiBp ? (
+                        <div className="space-y-1">
+                          <div>
+                            {parsed.matched_kode_promo ||
+                              parsed.kode_promo ||
+                              parsed.no_bp ||
+                              "–"}
+                          </div>
+                          {!r.resolved_promo_id && parsed.will_auto_create_promo && (
+                            <div className="inline-flex items-center rounded border border-sky-300/60 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:text-sky-300">
+                              Auto-create Master:{" "}
+                              {String(parsed.no_bp || parsed.kode_promo)}
+                            </div>
+                          )}
                         </div>
                       ) : (
                         (isBr4
                           ? parsed.no_cn
-                          : isKwitansiBp
-                            ? parsed.matched_kode_promo || parsed.kode_promo
-                            : parsed.kode_promo) || "–"
+                          : parsed.kode_promo) || "–"
                       )}
                     </td>
                     <td
@@ -1584,8 +1618,22 @@ export default function ImportReviewPage() {
                       {(isBr4 ? parsed.reference : parsed.outlet_name) || "–"}
                     </td>
                     <td className="px-3 py-2.5 font-mono text-ink-11">
-                      {(isBr4 ? parsed.document_number : parsed.no_dokumen) ||
-                        "–"}
+                      {isBr4 ? (
+                        parsed.document_number || "–"
+                      ) : isKwitansiBp ? (
+                        <div>
+                          <div>{parsed.no_bp || parsed.no_dokumen || "–"}</div>
+                          {parsed.no_dokumen &&
+                            parsed.no_bp &&
+                            parsed.no_dokumen !== parsed.no_bp && (
+                              <div className="text-[10px] text-ink-9">
+                                Kwitansi: {String(parsed.no_dokumen)}
+                              </div>
+                            )}
+                        </div>
+                      ) : (
+                        parsed.no_dokumen || "–"
+                      )}
                     </td>
                     <td className="px-3 py-2.5 text-right tabular font-medium text-ink-12">
                       {nominal != null

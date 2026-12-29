@@ -327,11 +327,11 @@ def create_staging_batch(
                 )
             )
 
-    # Jika file tipe Kwitansi Excel (No. BP / No. Kwitansi) -> staging Entri Promo
+    # Jika file tipe Kwitansi Excel (No. BP sebagai Kode Master Promo) -> staging Entri Promo
     elif file_type == "KWITANSI_BP" and "entries" in parsed_payload:
         code_map, alias_map, name_map = _build_division_promo_lookup(division_id)
         existing_docs = _existing_active_doc_norms(division_id)
-        seen_docs: set[str] = set()
+        seen_docs: set[Any] = set()
         effective_ppn = get_effective_ppn_rate(division_id)
         default_pph = get_zero_pph_rate()
         default_pph_id = default_pph.id if isinstance(default_pph, PphRate) else None
@@ -344,6 +344,8 @@ def create_staging_batch(
             val_status = "VALID"
             val_msg: Optional[str] = None
             is_ignored = False
+            has_no_bp = bool(str(e.get("no_bp") or e.get("kode_promo") or "").strip())
+            will_auto_create = False
 
             if row_status == "ERROR":
                 val_status = "ERROR"
@@ -352,23 +354,28 @@ def create_staging_batch(
                 matched_promo, match_note = _resolve_promo_for_kwitansi(
                     e, code_map, alias_map, name_map
                 )
-                doc_norm = _norm_doc_no(e.get("no_dokumen"))
                 warnings: List[str] = []
-                if matched_promo is None:
+                if matched_promo is not None:
+                    will_auto_create = False
+                elif has_no_bp:
+                    will_auto_create = True
+                else:
                     warnings.append(
                         match_note
-                        or f"Master Promo untuk '{e.get('nama_promo') or e.get('kode_promo')}' belum terdaftar."
+                        or "No. BP kosong — pilih Master Promo secara manual atau abaikan baris."
                     )
-                if doc_norm:
-                    if doc_norm in existing_docs:
+
+                doc_sig = _kwitansi_doc_signature(e)
+                if doc_sig is not None:
+                    if doc_sig in existing_docs or (doc_sig[0] == "BP" and ("KW", doc_sig[1]) in existing_docs):
                         warnings.append(
                             f"No. BP / Kwitansi '{e.get('no_dokumen')}' sudah terdaftar di Entri Promo."
                         )
-                    elif doc_norm in seen_docs:
+                    elif doc_sig in seen_docs:
                         warnings.append(
                             f"Duplikat No. BP / Kwitansi '{e.get('no_dokumen')}' di dalam file ini."
                         )
-                    seen_docs.add(doc_norm)
+                    seen_docs.add(doc_sig)
 
                 if warnings:
                     val_status = "WARNING"
@@ -377,6 +384,7 @@ def create_staging_batch(
             parsed_row = _enrich_staging_tax_fields(
                 {
                     **e,
+                    "will_auto_create_promo": will_auto_create,
                     "matched_kode_promo": matched_promo.kode_promo
                     if matched_promo
                     else None,
@@ -546,9 +554,33 @@ def _build_division_promo_lookup(
     return code_map, alias_map, name_map
 
 
-def _existing_active_doc_norms(division_id: uuid.UUID) -> set[str]:
-    docs = (
-        db.session.query(PromoEntri.no_dokumen)
+def _kwitansi_doc_signature(entry: Dict[str, Any]) -> Optional[Tuple[str, ...]]:
+    """Build duplicate-detection key without flagging distinct outlets sharing one No. BP."""
+    doc_norm = _norm_doc_no(entry.get("no_dokumen"))
+    if not doc_norm:
+        return None
+    raw_kw = str(
+        entry.get("no_kwitansi")
+        or (entry.get("raw_data") or {}).get("no_kwitansi")
+        or ""
+    ).strip()
+    if raw_kw:
+        return ("KW", doc_norm)
+    outlet_norm = _norm_promo_name(entry.get("outlet_name"))
+    periode_norm = str(entry.get("periode_month") or "").strip()
+    nom_dec = _safe_decimal(entry.get("nominal"))
+    return ("BP", doc_norm, outlet_norm, periode_norm, f"{nom_dec:.2f}")
+
+
+def _existing_active_doc_norms(division_id: uuid.UUID) -> set[Any]:
+    rows = (
+        db.session.query(
+            PromoEntri.no_dokumen,
+            PromoEntri.outlet_name,
+            PromoEntri.periode_month,
+            PromoEntri.nominal,
+            PromoEntri.provenance,
+        )
         .filter(
             PromoEntri.division_id == division_id,
             PromoEntri.status.in_(ACTIVE_STATUSES),
@@ -556,7 +588,19 @@ def _existing_active_doc_norms(division_id: uuid.UUID) -> set[str]:
         )
         .all()
     )
-    return {_norm_doc_no(row[0]) for row in docs if _norm_doc_no(row[0])}
+    sigs: set[Any] = set()
+    for no_dokumen, outlet_name, periode_month, nominal, provenance in rows:
+        doc_norm = _norm_doc_no(no_dokumen)
+        if not doc_norm:
+            continue
+        prov = provenance if isinstance(provenance, dict) else {}
+        if prov.get("no_kwitansi") or not prov.get("no_bp"):
+            sigs.add(("KW", doc_norm))
+        outlet_norm = _norm_promo_name(outlet_name)
+        periode_norm = str(periode_month or "").strip()
+        nom_dec = quantize_money(nominal if nominal is not None else 0)
+        sigs.add(("BP", doc_norm, outlet_norm, periode_norm, f"{nom_dec:.2f}"))
+    return sigs
 
 
 def _resolve_promo_for_kwitansi(
@@ -565,37 +609,22 @@ def _resolve_promo_for_kwitansi(
     alias_map: Dict[str, Promo],
     name_map: Dict[str, List[Promo]],
 ) -> Tuple[Optional[Promo], Optional[str]]:
+    no_bp = str(entry.get("no_bp") or "").strip()
     kode_candidate = str(entry.get("kode_promo") or "").strip()
-    nama_candidate = str(entry.get("nama_promo") or "").strip()
-    jenis_hint = str(entry.get("jenis_promo") or "").strip().upper()
 
-    for cand in (kode_candidate, nama_candidate):
+    for cand in (no_bp, kode_candidate):
         norm = normalize_promo_code(cand)
         if norm and norm in code_map:
             return code_map[norm], None
         if norm and norm in alias_map:
             return alias_map[norm], None
 
-    name_key = _norm_promo_name(nama_candidate)
-    if name_key and name_key in name_map:
-        matches = name_map[name_key]
-        if len(matches) == 1:
-            return matches[0], None
-        filtered = [m for m in matches if not m.is_hidden]
-        if jenis_hint:
-            by_type = [m for m in filtered if m.jenis_promo == jenis_hint]
-            if len(by_type) == 1:
-                return by_type[0], None
-        if len(filtered) == 1:
-            return filtered[0], None
-        return (
-            None,
-            f"Ditemukan {len(matches)} Master Promo bernama '{nama_candidate}'. Pilih Master Promo secara manual.",
-        )
+    if no_bp or kode_candidate:
+        return None, None
 
     return (
         None,
-        f"Master Promo untuk '{nama_candidate or kode_candidate}' belum terdaftar.",
+        "No. BP kosong — pilih Master Promo secara manual atau abaikan baris.",
     )
 
 
@@ -1341,7 +1370,7 @@ def post_staging_batch(
         created_usages_count = 1
         created_usage_id = str(usage.id)
 
-    # 5. Kasus KWITANSI_BP -> Posting ke Entri Promo (terhubung ke Master Promo existing)
+    # 5. Kasus KWITANSI_BP -> Posting ke Entri Promo (match atau auto-create Master Promo dari No. BP)
     elif target_file_type == "KWITANSI_BP":
         eligible_rows = [r for r in rows if r.validation_status != "ERROR"]
         if not eligible_rows:
@@ -1350,6 +1379,9 @@ def post_staging_batch(
             )
 
         code_map, alias_map, name_map = _build_division_promo_lookup(batch.division_id)
+        default_ppn_rate = get_effective_ppn_rate(batch.division_id)
+        auto_promo_cache: Dict[str, Promo] = {}
+        auto_created_promo_ids: set[uuid.UUID] = set()
         resolved_pairs: List[Tuple[ImportRow, Promo]] = []
         unresolved_labels: List[str] = []
 
@@ -1365,11 +1397,73 @@ def post_staging_batch(
                     p_data, code_map, alias_map, name_map
                 )
             if promo is None:
-                unresolved_labels.append(
-                    f"Baris {r.row_index} ({p_data.get('no_dokumen') or p_data.get('nama_promo') or '-'})"
-                )
-            else:
-                resolved_pairs.append((r, promo))
+                raw_no_bp = str(p_data.get("no_bp") or p_data.get("kode_promo") or "").strip()
+                bp_norm = normalize_promo_code(raw_no_bp)
+                if not bp_norm:
+                    unresolved_labels.append(
+                        f"Baris {r.row_index} ({p_data.get('no_dokumen') or p_data.get('nama_promo') or '-'})"
+                    )
+                    continue
+                if bp_norm in auto_promo_cache:
+                    promo = auto_promo_cache[bp_norm]
+                else:
+                    jenis_promo = str(p_data.get("jenis_promo") or "OFF_INVOICE").strip().upper()
+                    row_ppn_type = resolve_ppn_type_input(
+                        p_data.get("ppn_type"),
+                        is_ppn_included_fallback=p_data.get("is_ppn_included"),
+                        default="PPN_KELUARAN",
+                    )
+                    row_ppn_rate = (
+                        quantize_money(p_data["ppn_rate"])
+                        if p_data.get("ppn_rate") is not None
+                        else default_ppn_rate
+                    )
+                    pph_id, pph_rate_dec = resolve_pph_choice(
+                        p_data.get("pph_rate_id"), fallback_default=False
+                    )
+                    # Promo.ppn_type is NOT NULL in DB; use PPN_KELUARAN placeholder on OFF_INVOICE
+                    # so Admin approval curates and syncs final tax onto the auto-created Promo.
+                    initial_promo_ppn_type = (
+                        "PPN_KELUARAN" if jenis_promo == "OFF_INVOICE" else row_ppn_type
+                    )
+                    promo = Promo(
+                        division_id=batch.division_id,
+                        jenis_promo=jenis_promo,
+                        kode_promo=raw_no_bp[:100],
+                        kode_promo_norm=bp_norm[:100],
+                        nama_promo=str(p_data.get("nama_promo") or raw_no_bp).strip()[:255],
+                        periode_type="MONTH",
+                        periode_month=p_data.get("periode_month"),
+                        budget_gross=None,
+                        budget_dpp=None,
+                        is_ppn_included=(initial_promo_ppn_type != "PPN_KELUARAN"),
+                        ppn_type=initial_promo_ppn_type,
+                        ppn_rate=float(row_ppn_rate),
+                        pph_rate_id=pph_id,
+                        pph_rate=float(pph_rate_dec),
+                        allow_multi_entri=True,
+                        max_entri=None,
+                        is_budget_locked=False,
+                        status="APPROVED",
+                        created_by=user_id,
+                    )
+                    db.session.add(promo)
+                    db.session.flush()
+                    PromoService.log_audit(
+                        "promo",
+                        promo.id,
+                        "CREATE",
+                        user_id,
+                        batch.division_id,
+                        field="source",
+                        new_value=f"KWITANSI_BP_EXCEL:{promo.kode_promo}",
+                    )
+                    auto_promo_cache[bp_norm] = promo
+                    code_map[bp_norm] = promo
+                    auto_created_promo_ids.add(promo.id)
+                    created_promos_count += 1
+
+            resolved_pairs.append((r, promo))
 
         if unresolved_labels:
             preview = ", ".join(unresolved_labels[:5])
@@ -1379,8 +1473,8 @@ def post_staging_batch(
                 else ""
             )
             raise ValueError(
-                f"Master Promo belum ditemukan untuk {preview}{suffix}. "
-                "Daftarkan Master Promo terlebih dahulu, pilih Master Promo pada baris terkait, atau abaikan baris tersebut."
+                f"No. BP kosong untuk {preview}{suffix}. "
+                "Pilih Master Promo pada baris terkait atau abaikan baris tersebut sebelum posting."
             )
 
         rows_by_promo: Dict[uuid.UUID, List[Tuple[ImportRow, Promo]]] = {}
@@ -1403,10 +1497,10 @@ def post_staging_batch(
 
         submitted_now = datetime.now(timezone.utc)
         touched_promo_ids: List[uuid.UUID] = []
-        default_ppn_rate = get_effective_ppn_rate(batch.division_id)
         for promo_id, group in rows_by_promo.items():
             touched_promo_ids.append(promo_id)
             promo_obj = group[0][1]
+            is_auto_promo = promo_id in auto_created_promo_ids
             for r, _ in group:
                 p_data = r.parsed_data or {}
                 nominal_dec = quantize_money(Decimal(str(p_data.get("nominal") or 0)))
@@ -1452,7 +1546,9 @@ def post_staging_batch(
                         "import_batch_id": str(batch.id),
                         "filename": batch.filename,
                         "source": "KWITANSI_BP_EXCEL",
+                        "auto_created_promo": is_auto_promo,
                         "no_bp": p_data.get("no_bp"),
+                        "no_kwitansi": p_data.get("no_kwitansi"),
                         "nominal_kwitansi": p_data.get("nominal_kwitansi"),
                         "nominal_adj": p_data.get("nominal_adj"),
                         "nsfp_no": p_data.get("nsfp_no"),
@@ -1907,6 +2003,7 @@ def update_staging_row_item(
             row.resolved_promo_id = promo.id
             row.parsed_data = {
                 **(row.parsed_data or {}),
+                "will_auto_create_promo": False,
                 "matched_kode_promo": promo.kode_promo,
                 "matched_nama_promo": promo.nama_promo,
                 "resolved_promo_id": str(promo.id),
@@ -1918,9 +2015,12 @@ def update_staging_row_item(
                 row.validation_status = "VALID"
                 row.validation_message = None
         else:
+            cur_p = row.parsed_data or {}
+            has_no_bp = bool(str(cur_p.get("no_bp") or cur_p.get("kode_promo") or "").strip())
             row.resolved_promo_id = None
             row.parsed_data = {
-                **(row.parsed_data or {}),
+                **cur_p,
+                "will_auto_create_promo": batch.file_type == "KWITANSI_BP" and has_no_bp,
                 "matched_kode_promo": None,
                 "matched_nama_promo": None,
                 "resolved_promo_id": None,
@@ -1928,10 +2028,14 @@ def update_staging_row_item(
             if (
                 not row.is_ignored
                 and batch.file_type == "KWITANSI_BP"
-                and (row.parsed_data or {}).get("row_status") != "ERROR"
+                and cur_p.get("row_status") != "ERROR"
             ):
-                row.validation_status = "WARNING"
-                row.validation_message = "Master Promo belum dipilih."
+                if has_no_bp:
+                    row.validation_status = "VALID"
+                    row.validation_message = None
+                else:
+                    row.validation_status = "WARNING"
+                    row.validation_message = "No. BP kosong — pilih Master Promo secara manual atau abaikan baris."
 
     if "resolved_claim_id" in payload:
         raw_claim_id = payload.get("resolved_claim_id")
@@ -2032,7 +2136,8 @@ def update_staging_row_item(
             if p_data.get("row_status") == "ERROR":
                 row.validation_status = "ERROR"
             elif batch.file_type == "KWITANSI_BP" and row.resolved_promo_id is None:
-                row.validation_status = "WARNING"
+                has_no_bp = bool(str(p_data.get("no_bp") or p_data.get("kode_promo") or "").strip())
+                row.validation_status = "VALID" if has_no_bp else "WARNING"
             elif (
                 batch.file_type == "CN_BR4"
                 and p_data.get("is_cn")

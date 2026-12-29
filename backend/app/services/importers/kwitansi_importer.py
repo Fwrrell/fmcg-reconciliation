@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import openpyxl
 
-from app.utils.money import quantize_money
+from app.utils.money import normalize_promo_code, quantize_money
 
 _EXCEL_ERRORS = {
     "#N/A",
@@ -223,7 +223,14 @@ def _detect_headers(grid: List[List[Any]]) -> Tuple[Optional[int], Dict[str, int
         row_norm = [_norm_text(v) for v in grid[idx]]
         next_norm = [_norm_text(v) for v in grid[idx + 1]] if idx + 1 < len(grid) else []
 
-        has_bp = any("no. bp" in h or "no bp" in h or "no kwitansi" in h or "no. kwitansi" in h for h in row_norm)
+        has_bp = any(
+            "no. bp" in h
+            or "no bp" in h
+            or "nomor bp" in h
+            or "no kwitansi" in h
+            or "no. kwitansi" in h
+            for h in row_norm
+        )
         has_nama = any("nama promo" in h or "program" in h for h in row_norm)
         has_kwitansi_group = any("nilai kwitansi" in h or "nominal kwitansi" in h for h in row_norm)
         if not (has_bp and (has_nama or has_kwitansi_group)):
@@ -245,7 +252,12 @@ def _detect_headers(grid: List[List[Any]]) -> Tuple[Optional[int], Dict[str, int
 
             if top in ("bulan", "periode", "month") and "bulan" not in col_map:
                 col_map["bulan"] = c
-            elif ("no. bp" in top or "no bp" in top or top == "bp") and "no_bp" not in col_map:
+            elif (
+                "no. bp" in top
+                or "no bp" in top
+                or "nomor bp" in top
+                or top == "bp"
+            ) and "no_bp" not in col_map:
                 col_map["no_bp"] = c
             elif ("no. kwitansi" in top or "no kwitansi" in top or "no dokumen" in top) and "no_kwitansi" not in col_map:
                 col_map["no_kwitansi"] = c
@@ -364,7 +376,9 @@ def parse_kwitansi_excel(
             ppn_val = _parse_money(mapped.get("nsfp_ppn"))
             pph_val = _parse_money(mapped.get("pph_nominal"))
 
-            has_descriptive_data = bool(raw_toko or raw_nama or raw_kode or raw_type or raw_nsfp_no)
+            has_descriptive_data = bool(
+                raw_toko or raw_nama or raw_kode or raw_type or raw_nsfp_no or raw_kw
+            )
             has_nonzero_money = any(
                 val is not None and val != Decimal("0.00")
                 for val in (nom_kw, nom_adj, dpp_val, ppn_val, pph_val)
@@ -376,7 +390,10 @@ def parse_kwitansi_excel(
                 skipped_template_count += 1
                 continue
 
-            no_dokumen = raw_bp or raw_kw
+            kode_promo_val = raw_bp or raw_kode
+            kode_promo_norm = normalize_promo_code(kode_promo_val) if kode_promo_val else ""
+            no_dokumen = raw_kw or raw_bp
+            nama_promo_val = raw_nama or raw_bp or raw_kode
             periode_month = _parse_periode_month(mapped.get("bulan"), default_year)
             jenis_promo = _resolve_jenis_promo(raw_type, default_jenis_promo)
 
@@ -388,12 +405,10 @@ def parse_kwitansi_excel(
             row_error: Optional[str] = None
             if err_fields:
                 row_error = f"Terdapat error Excel ({', '.join(err_fields)}) pada baris ini."
-            elif not no_dokumen:
-                row_error = "No. BP / No. Kwitansi kosong."
             elif nominal_dec is None or nominal_dec <= Decimal("0.00"):
                 row_error = "Nominal Kwitansi harus lebih dari 0."
-            elif not (raw_kode or raw_nama):
-                row_error = "Nama Promo / Kode Promo wajib diisi."
+            elif not (raw_bp or raw_kw or raw_kode or raw_nama):
+                row_error = "No. BP dan Nama Promo kosong."
             elif pph_val is not None and pph_val < Decimal("0.00"):
                 row_error = "Nominal PPh tidak boleh negatif."
 
@@ -419,13 +434,15 @@ def parse_kwitansi_excel(
                     "bulan": str(mapped.get("bulan") or "").strip(),
                     "periode_month": periode_month,
                     "no_bp": raw_bp,
-                    "no_dokumen": no_dokumen,
+                    "no_kwitansi": raw_kw or None,
+                    "no_dokumen": no_dokumen or None,
                     "type": raw_type,
                     "jenis_promo": jenis_promo,
                     "kriteria": raw_type or jenis_promo,
                     "outlet_name": raw_toko or None,
-                    "kode_promo": raw_kode or raw_nama,
-                    "nama_promo": raw_nama or raw_kode,
+                    "kode_promo": kode_promo_val,
+                    "kode_promo_norm": kode_promo_norm,
+                    "nama_promo": nama_promo_val,
                     "nominal_kwitansi": float(nom_kw) if nom_kw is not None else None,
                     "nominal_adj": float(adj_amount_dec),
                     "nominal": float(nominal_dec) if nominal_dec is not None else None,

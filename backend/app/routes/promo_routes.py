@@ -836,8 +836,22 @@ def approve_entri(entri_id):
 
     if promo_master:
         was_newly_formed = promo_master.status == "DRAFT" and not getattr(promo_master, "is_budget_locked", False)
+        is_kwitansi_auto_promo = (
+            not getattr(promo_master, "is_budget_locked", False)
+            and bool((entri.provenance or {}).get("auto_created_promo"))
+            and (
+                db.session.query(PromoEntri.id)
+                .filter(
+                    PromoEntri.promo_id == promo_master.id,
+                    PromoEntri.status == "APPROVED",
+                    PromoEntri.id != entri.id,
+                )
+                .first()
+                is None
+            )
+        )
         tax_synced = False
-        if getattr(promo_master, "ppn_type", None) is None or was_newly_formed:
+        if getattr(promo_master, "ppn_type", None) is None or was_newly_formed or is_kwitansi_auto_promo:
             promo_master.ppn_type = target_ppn_type
             promo_master.is_ppn_included = target_ppn_type != "PPN_KELUARAN"
             promo_master.ppn_rate = float(ppn_rate_dec)

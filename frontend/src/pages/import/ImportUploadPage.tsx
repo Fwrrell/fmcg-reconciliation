@@ -268,6 +268,11 @@ export default function ImportUploadPage() {
                       : "Pilih On Invoice (kolom promo_claim_amount) atau Cash (kolom promo_claim_balance); nilai diimpor sebagai DPP / non-PPN."}
                 </p>
               )}
+              {fileProfile === "KWITANSI_BP" && (
+                <p className="text-[11px] text-ink-9">
+                  No. BP otomatis dipakai sebagai Kode Master Promo (dibuat otomatis jika belum ada).
+                </p>
+              )}
             </div>
           )}
         </div>
