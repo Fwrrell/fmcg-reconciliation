@@ -11,6 +11,7 @@ import { getTaxOptions, type PphRateItem, type TaxOptionPpnType } from "@/servic
 import {
   PPN_TYPE_OPTIONS,
   computeTaxBreakdown,
+  computeTaxFromDpp,
   formatRupiah,
   isPpnInclusiveType,
 } from "@/lib/promo";
@@ -213,7 +214,8 @@ export function MasterPromoModal({
     nextType: PpnType = ppnType,
     nextPph: number = selectedPphRate,
   ) => {
-    const bd = computeTaxBreakdown(val, nextType, ppnRate, nextPph);
+    const splitType = nextType === "TANPA_PPN" ? "TANPA_PPN" : "PPN_MASUKAN";
+    const bd = computeTaxBreakdown(val, splitType, ppnRate, nextPph);
     setBudgetDpp(bd.dpp);
     setBudgetDppText(String(bd.dpp));
   };
@@ -243,10 +245,7 @@ export function MasterPromoModal({
     }
     setBudgetDpp(val);
     setIsBudgetLocked(val > 0);
-    const gross =
-      !isPpnInclusiveType(ppnType)
-        ? val
-        : Math.round(val * (1 + (ppnRate - selectedPphRate) / 100) * 100) / 100;
+    const gross = computeTaxFromDpp(val, ppnType, ppnRate, selectedPphRate).budgetGross;
     setBudgetGross(gross);
     setBudgetGrossText(String(gross));
   };
@@ -560,8 +559,17 @@ export function MasterPromoModal({
                 onChange={(e) => {
                   const nextType = e.target.value as PpnType;
                   setPpnType(nextType);
-                  if (budgetGross !== "") {
+                  if (isPpnInclusiveType(nextType) && budgetGross !== "") {
                     recalcFromGross(Number(budgetGross), nextType, selectedPphRate);
+                  } else if (budgetDpp !== "") {
+                    const nextGross = computeTaxFromDpp(
+                      Number(budgetDpp),
+                      nextType,
+                      ppnRate,
+                      selectedPphRate,
+                    ).budgetGross;
+                    setBudgetGross(nextGross);
+                    setBudgetGrossText(String(nextGross));
                   }
                 }}
                 className="mt-1 w-full rounded-lg border border-line bg-panel p-2 text-xs text-ink-12 outline-none focus:ring-2 focus:ring-[var(--focus-ring)]"
@@ -614,33 +622,38 @@ export function MasterPromoModal({
               </select>
             </div>
 
-            {budgetGross !== "" && Number(budgetGross) > 0 && (() => {
-              const bd = computeTaxBreakdown(
-                Number(budgetGross),
+            {budgetDpp !== "" && Number(budgetDpp) > 0 && (() => {
+              const bd = computeTaxFromDpp(
+                Number(budgetDpp),
                 ppnType,
                 ppnRate,
                 selectedPphRate,
               );
               return (
-                <div className="sm:col-span-3 grid grid-cols-3 gap-2 rounded-lg border border-line bg-panel p-2.5 text-xs">
-                  <div>
-                    <span className="text-[11px] text-ink-10">DPP (Plafon)</span>
-                    <p className="font-mono font-semibold text-ink-12">{formatRupiah(bd.dpp)}</p>
+                <div className="sm:col-span-3 space-y-2">
+                  <div className="grid grid-cols-3 gap-2 rounded-lg border border-line bg-panel p-2.5 text-xs">
+                    <div>
+                      <span className="text-[11px] text-ink-10">DPP (Plafon)</span>
+                      <p className="font-mono font-semibold text-ink-12">{formatRupiah(bd.dpp)}</p>
+                    </div>
+                    <div>
+                      <span className="text-[11px] text-ink-10">
+                        {ppnType === "PPN_DIRECT"
+                          ? "PPN Info (Claim Rp 0)"
+                          : ppnType === "TANPA_PPN"
+                            ? "PPN (Tanpa PPN / 0%)"
+                            : `PPN (${ppnRate}%)`}
+                      </span>
+                      <p className="font-mono font-semibold text-ink-12">{formatRupiah(bd.ppnIncludedInfo)}</p>
+                    </div>
+                    <div>
+                      <span className="text-[11px] text-ink-10">PPh Terpisah ({selectedPphRate}%)</span>
+                      <p className="font-mono font-semibold text-ink-12">{formatRupiah(bd.pphAmount)}</p>
+                    </div>
                   </div>
-                  <div>
-                    <span className="text-[11px] text-ink-10">
-                      {ppnType === "PPN_DIRECT"
-                        ? "PPN Info (Claim Rp 0)"
-                        : ppnType === "TANPA_PPN"
-                          ? "PPN (Tanpa PPN / 0%)"
-                          : `PPN (${ppnRate}%)`}
-                    </span>
-                    <p className="font-mono font-semibold text-ink-12">{formatRupiah(bd.ppnIncludedInfo)}</p>
-                  </div>
-                  <div>
-                    <span className="text-[11px] text-ink-10">PPh ({selectedPphRate}%)</span>
-                    <p className="font-mono font-semibold text-ink-12">{formatRupiah(bd.pphAmount)}</p>
-                  </div>
+                  <p className="text-[11px] text-ink-10">
+                    Budget Gross = DPP + PPN (belum termasuk potongan PPh).
+                  </p>
                 </div>
               );
             })()}

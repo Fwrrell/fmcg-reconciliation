@@ -37,44 +37,60 @@ def test_calculate_tax_breakdown_ppn_keluaran():
     assert res.claim_total == Decimal("10900000.00")
 
 
-def test_calculate_tax_breakdown_ppn_masukan_rumus_2():
-    res = calculate_tax_breakdown(
-        Decimal("10900000.00"),
+def test_calculate_tax_breakdown_ppn_masukan_rumus_1():
+    res_1110 = calculate_tax_breakdown(
+        Decimal("1110000.00"),
         "PPN_MASUKAN",
         ppn_rate=Decimal("11.00"),
         pph_rate=Decimal("2.00"),
     )
-    assert res.dpp == Decimal("10000000.00")
-    assert res.ppn_included_info == Decimal("1100000.00")
-    assert res.ppn_claim == Decimal("1100000.00")
-    assert res.pph_amount == Decimal("200000.00")
-    assert res.claim_total == Decimal("10900000.00")
+    assert res_1110.dpp == Decimal("1000000.00")
+    assert res_1110.ppn_included_info == Decimal("110000.00")
+    assert res_1110.ppn_claim == Decimal("110000.00")
+    assert budget_gross_from_tax_breakdown(res_1110) == Decimal("1110000.00")
+    assert res_1110.pph_amount == Decimal("20000.00")
+    assert res_1110.claim_total == Decimal("1090000.00")
+
+    res_1090 = calculate_tax_breakdown(
+        Decimal("1090000.00"),
+        "PPN_MASUKAN",
+        ppn_rate=Decimal("11.00"),
+        pph_rate=Decimal("2.00"),
+    )
+    assert res_1090.dpp == Decimal("981981.98")
+    assert res_1090.ppn_included_info == Decimal("108018.02")
+    assert res_1090.ppn_claim == Decimal("108018.02")
+    assert budget_gross_from_tax_breakdown(res_1090) == Decimal("1090000.00")
+    assert res_1090.pph_amount == Decimal("19639.64")
+    assert res_1090.claim_total == Decimal("1070360.36")
 
 
 def test_calculate_tax_breakdown_ppn_direct_zero_and_nonzero_pph():
     res_no_pph = calculate_tax_breakdown(
-        Decimal("11100000.00"),
+        Decimal("1110000.00"),
         "PPN_DIRECT",
         ppn_rate=Decimal("11.00"),
         pph_rate=Decimal("0.00"),
     )
-    assert res_no_pph.dpp == Decimal("10000000.00")
-    assert res_no_pph.ppn_included_info == Decimal("1100000.00")
+    assert res_no_pph.dpp == Decimal("1000000.00")
+    assert res_no_pph.ppn_included_info == Decimal("110000.00")
     assert res_no_pph.ppn_claim == Decimal("0.00")
+    assert budget_gross_from_tax_breakdown(res_no_pph) == Decimal("1110000.00")
     assert res_no_pph.pph_amount == Decimal("0.00")
-    assert res_no_pph.claim_total == Decimal("11100000.00")
+    assert res_no_pph.claim_total == Decimal("1110000.00")
 
     res_with_pph = calculate_tax_breakdown(
-        Decimal("10900000.00"),
+        Decimal("1110000.00"),
         "PPN_DIRECT",
         ppn_rate=Decimal("11.00"),
         pph_rate=Decimal("2.00"),
     )
-    assert res_with_pph.dpp == Decimal("10000000.00")
-    assert res_with_pph.ppn_included_info == Decimal("1100000.00")
+    assert res_with_pph.dpp == Decimal("1000000.00")
+    assert res_with_pph.ppn_included_info == Decimal("110000.00")
     assert res_with_pph.ppn_claim == Decimal("0.00")
-    assert res_with_pph.pph_amount == Decimal("200000.00")
-    assert res_with_pph.claim_total == Decimal("10900000.00")
+    assert budget_gross_from_tax_breakdown(res_with_pph) == Decimal("1110000.00")
+    assert res_with_pph.pph_amount == Decimal("20000.00")
+    assert res_with_pph.claim_total == Decimal("1090000.00")
 
 
 def test_calculate_claim_from_dpp_and_rounding():
@@ -87,6 +103,7 @@ def test_calculate_claim_from_dpp_and_rounding():
     assert res_direct.dpp == Decimal("10000000.00")
     assert res_direct.ppn_included_info == Decimal("1100000.00")
     assert res_direct.ppn_claim == Decimal("0.00")
+    assert budget_gross_from_tax_breakdown(res_direct) == Decimal("11100000.00")
     assert res_direct.pph_amount == Decimal("200000.00")
     assert res_direct.claim_total == Decimal("10900000.00")
 
@@ -99,13 +116,14 @@ def test_calculate_claim_from_dpp_and_rounding():
     )
     assert res_round.ppn_claim == Decimal("11.01")
     assert res_round.claim_total == Decimal("111.06")
+    assert budget_gross_from_tax_breakdown(res_round) == Decimal("111.06")
 
     with pytest.raises(ValueError):
         calculate_tax_breakdown(Decimal("1000"), "INVALID_TYPE", Decimal("11"), Decimal("0"))
     with pytest.raises(ValueError):
         calculate_tax_breakdown(Decimal("-1"), "PPN_KELUARAN", Decimal("11"), Decimal("0"))
     with pytest.raises(ValueError):
-        calculate_tax_breakdown(Decimal("1000"), "PPN_MASUKAN", Decimal("0"), Decimal("100"))
+        calculate_tax_breakdown(Decimal("1000"), "PPN_MASUKAN", Decimal("11"), Decimal("101"))
 
 
 @pytest.fixture
@@ -372,7 +390,7 @@ def test_calculate_tax_breakdown_ppn_masukan_sell_out_ffi_matches_keluaran():
     assert sell_out.ppn_claim == kel.ppn_claim == Decimal("1100000.00")
     assert sell_out.pph_amount == kel.pph_amount == Decimal("200000.00")
     assert sell_out.claim_total == kel.claim_total == Decimal("10900000.00")
-    assert budget_gross_from_tax_breakdown(sell_out) == Decimal("10000000.00")
+    assert budget_gross_from_tax_breakdown(sell_out) == Decimal("11100000.00")
 
     from_dpp_sell_out = calculate_claim_from_dpp(
         Decimal("10000000.00"),
@@ -381,7 +399,7 @@ def test_calculate_tax_breakdown_ppn_masukan_sell_out_ffi_matches_keluaran():
         pph_rate=Decimal("2.00"),
     )
     assert from_dpp_sell_out.claim_total == Decimal("10900000.00")
-    assert budget_gross_from_tax_breakdown(from_dpp_sell_out) == Decimal("10000000.00")
+    assert budget_gross_from_tax_breakdown(from_dpp_sell_out) == Decimal("11100000.00")
 
 
 def test_tax_options_division_scoping_ffi_vs_non_ffi(tax_admin_env):

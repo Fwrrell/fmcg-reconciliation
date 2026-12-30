@@ -382,7 +382,7 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
 
             {aggregated.hasDirect && (
               <p className="mt-2.5 text-[11px] text-amber-700 dark:text-amber-300">
-                Baris bertipe PPN Direct dihitung dengan PPN Claim Rp 0 (sudah termasuk di nilai kwitansi), sementara pengurangan kuota program memakai DPP murni.
+                Baris bertipe PPN Direct tidak menambah PPN di Claim (PPN Claim Rp 0; Total Claim = DPP + PPN Info - PPh), sementara pengurangan kuota program memakai DPP murni.
               </p>
             )}
             {aggregated.hasTanpaPpn && (

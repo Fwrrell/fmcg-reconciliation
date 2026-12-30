@@ -51,6 +51,7 @@ from app.services.setting_service import (
     validate_ppn_type_for_division,
 )
 from app.utils.money import (
+    budget_gross_from_tax_breakdown,
     calculate_dpp,
     calculate_tax_breakdown,
     is_ppn_inclusive_type,
@@ -1067,7 +1068,6 @@ def post_staging_batch(
                     "pph_rate_id": data.get("pph_rate_id"),
                     "_pph_fallback_default": False,
                     "budget_gross": budget_val,
-                    "budget_dpp": data.get("budget_dpp") if data.get("budget_dpp") is not None else budget_val,
                     "budget_soft": budget_soft_val,
                     "is_budget_locked": has_positive_budget,
                     "status": "APPROVED",
@@ -1119,7 +1119,7 @@ def post_staging_batch(
                     bd = calculate_tax_breakdown(
                         budget_val, row_ppn_type, row_ppn_rate, pph_rate_dec
                     )
-                    existing.budget_gross = float(bd.input_amount)
+                    existing.budget_gross = float(budget_gross_from_tax_breakdown(bd))
                     existing.budget_dpp = float(bd.dpp)
                     existing.ppn_amount = float(bd.ppn_included_info)
                     existing.pph_amount = float(bd.pph_amount)

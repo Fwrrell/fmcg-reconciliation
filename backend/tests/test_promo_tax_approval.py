@@ -130,7 +130,7 @@ def test_master_promo_preserves_ppn_snapshot_and_uses_pph_dropdown(promo_tax_env
             "ppn_type": "PPN_MASUKAN",
             "ppn_rate": 5.0,
             "pph_rate_id": str(pph23.id),
-            "budget_gross": 11000000,
+            "budget_gross": 11200000,
         },
     )
     assert r_create.status_code == 201, r_create.get_json()
@@ -138,8 +138,9 @@ def test_master_promo_preserves_ppn_snapshot_and_uses_pph_dropdown(promo_tax_env
     assert created["ppn_type"] == "PPN_MASUKAN"
     assert created["ppn_rate"] == 12.0
     assert created["pph_rate"] == 2.0
-    # Rumus 2: 11,000,000 / (1 + 0.12 - 0.02) = 10,000,000
+    # Rumus 1 (PPN-only): 11,200,000 / (1 + 0.12) = 10,000,000; PPh separate = 200,000
     assert created["budget_dpp"] == 10000000.0
+    assert created["budget_gross"] == 11200000.0
     assert created["ppn_amount"] == 1200000.0
     assert created["pph_amount"] == 200000.0
 
@@ -177,7 +178,7 @@ def test_off_invoice_approval_gate_and_non_off_invoice_default(promo_tax_env):
             "kode_promo": kode_off,
             "nama_promo": "Off Invoice Entry",
             "jenis_promo": "OFF_INVOICE",
-            "nominal": 10900000,
+            "nominal": 11100000,
             "submit_now": True,
         },
     )
@@ -187,7 +188,7 @@ def test_off_invoice_approval_gate_and_non_off_invoice_default(promo_tax_env):
 
     det_before = client.get(f"/api/promo/entri/{entri_off_id}", headers=checker_hdr).get_json()["data"]
     assert det_before["ppn_type"] is None
-    assert det_before["dpp_amount"] == 10900000.0
+    assert det_before["dpp_amount"] == 11100000.0
     assert det_before["ppn_amount"] == 0.0
 
     # Self-approval still 403
@@ -437,7 +438,7 @@ def test_finding1_and_2_off_invoice_pre_curation_dpp_and_promo_tax_sync(promo_ta
             "kode_promo": f"F2-AUTO-{uuid.uuid4().hex[:6]}",
             "nama_promo": "Finding 2 Auto Sync",
             "jenis_promo": "OFF_INVOICE",
-            "nominal": 10900000,
+            "nominal": 11100000,
             "submit_now": True,
         },
     )
@@ -454,6 +455,7 @@ def test_finding1_and_2_off_invoice_pre_curation_dpp_and_promo_tax_sync(promo_ta
     db.session.expire_all()
     auto_promo = db.session.get(Promo, auto_promo_id)
     assert float(auto_promo.budget_dpp) == 10000000.0
+    assert float(auto_promo.budget_gross) == 11100000.0
     assert float(auto_promo.ppn_amount) == 1100000.0
     assert float(auto_promo.pph_amount) == 200000.0
 
@@ -491,6 +493,7 @@ def test_finding3_master_patch_unlocked_and_tax_recompute(promo_tax_env):
     d1 = r_explicit.get_json()["data"]
     assert d1["is_budget_locked"] is False
     assert d1["budget_dpp"] == 5000000.0
+    assert d1["budget_gross"] == 5550000.0
 
     # Changing ppn_type + pph_rate_id with is_budget_locked=False recomputes budget_dpp, ppn_amount, pph_amount
     r_tax = client.patch(
@@ -504,12 +507,13 @@ def test_finding3_master_patch_unlocked_and_tax_recompute(promo_tax_env):
     )
     assert r_tax.status_code == 200, r_tax.get_json()
     d2 = r_tax.get_json()["data"]
-    # Existing budget_gross was 5,000,000 -> Rumus 2 at 11% PPN & 2% PPh: 5,000,000 / 1.09 = 4,587,155.96
+    # Existing budget_gross was 5,550,000 -> Rumus 1 at 11% PPN: 5,550,000 / 1.11 = 5,000,000; PPh 2% = 100,000
     assert d2["is_budget_locked"] is False
     assert d2["ppn_type"] == "PPN_MASUKAN"
-    assert d2["budget_dpp"] == 4587155.96
-    assert d2["ppn_amount"] > 0
-    assert d2["pph_amount"] > 0
+    assert d2["budget_dpp"] == 5000000.0
+    assert d2["budget_gross"] == 5550000.0
+    assert d2["ppn_amount"] == 550000.0
+    assert d2["pph_amount"] == 100000.0
 
 
 def test_finding4_staging_always_zero_pph_despite_non_zero_default(promo_tax_env):
@@ -791,7 +795,9 @@ def test_tanpa_ppn_master_and_ffi_sell_out_division_scoping(promo_tax_env):
         assert d_ffi["ppn_type"] == "PPN_MASUKAN_SELL_OUT_FFI"
         assert d_ffi["is_ppn_included"] is False
         assert float(d_ffi["budget_dpp"]) == 10000000.0
-        assert float(d_ffi["budget_gross"]) == 10000000.0
+        assert float(d_ffi["budget_gross"]) == 11100000.0
+        assert float(d_ffi["ppn_amount"]) == 1100000.0
+        assert float(d_ffi["pph_amount"]) == 200000.0
 
         r_ffi_off = client.post(
             "/api/promo/entri/manual",

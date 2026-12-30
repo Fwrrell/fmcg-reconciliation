@@ -744,9 +744,9 @@ def sync_auto_promo_budget(promo_id: Optional[uuid.UUID]) -> None:
 
     if target_dpp > Decimal("0.00"):
         promo.budget_dpp = float(target_dpp)
-        if entri_gross_total > Decimal("0.00") and target_dpp <= entri_dpp_total:
-            # Sum exact entry nominals and tax amounts directly to avoid round-trip drift.
-            promo.budget_gross = float(entri_gross_total)
+        if entri_dpp_total > Decimal("0.00") and target_dpp <= entri_dpp_total:
+            # Always keep budget_gross = DPP + PPN without deducting/including PPh.
+            promo.budget_gross = float(quantize_money(entri_dpp_total + entri_ppn_total))
             promo.ppn_amount = float(entri_ppn_total)
             promo.pph_amount = float(entri_pph_total)
         else:

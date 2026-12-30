@@ -426,10 +426,22 @@ def update_master(promo_id):
         promo.ppn_amount = float(bd.ppn_included_info)
         promo.pph_amount = float(bd.pph_amount)
         promo.is_budget_locked = True if explicit_lock is None else explicit_lock
+    elif has_pos_gross and has_pos_dpp:
+        if is_ppn_inclusive_type(cur_ppn_type):
+            bd = calculate_tax_breakdown(bg_val, cur_ppn_type, ppn_rate_dec, pph_rate_dec)
+            promo.budget_gross = float(budget_gross_from_tax_breakdown(bd))
+            promo.budget_dpp = float(bd.dpp)
+        else:
+            bd = calculate_claim_from_dpp(bd_val, cur_ppn_type, ppn_rate_dec, pph_rate_dec)
+            promo.budget_dpp = float(bd.dpp)
+            promo.budget_gross = float(budget_gross_from_tax_breakdown(bd))
+        promo.ppn_amount = float(bd.ppn_included_info)
+        promo.pph_amount = float(bd.pph_amount)
+        promo.is_budget_locked = True if explicit_lock is None else explicit_lock
     elif has_pos_gross:
         bd = calculate_tax_breakdown(bg_val, cur_ppn_type, ppn_rate_dec, pph_rate_dec)
-        promo.budget_gross = float(bd.input_amount)
-        promo.budget_dpp = float(quantize_money(bd_val) if has_pos_dpp else bd.dpp)
+        promo.budget_dpp = float(bd.dpp)
+        promo.budget_gross = float(budget_gross_from_tax_breakdown(bd))
         promo.ppn_amount = float(bd.ppn_included_info)
         promo.pph_amount = float(bd.pph_amount)
         promo.is_budget_locked = True if explicit_lock is None else explicit_lock
@@ -444,18 +456,35 @@ def update_master(promo_id):
     else:
         if explicit_lock is not None:
             promo.is_budget_locked = explicit_lock
-        if tax_changed and promo.budget_gross is not None and float(promo.budget_gross) > 0:
-            bd = calculate_tax_breakdown(promo.budget_gross, cur_ppn_type, ppn_rate_dec, pph_rate_dec)
-            promo.budget_gross = float(bd.input_amount)
-            promo.budget_dpp = float(bd.dpp)
-            promo.ppn_amount = float(bd.ppn_included_info)
-            promo.pph_amount = float(bd.pph_amount)
-        elif tax_changed and promo.budget_dpp is not None and float(promo.budget_dpp) > 0:
-            bd = calculate_claim_from_dpp(promo.budget_dpp, cur_ppn_type, ppn_rate_dec, pph_rate_dec)
-            promo.budget_dpp = float(bd.dpp)
-            promo.budget_gross = float(budget_gross_from_tax_breakdown(bd))
-            promo.ppn_amount = float(bd.ppn_included_info)
-            promo.pph_amount = float(bd.pph_amount)
+        if tax_changed:
+            if (
+                is_ppn_inclusive_type(cur_ppn_type)
+                and promo.budget_gross is not None
+                and float(promo.budget_gross) > 0
+            ):
+                bd = calculate_tax_breakdown(
+                    promo.budget_gross, cur_ppn_type, ppn_rate_dec, pph_rate_dec
+                )
+                promo.budget_gross = float(budget_gross_from_tax_breakdown(bd))
+                promo.budget_dpp = float(bd.dpp)
+                promo.ppn_amount = float(bd.ppn_included_info)
+                promo.pph_amount = float(bd.pph_amount)
+            elif promo.budget_dpp is not None and float(promo.budget_dpp) > 0:
+                bd = calculate_claim_from_dpp(
+                    promo.budget_dpp, cur_ppn_type, ppn_rate_dec, pph_rate_dec
+                )
+                promo.budget_dpp = float(bd.dpp)
+                promo.budget_gross = float(budget_gross_from_tax_breakdown(bd))
+                promo.ppn_amount = float(bd.ppn_included_info)
+                promo.pph_amount = float(bd.pph_amount)
+            elif promo.budget_gross is not None and float(promo.budget_gross) > 0:
+                bd = calculate_tax_breakdown(
+                    promo.budget_gross, cur_ppn_type, ppn_rate_dec, pph_rate_dec
+                )
+                promo.budget_gross = float(budget_gross_from_tax_breakdown(bd))
+                promo.budget_dpp = float(bd.dpp)
+                promo.ppn_amount = float(bd.ppn_included_info)
+                promo.pph_amount = float(bd.pph_amount)
         elif explicit_lock is False:
             sync_auto_promo_budget(promo.id)
 
@@ -872,11 +901,16 @@ def approve_entri(entri_id):
             promo_master.status = "APPROVED"
         db.session.flush()
         if getattr(promo_master, "is_budget_locked", False) and tax_synced:
-            if promo_master.budget_gross is not None and float(promo_master.budget_gross) > 0:
+            if (
+                is_ppn_inclusive_type(target_ppn_type)
+                and promo_master.budget_gross is not None
+                and float(promo_master.budget_gross) > 0
+            ):
                 p_bd = calculate_tax_breakdown(
                     promo_master.budget_gross, target_ppn_type, ppn_rate_dec, pph_rate_dec
                 )
                 promo_master.budget_dpp = float(p_bd.dpp)
+                promo_master.budget_gross = float(budget_gross_from_tax_breakdown(p_bd))
                 promo_master.ppn_amount = float(p_bd.ppn_included_info)
                 promo_master.pph_amount = float(p_bd.pph_amount)
             elif promo_master.budget_dpp is not None and float(promo_master.budget_dpp) > 0:
@@ -886,6 +920,14 @@ def approve_entri(entri_id):
                 promo_master.budget_gross = float(
                     budget_gross_from_tax_breakdown(p_bd)
                 )
+                promo_master.ppn_amount = float(p_bd.ppn_included_info)
+                promo_master.pph_amount = float(p_bd.pph_amount)
+            elif promo_master.budget_gross is not None and float(promo_master.budget_gross) > 0:
+                p_bd = calculate_tax_breakdown(
+                    promo_master.budget_gross, target_ppn_type, ppn_rate_dec, pph_rate_dec
+                )
+                promo_master.budget_dpp = float(p_bd.dpp)
+                promo_master.budget_gross = float(budget_gross_from_tax_breakdown(p_bd))
                 promo_master.ppn_amount = float(p_bd.ppn_included_info)
                 promo_master.pph_amount = float(p_bd.pph_amount)
         sync_auto_promo_budget(promo_master.id)

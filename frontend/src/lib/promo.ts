@@ -99,6 +99,7 @@ export interface TaxBreakdownPreview {
   ppnIncludedInfo: number;
   ppnClaim: number;
   pphAmount: number;
+  budgetGross: number;
   claimTotal: number;
 }
 
@@ -123,6 +124,7 @@ export function computeTaxBreakdown(
       ppnIncludedInfo: 0,
       ppnClaim: 0,
       pphAmount: pph,
+      budgetGross: amt,
       claimTotal: roundMoney2(amt - pph),
     };
   }
@@ -136,13 +138,14 @@ export function computeTaxBreakdown(
       ppnIncludedInfo: ppn,
       ppnClaim: ppn,
       pphAmount: pph,
+      budgetGross: roundMoney2(dpp + ppn),
       claimTotal: roundMoney2(dpp + ppn - pph),
     };
   }
 
-  const divisor = 1 + (rPpn - rPph) / 100;
+  const divisor = 1 + rPpn / 100;
   const dpp = divisor > 0 ? roundMoney2(amt / divisor) : amt;
-  const ppnInfo = roundMoney2((dpp * rPpn) / 100);
+  const ppnInfo = roundMoney2(amt - dpp);
   const pph = roundMoney2((dpp * rPph) / 100);
 
   if (ppnType === "PPN_DIRECT") {
@@ -151,7 +154,8 @@ export function computeTaxBreakdown(
       ppnIncludedInfo: ppnInfo,
       ppnClaim: 0,
       pphAmount: pph,
-      claimTotal: amt,
+      budgetGross: amt,
+      claimTotal: roundMoney2(amt - pph),
     };
   }
 
@@ -160,7 +164,45 @@ export function computeTaxBreakdown(
     ppnIncludedInfo: ppnInfo,
     ppnClaim: ppnInfo,
     pphAmount: pph,
+    budgetGross: amt,
     claimTotal: roundMoney2(dpp + ppnInfo - pph),
+  };
+}
+
+export function computeTaxFromDpp(
+  dppAmount: number,
+  ppnType: PpnType | "" | null | undefined,
+  ppnRate: number,
+  pphRate: number,
+): TaxBreakdownPreview {
+  const dpp = Number.isFinite(dppAmount) && dppAmount > 0 ? roundMoney2(dppAmount) : 0;
+  const rPpn = Number.isFinite(ppnRate) && ppnRate >= 0 ? ppnRate : 0;
+  const rPph = Number.isFinite(pphRate) && pphRate >= 0 ? pphRate : 0;
+
+  if (!ppnType || ppnType === "TANPA_PPN" || dpp <= 0) {
+    const pph = roundMoney2((dpp * rPph) / 100);
+    return {
+      dpp,
+      ppnIncludedInfo: 0,
+      ppnClaim: 0,
+      pphAmount: pph,
+      budgetGross: dpp,
+      claimTotal: roundMoney2(dpp - pph),
+    };
+  }
+
+  const ppnInfo = roundMoney2((dpp * rPpn) / 100);
+  const pph = roundMoney2((dpp * rPph) / 100);
+  const budgetGross = roundMoney2(dpp + ppnInfo);
+  const claimTotal = roundMoney2(budgetGross - pph);
+
+  return {
+    dpp,
+    ppnIncludedInfo: ppnInfo,
+    ppnClaim: ppnType === "PPN_DIRECT" ? 0 : ppnInfo,
+    pphAmount: pph,
+    budgetGross,
+    claimTotal,
   };
 }
 

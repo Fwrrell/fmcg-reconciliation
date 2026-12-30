@@ -234,7 +234,7 @@ def test_auto_promo_multi_entri_dropdown_limit_and_admin_controls(budget_env):
     maker_hdr = {"Authorization": f"Bearer {maker_tok}", "X-Division-Id": str(div.id)}
     checker_hdr = {"Authorization": f"Bearer {checker_tok}", "X-Division-Id": str(div.id)}
 
-    # 1. First manual entry without Master Promo auto-creates Master Promo (1 entri cap, unlocked budget = 5M)
+    # 1. First manual entry without Master Promo auto-creates Master Promo (1 entri cap, unlocked: budget_gross = DPP + PPN)
     r1 = client.post(
         "/api/promo/entri/manual",
         headers=maker_hdr,
@@ -266,7 +266,8 @@ def test_auto_promo_multi_entri_dropdown_limit_and_admin_controls(budget_env):
     ).get_json()["data"]
     assert chk1["exists"] is True
     assert chk1["can_add_entri"] is False
-    assert chk1["promo"]["budget_gross"] == 5000000.0
+    assert chk1["promo"]["budget_dpp"] == 5000000.0
+    assert chk1["promo"]["budget_gross"] == 5550000.0
 
     # 2nd entry is rejected with ENTRI_LIMIT_REACHED
     r2_blocked = client.post(
@@ -315,7 +316,7 @@ def test_auto_promo_multi_entri_dropdown_limit_and_admin_controls(budget_env):
     assert chk2["exists"] is True
     assert chk2["can_add_entri"] is True
 
-    # 2nd confirmed entry (3M) succeeds and budget_gross auto-accumulates to 8M
+    # 2nd confirmed entry (3M) succeeds and budget_dpp accumulates to 8M (budget_gross = DPP + 11% PPN = 8.88M)
     r2_ok = client.post(
         "/api/promo/entri/manual",
         headers=maker_hdr,
@@ -331,7 +332,9 @@ def test_auto_promo_multi_entri_dropdown_limit_and_admin_controls(budget_env):
     )
     assert r2_ok.status_code == 201
     db.session.expire_all()
-    assert float(db.session.get(Promo, uuid.UUID(promo_id)).budget_gross) == 8000000.0
+    acc_promo = db.session.get(Promo, uuid.UUID(promo_id))
+    assert float(acc_promo.budget_dpp) == 8000000.0
+    assert float(acc_promo.budget_gross) == 8880000.0
 
     # Once 2/2 slots used, 3rd entry hits ENTRI_LIMIT_REACHED & vanishes from dropdown
     r3_blocked = client.post(
@@ -1175,7 +1178,7 @@ def test_dpp_basis_budget_outstanding_rekap_and_fr66_gross_ceiling(budget_env):
     maker_tok = create_access_token(maker, div.id)
     maker_hdr = {"Authorization": f"Bearer {maker_tok}", "X-Division-Id": str(div.id)}
 
-    # PPN_MASUKAN kwitansi 1,090,000 has DPP 1,000,000 -> must NOT exceed 1,000,000 budget_dpp
+    # PPN_MASUKAN kwitansi 1,110,000 has DPP 1,000,000 (11% PPN only) -> must NOT exceed 1,000,000 budget_dpp
     entri_resp = client.post(
         "/api/promo/entri/manual",
         headers=maker_hdr,
@@ -1183,7 +1186,7 @@ def test_dpp_basis_budget_outstanding_rekap_and_fr66_gross_ceiling(budget_env):
             "division_id": str(div.id),
             "promo_id": str(promo_mas.id),
             "no_dokumen": f"KW-MAS-{budget_env['suffix']}",
-            "nominal": 1090000,
+            "nominal": 1110000,
             "ppn_type": "PPN_MASUKAN",
             "pph_rate_id": str(pph23.id),
             "submit_now": True,
@@ -1241,7 +1244,7 @@ def test_manual_realisasi_dpp_and_ppn_direct_exact_auto_budget(budget_env):
     pph23 = PphRate.query.filter_by(name="PPh 23 (2%)").first()
     assert pph23 is not None
 
-    # 1. Manual Realisasi on PPN_MASUKAN Promo converts gross 1,090,000 -> 1,000,000 DPP
+    # 1. Manual Realisasi on PPN_MASUKAN Promo converts inclusive 1,110,000 -> 1,000,000 DPP (PPh separate)
     promo_mas = PromoService.create_master_promo(
         {
             "division_id": div.id,
@@ -1270,7 +1273,7 @@ def test_manual_realisasi_dpp_and_ppn_direct_exact_auto_budget(budget_env):
         headers=maker_hdr,
         json={
             "periode_month": "2026-09",
-            "programs": [{"promo_id": str(promo_mas.id), "nominal": 1090000}],
+            "programs": [{"promo_id": str(promo_mas.id), "nominal": 1110000}],
         },
     )
     assert r_resp.status_code == 201, r_resp.get_json()

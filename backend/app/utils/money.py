@@ -101,17 +101,12 @@ def _validate_tax_inputs(
     return amt, ppn_r, pph_r
 
 
-def _reverse_split_rumus_2(
-    amount: Decimal, ppn_rate: Decimal, pph_rate: Decimal
-) -> Decimal:
-    """Split inclusive amount back to DPP using Rumus 2: amount / (1 + PPN% - PPh%).
+def _reverse_split_ppn_only(amount: Decimal, ppn_rate: Decimal) -> Decimal:
+    """Split PPN-inclusive amount back to DPP using Rumus 1: amount / (1 + PPN%).
 
-    Isolated in one function so client revisions to PPN_MASUKAN / PPN_DIRECT
-    reverse-splitting require changing only this helper.
+    Inclusive amounts include PPN only; PPh is always calculated separately on DPP.
     """
-    divisor = Decimal("1") + (ppn_rate - pph_rate) / _HUNDRED
-    if divisor <= Decimal("0"):
-        raise ValueError("Kombinasi tarif PPN dan PPh menghasilkan pembagi <= 0.")
+    divisor = Decimal("1") + (ppn_rate / _HUNDRED)
     return quantize_money(amount / divisor)
 
 
@@ -158,8 +153,8 @@ def calculate_tax_breakdown(
         )
 
     if ppn_type == "PPN_MASUKAN":
-        dpp = _reverse_split_rumus_2(amt, ppn_r, pph_r)
-        ppn_val = quantize_money(dpp * ppn_r / _HUNDRED)
+        dpp = _reverse_split_ppn_only(amt, ppn_r)
+        ppn_val = quantize_money(amt - dpp)
         pph_val = quantize_money(dpp * pph_r / _HUNDRED)
         claim_total = quantize_money(dpp + ppn_val - pph_val)
         return TaxBreakdown(
@@ -174,11 +169,12 @@ def calculate_tax_breakdown(
             claim_total=claim_total,
         )
 
-    # PPN_DIRECT: input already includes PPN (and PPh if any); Claim adds zero PPN
-    # so claim_total equals the input/kwitansi amount while budget tracks DPP.
-    dpp = _reverse_split_rumus_2(amt, ppn_r, pph_r)
-    ppn_info = quantize_money(dpp * ppn_r / _HUNDRED)
+    # PPN_DIRECT: input already includes PPN (PPh separate); Claim adds zero PPN
+    # and deducts PPh separately so claim_total = input - pph_amount.
+    dpp = _reverse_split_ppn_only(amt, ppn_r)
+    ppn_info = quantize_money(amt - dpp)
     pph_val = quantize_money(dpp * pph_r / _HUNDRED)
+    claim_total = quantize_money(amt - pph_val)
     return TaxBreakdown(
         input_amount=amt,
         ppn_type=ppn_type,
@@ -188,7 +184,7 @@ def calculate_tax_breakdown(
         ppn_included_info=ppn_info,
         ppn_claim=Decimal("0.00"),
         pph_amount=pph_val,
-        claim_total=amt,
+        claim_total=claim_total,
     )
 
 
@@ -218,12 +214,12 @@ def calculate_claim_from_dpp(
 
     ppn_info = quantize_money(dpp * ppn_r / _HUNDRED)
     pph_val = quantize_money(dpp * pph_r / _HUNDRED)
+    gross_incl = quantize_money(dpp + ppn_info)
+    claim_total = quantize_money(gross_incl - pph_val)
 
     if ppn_type == "PPN_DIRECT":
-        # Reconstruct inclusive nett kwitansi value; Claim bills no extra PPN.
-        claim_total = quantize_money(dpp + ppn_info - pph_val)
         return TaxBreakdown(
-            input_amount=claim_total,
+            input_amount=gross_incl,
             ppn_type=ppn_type,
             ppn_rate=ppn_r,
             pph_rate=pph_r,
@@ -234,9 +230,8 @@ def calculate_claim_from_dpp(
             claim_total=claim_total,
         )
 
-    claim_total = quantize_money(dpp + ppn_info - pph_val)
     return TaxBreakdown(
-        input_amount=dpp,
+        input_amount=gross_incl if is_ppn_inclusive_type(ppn_type) else dpp,
         ppn_type=ppn_type,
         ppn_rate=ppn_r,
         pph_rate=pph_r,
@@ -249,8 +244,8 @@ def calculate_claim_from_dpp(
 
 
 def budget_gross_from_tax_breakdown(bd: TaxBreakdown) -> Decimal:
-    """Return canonical budget_gross matching the Promo tax type's input convention."""
-    return bd.claim_total if is_ppn_inclusive_type(bd.ppn_type) else bd.dpp
+    """Return Master Promo budget_gross as DPP + PPN (excluding any PPh deduction)."""
+    return quantize_money(bd.dpp + bd.ppn_included_info)
 
 
 def calculate_dpp(

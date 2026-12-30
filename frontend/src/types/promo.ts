@@ -23,8 +23,8 @@ export type PpnType =
 
 export const PPN_TYPE_OPTIONS: { value: PpnType; label: string }[] = [
   { value: "PPN_KELUARAN", label: "PPN Keluaran (Exclude PPN / DPP)" },
-  { value: "PPN_MASUKAN", label: "PPN Masukan (Include PPN & PPh)" },
-  { value: "PPN_DIRECT", label: "PPN Direct (Include PPN, Tanpa PPN di Claim)" },
+  { value: "PPN_MASUKAN", label: "PPN Masukan (Include PPN, PPh Terpisah)" },
+  { value: "PPN_DIRECT", label: "PPN Direct (Include PPN, PPN Claim Rp 0)" },
   { value: "TANPA_PPN", label: "Tanpa PPN (Non-PKP / Bebas PPN)" },
 ];
 

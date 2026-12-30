@@ -645,8 +645,9 @@ def test_kwitansi_upload_rejects_br4_and_posts_valid_entries(kwitansi_env):
     assert bulk_data["updated_count"] == 1
     warn_parsed = bulk_data["rows"][0]["parsed_data"]
     assert warn_parsed["ppn_type"] == "PPN_MASUKAN"
-    assert Decimal(str(warn_parsed["dpp_amount"])) == Decimal("458715.60")
-    assert Decimal(str(warn_parsed["pph_amount"])) == Decimal("9174.31")
+    assert Decimal(str(warn_parsed["dpp_amount"])) == Decimal("450450.45")
+    assert Decimal(str(warn_parsed["ppn_amount"])) == Decimal("49549.55")
+    assert Decimal(str(warn_parsed["pph_amount"])) == Decimal("9009.01")
 
     # 5. Post batch -> creates 2 PromoEntri (ERROR row skipped) with staging tax snapshots
     post_resp = client.post(f"/api/imports/{batch_id}/post", headers=headers, json={})
@@ -665,8 +666,9 @@ def test_kwitansi_upload_rejects_br4_and_posts_valid_entries(kwitansi_env):
     assert by_promo[promo.id].status == "SUBMITTED"
     assert by_promo[promo.id].source == "IMPORT"
     assert by_promo[promo_alt.id].ppn_type == "PPN_MASUKAN"
-    assert Decimal(str(by_promo[promo_alt.id].dpp_amount)) == Decimal("458715.60")
-    assert Decimal(str(by_promo[promo_alt.id].pph_amount)) == Decimal("9174.31")
+    assert Decimal(str(by_promo[promo_alt.id].dpp_amount)) == Decimal("450450.45")
+    assert Decimal(str(by_promo[promo_alt.id].ppn_amount)) == Decimal("49549.55")
+    assert Decimal(str(by_promo[promo_alt.id].pph_amount)) == Decimal("9009.01")
 
     # 6. Re-upload exact same No. BP + TOKO triggers duplicate WARNING
     dup_resp = client.post(
@@ -812,7 +814,7 @@ def test_kwitansi_no_bp_auto_create_multi_outlet_and_approval_sync(kwitansi_env)
     assert auto_promo.is_budget_locked is False
     assert auto_promo.allow_multi_entri is True
     assert Decimal(str(auto_promo.budget_dpp)) == Decimal("3000000.00")
-    assert Decimal(str(auto_promo.budget_gross)) == Decimal("3000000.00")
+    assert Decimal(str(auto_promo.budget_gross)) == Decimal("3330000.00")
 
     override_promo = Promo.query.filter_by(
         division_id=div.id, kode_promo_norm=normalize_promo_code(override_bp)
@@ -855,5 +857,5 @@ def test_kwitansi_no_bp_auto_create_multi_outlet_and_approval_sync(kwitansi_env)
     assert refreshed_promo.pph_rate_id == pph23.id
     assert Decimal(str(refreshed_promo.pph_rate)) == Decimal("2.00")
     assert Decimal(str(refreshed_promo.budget_gross)) == Decimal("3000000.00")
-    # 3,000,000 / (1 + 0.11 - 0.02) = 2,752,293.58 (sum of 1,000,000 + 2,000,000 breakdowns)
-    assert Decimal(str(refreshed_promo.budget_dpp)) == Decimal("2752293.58")
+    # Rumus 1 (11% PPN only, PPh separate): 1,000,000/1.11 + 2,000,000/1.11 = 900,900.90 + 1,801,801.80
+    assert Decimal(str(refreshed_promo.budget_dpp)) == Decimal("2702702.70")

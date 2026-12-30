@@ -24,16 +24,16 @@ PPN_TYPE_CATALOG = (
     },
     {
         "value": "PPN_MASUKAN",
-        "label": "PPN Masukan (Include PPN & PPh)",
+        "label": "PPN Masukan (Include PPN, PPh Terpisah)",
         "is_ppn_included": True,
-        "description": "Nominal sudah termasuk PPN & PPh; dipecah mundur ke DPP.",
+        "description": "Budget sudah include PPN (PPh terpisah); dipecah mundur ke DPP dengan 1 + PPN%.",
         "ffi_only": False,
     },
     {
         "value": "PPN_DIRECT",
-        "label": "PPN Direct (Include PPN, Tanpa PPN di Claim)",
+        "label": "PPN Direct (Include PPN, PPN Claim Rp 0)",
         "is_ppn_included": True,
-        "description": "Nominal sudah nett termasuk PPN; PPN Claim = Rp 0.",
+        "description": "Budget sudah include PPN (PPh terpisah); PPN Claim = Rp 0, Total Claim = DPP + PPN Info - PPh.",
         "ffi_only": False,
     },
     {

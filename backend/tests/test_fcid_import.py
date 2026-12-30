@@ -361,18 +361,20 @@ def test_fcid_selective_reimport_create_update_and_skip_locked():
 
             # Verify created payloads enforced is_ppn_included=False and unlocked for zero budget
             assert created_payloads[0]["is_ppn_included"] is False
+            assert created_payloads[0]["ppn_type"] == "PPN_KELUARAN"
             assert created_payloads[0]["budget_gross"] == 4000000.0
-            assert created_payloads[0]["budget_dpp"] == 4000000.0
+            assert "budget_dpp" not in created_payloads[0]
             assert created_payloads[0]["is_budget_locked"] is True
 
             assert created_payloads[1]["is_ppn_included"] is False
             assert created_payloads[1]["budget_gross"] is None
-            assert created_payloads[1]["budget_dpp"] is None
+            assert "budget_dpp" not in created_payloads[1]
             assert created_payloads[1]["is_budget_locked"] is False
 
-            # Verify selective update on unlocked promo
-            assert unlocked_promo.budget_gross == 7500000.0
+            # Verify selective update on unlocked promo (budget_gross = DPP + PPN 11%)
             assert unlocked_promo.budget_dpp == 7500000.0
+            assert unlocked_promo.budget_gross == 8325000.0
+            assert unlocked_promo.ppn_amount == 825000.0
             assert unlocked_promo.is_ppn_included is False
             assert unlocked_promo.is_budget_locked is True
             assert unlocked_promo.budget_soft == 1000000.0
@@ -408,7 +410,7 @@ def test_master_promo_default_non_ppn_and_plus_ppn_consistency():
         with patch("app.services.promo_service.db.session") as mock_session:
             mock_session.query.return_value.filter_by.return_value.first.return_value = None
 
-            # Default create without is_ppn_included -> non-PPN (budget_dpp == budget_gross)
+            # Default create without is_ppn_included -> PPN_KELUARAN (budget_gross = DPP + PPN 11%)
             p_default = PromoService.create_master_promo(
                 {
                     "division_id": div_id,
@@ -421,7 +423,7 @@ def test_master_promo_default_non_ppn_and_plus_ppn_consistency():
             )
             assert p_default.is_ppn_included is False
             assert float(p_default.budget_dpp) == 50000000.0
-            assert float(p_default.budget_gross) == 50000000.0
+            assert float(p_default.budget_gross) == 55500000.0
 
             # Checked "Budget plus PPN" -> budget_gross = budget_dpp * 1.11
             p_plus = PromoService.create_master_promo(
@@ -731,7 +733,7 @@ def test_fcid_staging_bulk_tax_and_approval_snapshots(fcid_approval_env):
 
     xlsx = _build_fcid_xlsx(
         ["promotion_code", "promotion_desc", "promo_claim_amount"],
-        [["FCID-TAX-01", "Promo FCID Tax Staging", 10900000]],
+        [["FCID-TAX-01", "Promo FCID Tax Staging", 11100000]],
     )
     upload = client.post(
         "/api/imports",
@@ -780,4 +782,5 @@ def test_fcid_staging_bulk_tax_and_approval_snapshots(fcid_approval_env):
     assert promo.pph_rate_id == pph23.id
     assert float(promo.pph_rate) == 2.0
     assert float(promo.budget_dpp) == 10000000.0
+    assert float(promo.budget_gross) == 11100000.0
 

@@ -255,10 +255,21 @@ class PromoService:
             budget_gross = float(budget_gross_from_tax_breakdown(bd))
             ppn_amount_val = float(bd.ppn_included_info)
             pph_amount_val = float(bd.pph_amount)
+        elif has_gross and has_dpp:
+            if is_ppn_inclusive_type(ppn_type):
+                bd = calculate_tax_breakdown(budget_gross, ppn_type, ppn_rate_dec, pph_rate_dec)
+                budget_gross = float(budget_gross_from_tax_breakdown(bd))
+                budget_dpp = float(bd.dpp)
+            else:
+                bd = calculate_claim_from_dpp(budget_dpp, ppn_type, ppn_rate_dec, pph_rate_dec)
+                budget_dpp = float(bd.dpp)
+                budget_gross = float(budget_gross_from_tax_breakdown(bd))
+            ppn_amount_val = float(bd.ppn_included_info)
+            pph_amount_val = float(bd.pph_amount)
         elif has_gross:
             bd = calculate_tax_breakdown(budget_gross, ppn_type, ppn_rate_dec, pph_rate_dec)
-            budget_gross = float(bd.input_amount)
-            budget_dpp = float(bd.dpp if not has_dpp else quantize_money(budget_dpp))
+            budget_dpp = float(bd.dpp)
+            budget_gross = float(budget_gross_from_tax_breakdown(bd))
             ppn_amount_val = float(bd.ppn_included_info)
             pph_amount_val = float(bd.pph_amount)
         else:

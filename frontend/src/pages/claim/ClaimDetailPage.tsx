@@ -574,7 +574,7 @@ export default function ClaimDetailPage() {
             {claim.ppn_type === "MIXED"
               ? "Agregasi Multi-Program (MIXED)"
               : claim.ppn_type === "PPN_DIRECT"
-                ? "PPN Direct (PPN Claim = Rp 0)"
+                ? "PPN Direct (PPN Claim = Rp 0, PPh terpisah)"
                 : claim.ppn_type === "TANPA_PPN"
                   ? "Tanpa PPN (DPP - PPh, Non-PPN)"
                   : claim.ppn_type === "PPN_MASUKAN_SELL_OUT_FFI"

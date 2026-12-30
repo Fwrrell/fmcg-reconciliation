@@ -370,7 +370,7 @@ def test_claim_multi_program_mixed_tax_types_readonly(decimal_claim_env):
             "pph_amount": 67890,
             "programs": [
                 {"promo_id": str(p_keluaran.id), "nominal": 1000000, "is_primary": True},
-                {"promo_id": str(p_masukan.id), "nominal": 1090000},
+                {"promo_id": str(p_masukan.id), "nominal": 1110000},
                 {"promo_id": str(p_direct.id), "nominal": 1110000},
             ],
         },
