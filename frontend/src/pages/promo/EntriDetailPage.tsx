@@ -20,6 +20,7 @@ import type { PpnType } from "@/types/promo";
 import { useAuthStore } from "@/store/useAuthStore";
 import { can, roleFor } from "@/lib/permissions";
 import { Button } from "@/components/ui/button";
+import { RequiredMark } from "@/components/ui/form";
 import { EditPromoEntryModal } from "@/components/entri-promo/EditPromoEntryModal";
 
 type LocationState = { row?: PromoEntryRow } | null;
@@ -458,7 +459,8 @@ export default function EntriDetailPage() {
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div>
                       <label className="block text-[11px] font-medium text-ink-10 mb-1">
-                        Jenis PPN ({ppnRateUsed}%) *
+                        Jenis PPN ({ppnRateUsed}%)
+                        <RequiredMark />
                       </label>
                       <select
                         value={curatePpnType}
@@ -533,7 +535,8 @@ export default function EntriDetailPage() {
         {rejectOpen && (
           <div className="mt-4 rounded-lg border border-line bg-ink-2 p-4">
             <label htmlFor="reject-reason" className="text-xs font-medium text-ink-11">
-              Alasan Penolakan (minimal 10 karakter) *
+              Alasan Penolakan (minimal 10 karakter)
+              <RequiredMark />
             </label>
             <textarea
               id="reject-reason"

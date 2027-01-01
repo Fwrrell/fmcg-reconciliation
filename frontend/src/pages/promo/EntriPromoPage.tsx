@@ -8,7 +8,7 @@ import { Skeleton } from "@/components/easyui/skeleton";
 import { Button } from "@/components/ui/button";
 import { AnimatedTabs, type TabItem } from "@/components/ui/animated-tabs";
 import { Input } from "@/components/ui/form";
-import { formatRupiah } from "@/lib/promo";
+import { PROMO_TYPE_OPTIONS, formatRupiah } from "@/lib/promo";
 import {
   downloadPromoExport,
   getApiErrorMessage,
@@ -40,6 +40,20 @@ function formatDateTime(value: string | null) {
     minute: "2-digit",
   });
 }
+
+function formatCompactDate(value: string | null) {
+  if (!value) return "-";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  const dd = String(date.getDate()).padStart(2, "0");
+  const mm = String(date.getMonth() + 1).padStart(2, "0");
+  const yy = String(date.getFullYear()).slice(-2);
+  return `${dd}/${mm}/${yy}`;
+}
+
+const PROMO_TYPE_LABEL_MAP = Object.fromEntries(
+  PROMO_TYPE_OPTIONS.map((opt) => [opt.value, opt.label]),
+) as Record<string, string>;
 
 export default function EntriPromoPage() {
   const navigate = useNavigate();
@@ -117,14 +131,17 @@ export default function EntriPromoPage() {
     () => [
       {
         key: "created_at",
-        header: "Tanggal Input",
+        header: "Tanggal",
         accessor: (r) => r.created_at,
         cell: (r) => (
-          <span className="whitespace-nowrap text-neutral-500">
-            {formatDateTime(r.created_at)}
+          <span
+            className="tabular whitespace-nowrap text-xs text-neutral-500"
+            title={formatDateTime(r.created_at)}
+          >
+            {formatCompactDate(r.created_at)}
           </span>
         ),
-        width: "170px",
+        width: "84px",
       },
       {
         key: "kode_promo",
@@ -133,49 +150,42 @@ export default function EntriPromoPage() {
         primary: true,
         cell: (r) => (
           <span
-            className="block truncate font-medium text-neutral-900 dark:text-neutral-100"
+            className="block truncate font-mono text-xs font-semibold text-neutral-900 dark:text-neutral-100"
             title={r.kode_promo}
           >
             {r.kode_promo}
           </span>
         ),
-        width: "130px",
+        width: "minmax(110px, 0.9fr)",
       },
       {
         key: "nama_promo",
         header: "Nama Promo",
+        multiline: true,
         accessor: (r) => r.nama_promo,
-        cell: (r) => (
-          <span
-            className="block truncate font-medium text-neutral-900 dark:text-neutral-100"
-            title={r.nama_promo}
-          >
-            {r.nama_promo}
-          </span>
-        ),
+        cell: (r) => {
+          const jenisLabel =
+            PROMO_TYPE_LABEL_MAP[r.jenis_promo] ??
+            r.jenis_promo.toLowerCase().replaceAll("_", " ");
+          const subtitle = `${jenisLabel} · ${r.periode ?? "–"}`;
+          return (
+            <div className="min-w-0 max-w-full">
+              <p
+                className="truncate font-medium text-neutral-900 dark:text-neutral-100"
+                title={r.nama_promo}
+              >
+                {r.nama_promo}
+              </p>
+              <p
+                className="truncate text-[11px] text-neutral-500 dark:text-neutral-400"
+                title={subtitle}
+              >
+                {subtitle}
+              </p>
+            </div>
+          );
+        },
         width: "minmax(180px, 1.5fr)",
-      },
-      {
-        key: "jenis_promo",
-        header: "Jenis",
-        accessor: (r) => r.jenis_promo,
-        cell: (r) => (
-          <span className="whitespace-nowrap capitalize text-neutral-600 dark:text-neutral-400">
-            {r.jenis_promo.toLowerCase().replaceAll("_", " ")}
-          </span>
-        ),
-        width: "110px",
-      },
-      {
-        key: "periode",
-        header: "Periode",
-        accessor: (r) => r.periode ?? "-",
-        cell: (r) => (
-          <span className="whitespace-nowrap text-neutral-600 dark:text-neutral-400">
-            {r.periode ?? "–"}
-          </span>
-        ),
-        width: "100px",
       },
       {
         key: "outlet_name",
@@ -189,7 +199,7 @@ export default function EntriPromoPage() {
             {r.outlet_name ?? "–"}
           </span>
         ),
-        width: "140px",
+        width: "minmax(100px, 0.95fr)",
       },
       {
         key: "nominal",
@@ -201,66 +211,58 @@ export default function EntriPromoPage() {
             {formatRupiah(r.nominal)}
           </span>
         ),
-        width: "145px",
+        width: "135px",
       },
       {
-        key: "terpakai",
-        header: "Terpakai",
+        key: "outstanding_amount",
+        header: "Sisa / Terpakai",
         align: "right",
         multiline: true,
-        accessor: (r) => (r.realized_amount ?? 0) + (r.direct_claimed_amount ?? 0),
+        accessor: (r) => r.outstanding_amount ?? r.nominal,
         cell: (r) => {
           const realized = r.realized_amount ?? 0;
           const directClaim = r.direct_claimed_amount ?? 0;
           const used = realized + directClaim;
+          const rem = r.outstanding_amount ?? r.nominal;
+          const detailTitle =
+            used > 0
+              ? [
+                  realized > 0 ? `Realisasi: ${formatRupiah(realized)}` : "",
+                  directClaim > 0 ? `Claim Langsung: ${formatRupiah(directClaim)}` : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")
+              : undefined;
           return (
-            <div className="text-right tabular whitespace-nowrap">
-              <div className="text-xs font-medium text-neutral-800 dark:text-neutral-200">
-                {formatRupiah(used)}
+            <div className="text-right tabular whitespace-nowrap" title={detailTitle}>
+              <div
+                className={`font-semibold ${
+                  rem <= 0
+                    ? "text-neutral-400"
+                    : "text-emerald-700 dark:text-emerald-400"
+                }`}
+              >
+                {formatRupiah(rem)}
               </div>
-              {used > 0 && (
-                <div className="text-[10px] text-neutral-500">
-                  {realized > 0 ? `R:${formatRupiah(realized)}` : ""}
-                  {realized > 0 && directClaim > 0 ? " · " : ""}
-                  {directClaim > 0 ? `C:${formatRupiah(directClaim)}` : ""}
-                </div>
-              )}
+              <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                Terpakai {formatRupiah(used)}
+              </div>
             </div>
           );
         },
         width: "160px",
       },
       {
-        key: "outstanding_amount",
-        header: "Sisa (Outstanding)",
-        align: "right",
-        accessor: (r) => r.outstanding_amount ?? r.nominal,
-        cell: (r) => {
-          const rem = r.outstanding_amount ?? r.nominal;
-          return (
-            <span
-              className={`tabular whitespace-nowrap font-semibold ${
-                rem <= 0
-                  ? "text-neutral-400"
-                  : "text-emerald-700 dark:text-emerald-400"
-              }`}
-            >
-              {formatRupiah(rem)}
-            </span>
-          );
-        },
-        width: "155px",
-      },
-      {
         key: "status",
         header: "Status",
+        align: "right",
         accessor: (r) => r.visibility_status || r.status,
         cell: (r) => (
           <span title={r.reject_reason ?? undefined} className="whitespace-nowrap">
             <StatusBadge status={r.visibility_status || r.status} />
           </span>
         ),
-        width: "130px",
+        width: "120px",
       },
     ],
     []
@@ -352,7 +354,7 @@ export default function EntriPromoPage() {
               selectable={false}
               searchable={false}
               pageSize={Infinity}
-              minWidth="1340px"
+              minWidth="890px"
               onRowClick={(row) => navigate(`/promo/entri/${row.id}`, { state: { row } })}
               emptyState={
                 <div className="py-12 text-center">

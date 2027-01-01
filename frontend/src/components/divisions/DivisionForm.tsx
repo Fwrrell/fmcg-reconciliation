@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { CheckCircle2, Loader2, Save } from "lucide-react";
 import { getDivision, updateDivision } from "@/services/admin";
+import { RequiredMark } from "@/components/ui/form";
+import { handleEnterKeyNavigation } from "@/lib/form-navigation";
 import { BTN_GHOST, BTN_PRIMARY, FIELD, HELP, LABEL } from "@/pages/platform/platform-ui";
 
 export function DivisionForm({ divisionId }: { divisionId: string }) {
@@ -90,7 +92,11 @@ export function DivisionForm({ divisionId }: { divisionId: string }) {
   }
 
   return (
-    <form className="max-w-[460px]" onSubmit={handleSubmit}>
+    <form
+      className="max-w-[460px]"
+      onSubmit={handleSubmit}
+      onKeyDown={handleEnterKeyNavigation}
+    >
       {success && (
         <div
           role="alert"
@@ -128,7 +134,8 @@ export function DivisionForm({ divisionId }: { divisionId: string }) {
 
         <div>
           <label htmlFor="division-label" className={LABEL}>
-            Label divisi *
+            Label divisi
+            <RequiredMark />
           </label>
           <input
             id="division-label"

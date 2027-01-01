@@ -1,5 +1,6 @@
 import { AlertTriangle, CheckCircle2, FileText } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { handleEnterKeyNavigation } from "@/lib/form-navigation";
 import {
   LOW_CONFIDENCE_THRESHOLD,
   formatConfidence,
@@ -112,7 +113,10 @@ export function CurationSplitView({
         </div>
       </div>
 
-      <div className="rounded-xl border border-line bg-panel p-4">
+      <div
+        className="rounded-xl border border-line bg-panel p-4"
+        onKeyDown={handleEnterKeyNavigation}
+      >
         {draft.submitted && (
           <div className="mb-4 rounded-lg bg-[var(--status-approved-tint)] p-3">
             <p className="flex items-center gap-1.5 text-xs text-[var(--status-approved-text)]">

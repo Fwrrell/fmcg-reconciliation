@@ -2,6 +2,8 @@ import { useState, useEffect } from "react";
 import { Loader2, Plus, Save } from "lucide-react";
 import { SettleModal } from "@/components/easyui/settle-modal";
 import { Button } from "@/components/ui/button";
+import { RequiredMark } from "@/components/ui/form";
+import { handleEnterKeyNavigation } from "@/lib/form-navigation";
 import {
   createMasterPromo,
   updateMasterPromo,
@@ -386,7 +388,11 @@ export function MasterPromoModal({
         </div>
       }
     >
-      <form onSubmit={handleSubmit} className="space-y-4 py-1">
+      <form
+        onSubmit={handleSubmit}
+        onKeyDown={handleEnterKeyNavigation}
+        className="space-y-4 py-1"
+      >
         {error && (
           <div className="rounded-lg bg-[var(--status-rejected-tint)] p-3 text-xs text-[var(--status-rejected-text)]">
             {error}
@@ -396,7 +402,8 @@ export function MasterPromoModal({
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label className="text-xs font-medium text-ink-11">
-              Kode Promo *
+              Kode Promo
+              <RequiredMark />
             </label>
             <input
               type="text"
@@ -411,7 +418,8 @@ export function MasterPromoModal({
 
           <div>
             <label className="text-xs font-medium text-ink-11">
-              Kategori / Jenis Promo *
+              Kategori / Jenis Promo
+              <RequiredMark />
             </label>
             <select
               value={jenisPromo}
@@ -428,7 +436,8 @@ export function MasterPromoModal({
 
           <div className="sm:col-span-2">
             <label className="text-xs font-medium text-ink-11">
-              Nama Promo / Keterangan *
+              Nama Promo / Keterangan
+              <RequiredMark />
             </label>
             <input
               type="text"

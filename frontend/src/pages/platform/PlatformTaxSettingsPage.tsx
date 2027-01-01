@@ -3,6 +3,8 @@ import { CheckCircle2, Loader2, Pencil, Plus, RefreshCw, RotateCcw, Save, Trash2
 import { PageHeader } from "@/components/common/PageHeader";
 import { SettleModal } from "@/components/easyui/settle-modal";
 import { Button } from "@/components/ui/button";
+import { RequiredMark } from "@/components/ui/form";
+import { handleEnterKeyNavigation } from "@/lib/form-navigation";
 import { getApiErrorMessage } from "@/lib/errors";
 import {
   createPphRate,
@@ -395,6 +397,7 @@ export default function PlatformTaxSettingsPage() {
             <div className="w-36">
               <label htmlFor="global-ppn-rate" className={LABEL}>
                 Tarif PPN (%)
+                <RequiredMark />
               </label>
               <input
                 id="global-ppn-rate"
@@ -584,7 +587,11 @@ export default function PlatformTaxSettingsPage() {
           </div>
         }
       >
-        <form onSubmit={handleSavePph} className="space-y-4 py-1">
+        <form
+          onSubmit={handleSavePph}
+          onKeyDown={handleEnterKeyNavigation}
+          className="space-y-4 py-1"
+        >
           {pphModalError && (
             <div className="rounded-lg border border-[var(--status-rejected-edge)] bg-[var(--status-rejected-tint)] p-3 text-xs text-[var(--status-rejected-text)]">
               {pphModalError}
@@ -593,7 +600,8 @@ export default function PlatformTaxSettingsPage() {
 
           <div>
             <label htmlFor="pph-name" className={LABEL}>
-              Nama Tarif PPh *
+              Nama Tarif PPh
+              <RequiredMark />
             </label>
             <input
               id="pph-name"
@@ -609,7 +617,8 @@ export default function PlatformTaxSettingsPage() {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label htmlFor="pph-rate" className={LABEL}>
-                Tarif (%) *
+                Tarif (%)
+                <RequiredMark />
               </label>
               <input
                 id="pph-rate"

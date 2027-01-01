@@ -3,8 +3,9 @@ import { useQuery } from "@tanstack/react-query";
 import { Trash2, AlertCircle, Loader2 } from "lucide-react";
 import { SettleModal } from "@/components/easyui/settle-modal";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/form";
+import { Input, RequiredMark } from "@/components/ui/form";
 import { SearchableSelect } from "@/components/ui/searchable-select";
+import { handleEnterKeyNavigation } from "@/lib/form-navigation";
 import {
   createManualRealisasi,
   updateRealisasi,
@@ -375,7 +376,11 @@ export function RealisasiCreateModal({
         </div>
       }
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form
+        onSubmit={handleSubmit}
+        onKeyDown={handleEnterKeyNavigation}
+        className="space-y-4"
+      >
         {errorMsg && (
           <div className="flex items-center gap-2 rounded-xl bg-danger-50 p-3 text-xs text-danger-700 dark:bg-danger-950/30 dark:text-danger-300">
             <AlertCircle className="size-4 shrink-0" />
@@ -386,7 +391,8 @@ export function RealisasiCreateModal({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div>
             <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-              Periode Bulan *
+              Periode Bulan
+              <RequiredMark />
             </label>
             <Input
               type="month"
@@ -399,7 +405,8 @@ export function RealisasiCreateModal({
 
           <div>
             <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-              Tanggal Input *
+              Tanggal Input
+              <RequiredMark />
             </label>
             <Input
               type="date"
@@ -484,7 +491,8 @@ export function RealisasiCreateModal({
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-              Program Promo *
+              Program Promo
+              <RequiredMark />
             </label>
             <span className="text-[11px] text-neutral-500">
               1 realisasi terkait dengan 1 program promo

@@ -2,8 +2,9 @@ import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { X, Plus, Trash2, Calculator, AlertCircle, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/form";
+import { Input, RequiredMark } from "@/components/ui/form";
 import { SearchableSelect } from "@/components/ui/searchable-select";
+import { handleEnterKeyNavigation } from "@/lib/form-navigation";
 import { createClaim, type CreateClaimPayload } from "@/services/claim";
 import { searchMasterPromos } from "@/services/promo";
 import { PPN_TYPE_LABEL, computeTaxBreakdown, formatRupiah } from "@/lib/promo";
@@ -206,10 +207,15 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+        <form
+          onSubmit={handleSubmit}
+          onKeyDown={handleEnterKeyNavigation}
+          className="mt-4 space-y-4"
+        >
           <div>
             <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-              Nomor Claim *
+              Nomor Claim
+              <RequiredMark />
             </label>
             <Input
               placeholder="Contoh: CLM-KINO-2026-001"
@@ -222,7 +228,8 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                Tanggal Claim *
+                Tanggal Claim
+                <RequiredMark />
               </label>
               <Input
                 type="date"
@@ -233,7 +240,8 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                Periode Claim (YYYY-MM) *
+                Periode Claim (YYYY-MM)
+                <RequiredMark />
               </label>
               <Input
                 type="month"
@@ -248,7 +256,8 @@ export function ClaimCreateModal({ isOpen, onClose, onSuccess }: ClaimCreateModa
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <label className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                Program Terkait (Multi-Program) *
+                Program Terkait (Multi-Program)
+                <RequiredMark />
               </label>
               <Button
                 type="button"

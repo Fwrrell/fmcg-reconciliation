@@ -38,6 +38,14 @@ export const FormItem = forwardRef<HTMLDivElement, FormItemProps>(
 );
 FormItem.displayName = 'FormItem';
 
+export function RequiredMark() {
+  return (
+    <span className="ml-0.5 font-semibold text-red-500" aria-hidden="true">
+      *
+    </span>
+  );
+}
+
 export interface FormLabelProps extends React.LabelHTMLAttributes<HTMLLabelElement> {
   required?: boolean;
 }
@@ -53,7 +61,7 @@ export const FormLabel = forwardRef<HTMLLabelElement, FormLabelProps>(
       {...props}
     >
       {children}
-      {required && <span className="text-rose-500 ml-1" aria-hidden="true">*</span>}
+      {required && <RequiredMark />}
     </label>
   )
 );

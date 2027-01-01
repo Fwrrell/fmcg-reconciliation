@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { FileCheck2, Loader2, PenLine } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Form } from "@/components/ui/form";
+import { handleEnterKeyNavigation } from "@/lib/form-navigation";
 import {
   EMPTY_PROMO_VALUES,
   computeEstimatedEntryDpp,
@@ -224,6 +225,7 @@ export function ManualEntryPanel({ divisionId, onSaved }: ManualEntryPanelProps)
           event.preventDefault();
           void handleSubmit();
         }}
+        onKeyDown={handleEnterKeyNavigation}
       >
         {submitted && (
           <div className="mb-4 rounded-lg bg-[var(--status-approved-tint)] p-3">

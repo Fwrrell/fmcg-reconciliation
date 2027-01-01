@@ -138,7 +138,10 @@ export function SearchableSelect({
       </button>
 
       {open && (
-        <div className="absolute left-0 top-full z-50 mt-1 w-full min-w-[240px] rounded-xl border border-neutral-200 bg-white dark:border-neutral-700 dark:bg-neutral-900">
+        <div
+          data-searchable-dropdown="true"
+          className="absolute left-0 top-full z-50 mt-1 w-full min-w-[240px] rounded-xl border border-neutral-200 bg-white dark:border-neutral-700 dark:bg-neutral-900"
+        >
           <div className="border-b border-neutral-100 p-2 dark:border-neutral-800">
             <div className="relative flex items-center">
               <Search className="pointer-events-none absolute left-2.5 size-3.5 text-neutral-400" />

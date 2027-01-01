@@ -7,6 +7,8 @@ import { PPN_TYPE_OPTIONS, computeTaxBreakdown, formatRupiah } from "@/lib/promo
 import type { PpnType } from "@/types/promo";
 import { useAuthStore } from "@/store/useAuthStore";
 import { Button } from "@/components/ui/button";
+import { RequiredMark } from "@/components/ui/form";
+import { handleEnterKeyNavigation } from "@/lib/form-navigation";
 
 export interface EditPromoEntryModalProps {
   open: boolean;
@@ -195,7 +197,11 @@ export function EditPromoEntryModal({
         </div>
       }
     >
-      <div className="space-y-4 py-1">
+      <form
+        onSubmit={(e) => e.preventDefault()}
+        onKeyDown={handleEnterKeyNavigation}
+        className="space-y-4 py-1"
+      >
         {error && (
           <div className="rounded-lg bg-[var(--status-rejected-tint)] p-3 text-xs text-[var(--status-rejected-text)]">
             {error}
@@ -205,7 +211,8 @@ export function EditPromoEntryModal({
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label className="text-xs font-medium text-ink-11">
-              Nominal Kwitansi / Realisasi (Rp) *
+              Nominal Kwitansi / Realisasi (Rp)
+              <RequiredMark />
             </label>
             <input
               type="number"
@@ -344,7 +351,7 @@ export function EditPromoEntryModal({
             </div>
           </div>
         </div>
-      </div>
+      </form>
     </SettleModal>
   );
 }

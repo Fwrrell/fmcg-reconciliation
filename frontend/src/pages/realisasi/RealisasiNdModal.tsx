@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { AlertCircle, Check, FileText, Loader2, Plus, Trash2 } from "lucide-react";
 import { SettleModal } from "@/components/easyui/settle-modal";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/form";
+import { Input, RequiredMark } from "@/components/ui/form";
+import { handleEnterKeyNavigation } from "@/lib/form-navigation";
 import {
   updateRealisasiNd,
   type UpdateRealisasiNdItemInput,
@@ -388,7 +389,11 @@ export function RealisasiNdModal({
         </div>
       }
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form
+        onSubmit={handleSubmit}
+        onKeyDown={handleEnterKeyNavigation}
+        className="space-y-4"
+      >
         {errorMsg && (
           <div className="flex items-center gap-2 rounded-xl bg-danger-50 p-3 text-xs text-danger-700 dark:bg-danger-950/30 dark:text-danger-300">
             <AlertCircle className="size-4 shrink-0" />
@@ -453,7 +458,10 @@ export function RealisasiNdModal({
                   <thead className="sticky top-0 bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300">
                     <tr>
                       <th className="w-10 p-2.5">#</th>
-                      <th className="p-2.5">Nomor ND *</th>
+                      <th className="p-2.5">
+                        Nomor ND
+                        <RequiredMark />
+                      </th>
                       <th className="p-2.5 text-right">Pembanding ND (Rp)</th>
                       <th className="p-2.5">Nomor Faktur</th>
                       <th className="p-2.5">Tgl Pelunasan ND</th>

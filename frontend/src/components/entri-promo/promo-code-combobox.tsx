@@ -119,7 +119,16 @@ export function PromoCodeCombobox({
   };
 
   return (
-    <div ref={containerRef} className="relative">
+    <div
+      ref={containerRef}
+      className="relative"
+      onBlur={(event) => {
+        if (!containerRef.current?.contains(event.relatedTarget as Node | null)) {
+          setOpen(false);
+          setHighlighted(-1);
+        }
+      }}
+    >
       <Input
         id={id}
         role="combobox"
